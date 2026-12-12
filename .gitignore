@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.DS_Store
+.skillforge/
+state/
+stocktake-results.json
+skill-match-index.json
+*.json.tmp
+.ruff_cache/
+.pytest_cache/
+steward-bot/node_modules/
+steward-bot/package-lock.json
+steward-bot/.agent-sdk/
+steward-bot/.agent-serve/
+steward-bot/.state/
+steward-bot/memory/
+steward-bot/dist/

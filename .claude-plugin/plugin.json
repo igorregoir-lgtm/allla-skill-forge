@@ -1,0 +1,14 @@
+{
+  "name": "allla-skill-forge",
+  "version": "1.0.0",
+  "description": "Portable self-improvement loop for coding-agent skills: pre-step routing, usage telemetry, correction detection, governed proposals, fast stocktake audits, and health checks.",
+  "icon": "./assets/allla-skill-forge-light.png",
+  "license": "MIT",
+  "author": {
+    "name": "allla.ai"
+  },
+  "homepage": "https://github.com/igorregoir-lgtm/allla-skill-forge",
+  "repository": "https://github.com/igorregoir-lgtm/allla-skill-forge",
+  "hooks": "./.claude-plugin/hooks.json",
+  "keywords": ["skills", "self-improvement", "stocktake", "routing", "telemetry"]
+}

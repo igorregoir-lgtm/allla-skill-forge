@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Stage only your own appended lines of a shared append-only file (such as SKILL-LOG.md)
+without sweeping uncommitted lines written concurrently by another session.
+
+Usage:
+  python3 engine/separar.py --append [--prepare] <repo> <relpath> <my_lines.txt>
+
+After --prepare succeeds, run `git -C <repo> commit -m "..."` WITHOUT pathspecs.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import subprocess
+import sys
+from pathlib import Path
+from typing import Iterator, List, Optional
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+sys.dont_write_bytecode = True
+
+
+@contextlib.contextmanager
+def _lock_file(lock_path: Path) -> Iterator[None]:
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as lf:
+        if fcntl is not None:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+        elif msvcrt is not None:
+            lf.seek(0)
+            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lf.seek(0)
+                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            yield
+
+
+def _git(repo: Path, *args: str, stdin_bytes: Optional[bytes] = None) -> bytes:
+    r = subprocess.run(
+        ["git", "-C", str(repo)] + list(args),
+        input=stdin_bytes,
+        capture_output=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        err = r.stderr.decode("utf-8", "replace").strip()
+        raise SystemExit("separar: git %s failed: %s" % (" ".join(args[:2]), err))
+    return r.stdout
+
+
+def _split_lines_preserving_eol(text: str, eol: str) -> List[str]:
+    if not text:
+        return []
+    stripped = text[:-len(eol)] if text.endswith(eol) else text
+    return stripped.split(eol) if stripped != "" else []
+
+
+def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare: bool = False) -> int:
+    raw_mine = my_lines_file.read_bytes().decode("utf-8")
+    mine_eol = "\r\n" if "\r\n" in raw_mine else "\n"
+    mine = _split_lines_preserving_eol(raw_mine, mine_eol)
+    if not mine or not any(ln.strip() for ln in mine):
+        raise SystemExit("separar: no lines provided in %s" % my_lines_file)
+
+    git_dir_raw = _git(repo, "rev-parse", "--git-dir").decode("utf-8").strip()
+    git_dir = Path(git_dir_raw) if Path(git_dir_raw).is_absolute() else (repo / git_dir_raw)
+    lock_path = git_dir / "separar.lock"
+
+    with _lock_file(lock_path):
+        if prepare:
+            cached = _git(repo, "diff", "--cached", "--name-only").decode("utf-8").split()
+            if cached:
+                raise SystemExit("separar: index is not empty (%s); aborting" % ", ".join(cached[:5]))
+
+        head_oid = _git(repo, "rev-parse", "HEAD").decode("utf-8").strip()
+        head_blob = _git(repo, "rev-parse", "HEAD:" + relpath).decode("utf-8").strip()
+        head_text = _git(repo, "show", head_blob).decode("utf-8")
+        wt_text = (repo / relpath).read_bytes().decode("utf-8")
+
+        eol = "\r\n" if "\r\n" in head_text or ("\r\n" in wt_text and "\n" not in head_text) else "\n"
+        head_lines = _split_lines_preserving_eol(head_text, eol)
+        wt_lines = _split_lines_preserving_eol(wt_text, eol)
+
+        # Strict append-only guarantee: HEAD lines must remain an exact prefix of the working tree.
+        if wt_lines[:len(head_lines)] != head_lines:
+            raise SystemExit(
+                "separar: %s was modified before HEAD EOF; --append only supports pure appended lines"
+                % relpath
+            )
+
+        remaining = list(wt_lines[len(head_lines):])
+        for ln in mine:
+            if ln not in remaining:
+                raise SystemExit("separar: line not found in appended working tree tail: %r" % (ln[:80],))
+            remaining.remove(ln)
+
+        staged_lines = head_lines + mine
+        trailing = eol if (wt_text.endswith(eol) or head_text.endswith(eol)) else ""
+        staged_text = eol.join(staged_lines) + trailing
+        print("  %s: staging +%d own line(s) | leaving %d concurrent line(s) unstaged" % (
+            relpath, len(mine), len(remaining)
+        ))
+
+        if prepare:
+            meta = _git(repo, "ls-files", "-s", "--", relpath).decode("utf-8").split()
+            if len(meta) < 2:
+                raise SystemExit("separar: %s is not tracked in git" % relpath)
+            if meta[0] not in ("100644", "100755"):
+                raise SystemExit("separar: unsupported git mode %s for %s" % (meta[0], relpath))
+            if meta[1] != head_blob:
+                raise SystemExit(
+                    "separar: index blob for %s does not match HEAD (%s != %s); aborting"
+                    % (relpath, meta[1][:12], head_blob[:12])
+                )
+            if _git(repo, "rev-parse", "HEAD").decode("utf-8").strip() != head_oid:
+                raise SystemExit("separar: HEAD moved during preparation; retry safely")
+            sha = _git(
+                repo, "hash-object", "-w", "--stdin", stdin_bytes=staged_text.encode("utf-8")
+            ).decode("utf-8").strip()
+            _git(repo, "update-index", "--cacheinfo", "%s,%s,%s" % (meta[0], sha, relpath))
+            print("  staged in git index (commit WITHOUT pathspecs!)")
+        else:
+            print("  (dry run: index untouched)")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Stage only your own lines of an append-only file.")
+    p.add_argument("--append", action="store_true", required=True, help="Append-only line selection mode")
+    p.add_argument("--prepare", action="store_true", help="Write computed blob into git index")
+    p.add_argument("repo", help="Path to git repository root")
+    p.add_argument("relpath", help="Tracked file path relative to repo root")
+    p.add_argument("lines_file", help="File containing your exact added lines, one per line")
+    args = p.parse_args(argv)
+    return stage_appended_lines(Path(args.repo), args.relpath, Path(args.lines_file), prepare=args.prepare)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

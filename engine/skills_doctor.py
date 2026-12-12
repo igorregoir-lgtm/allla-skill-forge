@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Portable skill health validator (frontmatter, local scripts, host binaries, symlinks)."""
+from __future__ import annotations
+
+import argparse
+import collections
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paths  # noqa: E402
+
+FM_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.S)
+FENCED_SH = re.compile(r"```(?:bash|sh|shell|console|zsh)[^\n]*\n(.*?)```", re.S)
+CMD_RE = re.compile(r"^\s*(?:\$\s*)?([a-z][a-z0-9_-]*)\s+\S")
+SHELL_FUNC = re.compile(r"^\s*(?:function\s+)?([a-z][a-z0-9_-]*)\s*\(\)\s*\{", re.M)
+LOCAL_SCRIPT_RE = re.compile(r"\b(?:bash|python3?|sh|node)\s+[\"']?(scripts/[\w./-]+\.(?:sh|py|js))")
+
+CLI_SKIP = frozenset({
+    "python3", "python", "node", "npm", "npx", "pnpm", "yarn", "bun", "deno",
+    "git", "gh", "bash", "sh", "zsh", "curl", "wget", "jq", "sed", "awk", "grep", "rg",
+    "find", "ls", "cd", "cat", "echo", "printf", "cp", "mv", "rm", "mkdir", "chmod", "export",
+    "uv", "uvx", "pip", "pip3", "go", "cargo", "java", "mvn", "gradle", "dotnet",
+    "php", "ruby", "gem", "bundle", "make", "docker", "kubectl", "terraform",
+    "open", "source", "set", "unset", "local", "readonly", "trap", "eval", "exec", "shift",
+    "for", "if", "elif", "while", "until", "then", "else", "fi", "done", "case", "esac",
+    "break", "continue", "exit", "function", "true", "false", "read", "type", "command", "builtin",
+    "test", "pytest", "vitest", "jest", "eslint", "tsc", "swift", "xcodebuild",
+    "from", "import", "const", "let", "var", "return", "class", "def", "print",
+})
+
+
+def _clean_yaml_description(raw_block: str) -> str:
+    lines: List[str] = []
+    for ln in raw_block.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#") or s in (">", ">-", "|", "|-", ">+", "|+"):
+            continue
+        lines.append(s)
+    return " ".join(lines).strip().strip("\"'")
+
+
+def external_clis(raw: str) -> collections.Counter:
+    local = set(SHELL_FUNC.findall(raw))
+    code = "\n".join(FENCED_SH.findall(raw))
+    counts: collections.Counter = collections.Counter()
+    for line in code.splitlines():
+        m = CMD_RE.match(line)
+        if not m:
+            continue
+        cmd = m.group(1)
+        if cmd not in CLI_SKIP and cmd not in local and not cmd.endswith((".py", ".sh", ".js")):
+            counts[cmd] += 1
+    return counts
+
+
+def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None) -> int:
+    errors: List[str] = []
+    warns: List[str] = []
+
+    if not store.is_dir():
+        print("skills_doctor: store not found: %s" % store, file=sys.stderr)
+        return 1
+
+    entries = sorted(
+        p for p in store.iterdir()
+        if p.is_dir() and not p.name.startswith((".", "_")) and p.name != "__pycache__"
+    )
+    if only_skill:
+        entries = [p for p in entries if p.name == only_skill]
+        if not entries:
+            print("skills_doctor: skill '%s' not found in %s" % (only_skill, store), file=sys.stderr)
+            return 1
+
+    for d in entries:
+        name = d.name
+        if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
+            errors.append("%s: directory name must match [a-z0-9-]" % name)
+        sm = d / "SKILL.md"
+        if not sm.is_file():
+            errors.append("%s: missing SKILL.md" % name)
+            continue
+        raw = sm.read_text(encoding="utf-8-sig", errors="replace")
+        m = FM_RE.match(raw)
+        if not m:
+            errors.append("%s: missing YAML frontmatter" % name)
+        else:
+            block = m.group(1)
+            fn = re.search(r"^name:[ \t]*(.+)$", block, re.M)
+            if not fn or fn.group(1).strip().strip("\"'") != name:
+                errors.append("%s: frontmatter name mismatch" % name)
+            dm = re.search(r"^description:(.*?)(?=^[a-zA-Z0-9_-]+:|\Z)", block, re.S | re.M)
+            if not dm:
+                errors.append("%s: missing description" % name)
+            else:
+                desc = _clean_yaml_description(dm.group(1))
+                if len(desc) < 40:
+                    errors.append("%s: description too short (%d chars < 40)" % (name, len(desc)))
+
+        for ref in sorted(set(LOCAL_SCRIPT_RE.findall(raw))):
+            if ".." in Path(ref).parts:
+                errors.append("%s: unsafe relative script reference '%s'" % (name, ref))
+                continue
+            script_path = d / ref
+            if not script_path.is_file():
+                errors.append("%s: missing bundled script '%s'" % (name, ref))
+            elif script_path.suffix == ".sh" and not os.access(script_path, os.X_OK):
+                warns.append("%s: script '%s' lacks +x permission" % (name, ref))
+
+        for binary, count in external_clis(raw).items():
+            if count >= 5 and shutil.which(binary) is None:
+                warns.append("%s: invokes '%s' %dx but binary is not on PATH" % (name, binary, count))
+
+    scan_dirs = [store]
+    if check_globals:
+        for t, _ in paths.global_tool_targets():
+            if t.is_symlink() and not t.exists():
+                errors.append("broken symlink: %s" % t)
+            elif t.is_dir():
+                scan_dirs.append(t)
+
+    for base in scan_dirs:
+        for child in sorted(base.iterdir()):
+            if only_skill and child.name != only_skill:
+                continue
+            if child.is_symlink() and not child.exists():
+                errors.append("broken symlink: %s" % child)
+
+    print("skills_doctor: %d skills (%d errors, %d warnings)" % (len(entries), len(errors), len(warns)))
+    for e in errors:
+        print("  [ERROR] %s" % e)
+    for w in warns:
+        print("  [WARN]  %s" % w)
+    return 1 if errors else 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Validate Skill-Forge skills and symlinks.")
+    parser.add_argument("--store", help="Path to skills store")
+    parser.add_argument("--no-globals", action="store_true", help="Skip global tool directories")
+    parser.add_argument("--skill", help="Validate only one skill by name")
+    args = parser.parse_args(argv)
+    return validate_store(paths.store_dir(args.store), check_globals=not args.no_globals, only_skill=args.skill)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

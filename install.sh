@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# install.sh — Install Skill-Forge Kit across Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes.
+#
+# Usage:
+#   ./install.sh                  Install symlinks, initialize ~/.skillforge, rebuild index, run doctor
+#   ./install.sh --dry-run        Preview actions without modifying files
+#   ./install.sh --remove         Remove symlinks created by this kit (user skills untouched)
+#   ./install.sh --store <dir>    Link skills from a custom store directory instead of ./skills
+set -euo pipefail
+
+KIT_ROOT="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+STORE="$KIT_ROOT/skills"
+DATA_DIR="${SKILLFORGE_DATA:-$HOME/.skillforge}"
+DRY=0
+REMOVE=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --remove) REMOVE=1 ;;
+    --store)
+      if [ "$#" -lt 2 ] || [[ "$2" == -* ]]; then
+        echo "missing directory argument for --store" >&2
+        exit 2
+      fi
+      STORE="$2"
+      shift
+      ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+export SKILLFORGE_ROOT="$KIT_ROOT"
+export SKILLFORGE_DATA="$DATA_DIR"
+export SKILLFORGE_STORE="$STORE"
+
+if [ "$REMOVE" -eq 1 ]; then
+  if [ "$DRY" -eq 1 ]; then
+    python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --remove --dry-run
+  else
+    python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --remove
+  fi
+  exit 0
+fi
+
+echo "==> Skill-Forge Kit installer"
+echo "    kit  : $KIT_ROOT"
+echo "    store: $STORE"
+echo "    data : $DATA_DIR"
+
+if [ "$DRY" -eq 0 ]; then
+  mkdir -p "$DATA_DIR/state/proposals"
+  printf '%s\n' "$KIT_ROOT" > "$DATA_DIR/root"
+  if [ ! -f "$DATA_DIR/SKILL-LOG.md" ]; then
+    cat > "$DATA_DIR/SKILL-LOG.md" <<'LOGEOF'
+# SKILL-LOG
+
+Append-only audit log of skill creations, updates, merges, and retirements.
+
+| Date | Skill | Kind | Reason | Summary |
+|---|---|---|---|---|
+LOGEOF
+  fi
+fi
+
+echo
+echo "==> Linking skills to detected coding agents"
+if [ "$DRY" -eq 1 ]; then
+  python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --dry-run
+else
+  python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE"
+fi
+
+echo
+echo "==> Rebuilding offline TF-IDF index and running skills doctor"
+if [ "$DRY" -eq 0 ]; then
+  python3 "$KIT_ROOT/engine/skill_match.py" --store "$STORE" --rebuild
+fi
+python3 "$KIT_ROOT/engine/skills_doctor.py" --store "$STORE"
+
+echo
+echo "Done. Kit root persisted at $DATA_DIR/root."
+echo "For agents without automatic rule loading (Claude Code, Codex, Cursor, Grok CLI, Hermes), include rules/AGENTS.md in your project AGENTS.md or CLAUDE.md."
+echo "For Antigravity native plugin mode: agy plugin install \"$KIT_ROOT\""
+echo "For Claude Code local plugin mode : claude --plugin-dir \"$KIT_ROOT\""

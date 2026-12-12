@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""Portable session telemetry, correction detection, proposal queue, and hook adapters.
+
+Supports both Antigravity (PreInvocation / PostToolUse / Stop, camelCase stdin JSON)
+and Claude Code (SessionStart / UserPromptSubmit / PostToolUse / SessionEnd).
+Zero external dependencies; pure Python 3.9+ stdlib (POSIX + Windows lock fallback).
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paths  # noqa: E402
+import skill_match  # noqa: E402
+
+CORRECTION_RE = re.compile(
+    r"\b(wrong|incorrect|no,\s+do|instead\s+of|that\s+failed|stop\s+doing|don't\s+do|"
+    r"errado|nao\s+e\s+isso|não\s+é\s+isso|em\s+vez\s+de|na\s+verdade|quebrou|falhou)\b",
+    re.IGNORECASE,
+)
+SKILL_PATH_RE = re.compile(r"skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md$", re.IGNORECASE)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _slugify(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:48] or "proposal"
+
+
+@contextlib.contextmanager
+def _state_lock() -> Iterator[None]:
+    sdir = paths.state_dir()
+    sdir.mkdir(parents=True, exist_ok=True)
+    lock_file = sdir / ".lock"
+    with open(lock_file, "a+b") as lf:
+        if fcntl is not None:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+        elif msvcrt is not None:
+            lf.seek(0)
+            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lf.seek(0)
+                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            yield
+
+
+def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _append_jsonl(filename: str, record: Dict[str, Any]) -> None:
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    with _state_lock():
+        target = paths.state_dir() / filename
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write(line)
+
+
+def _read_jsonl(filename: str) -> List[Dict[str, Any]]:
+    target = paths.state_dir() / filename
+    if not target.is_file():
+        return []
+    out: List[Dict[str, Any]] = []
+    for ln in target.read_text(encoding="utf-8", errors="replace").splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            obj = json.loads(ln)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except ValueError:
+            continue
+    return out
+
+
+def _proposals_dir(create: bool = False) -> Path:
+    d = paths.state_dir() / "proposals"
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _read_stdin_json() -> Dict[str, Any]:
+    if sys.stdin.isatty():
+        return {}
+    raw = sys.stdin.read().strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _recent_skill_for_session(session_id: str) -> Optional[str]:
+    if not session_id:
+        return None
+    for rec in reversed(_read_jsonl("skills-used.jsonl")):
+        if rec.get("session") == session_id and rec.get("skill"):
+            return str(rec["skill"])
+    return None
+
+
+def _load_proposals() -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    pdir = _proposals_dir(create=False)
+    if not pdir.is_dir():
+        return items
+    for p in sorted(pdir.glob("*.json")):
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                obj["_file"] = str(p)
+                items.append(obj)
+        except (OSError, ValueError):
+            continue
+    return items
+
+
+def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
+    if not slug_query:
+        print("expected non-empty proposal slug", file=sys.stderr)
+        return None
+    all_p = _load_proposals()
+    exact = [p for p in all_p if p.get("slug") == slug_query]
+    if len(exact) == 1:
+        return exact[0]
+    matches = [p for p in all_p if slug_query in str(p.get("slug", ""))]
+    if len(matches) != 1:
+        print("expected 1 match for %r, found %d" % (slug_query, len(matches)), file=sys.stderr)
+        return None
+    return matches[0]
+
+
+def cmd_propose(args: argparse.Namespace) -> int:
+    body = args.text
+    if args.text_from:
+        body = Path(args.text_from).read_text(encoding="utf-8")
+    with _state_lock():
+        slug = "%s-%s-%s" % (_today(), _slugify(args.kind), _slugify(args.skill or args.title))
+        pdir = _proposals_dir(create=True)
+        target = pdir / (slug + ".json")
+        n = 2
+        while target.exists():
+            target = pdir / ("%s-%d.json" % (slug, n))
+            n += 1
+        now = _now_iso()
+        obj = {
+            "slug": target.stem,
+            "created_at": now,
+            "kind": args.kind,
+            "skill": args.skill or "",
+            "title": args.title,
+            "text": body or "",
+            "status": "pending",
+            "applied": False,
+            "history": [{"ts": now, "event": "created"}],
+        }
+        _atomic_write_json(target, obj)
+    print("proposal saved: %s (%s)" % (obj["slug"], target))
+    return 0
+
+
+def cmd_decide(args: argparse.Namespace) -> int:
+    with _state_lock():
+        prop = _find_single_proposal(args.slug)
+        if prop is None:
+            return 1
+        fpath = Path(prop.pop("_file"))
+        now = _now_iso()
+        prop["status"] = args.decision
+        prop["decided_at"] = now
+        if args.reason:
+            prop["decision_reason"] = args.reason
+        prop.setdefault("history", []).append({"ts": now, "event": args.decision, "reason": args.reason or ""})
+        _atomic_write_json(fpath, prop)
+    print("proposal %s -> %s" % (prop["slug"], args.decision))
+    return 0
+
+
+def cmd_applied(args: argparse.Namespace) -> int:
+    with _state_lock():
+        prop = _find_single_proposal(args.slug)
+        if prop is None:
+            return 1
+        if prop.get("status") != "accepted":
+            print(
+                "proposal %s cannot be marked applied while status=%r (accept it first with --decide)"
+                % (prop.get("slug", args.slug), prop.get("status")),
+                file=sys.stderr,
+            )
+            return 1
+        fpath = Path(prop.pop("_file"))
+        now = _now_iso()
+        prop["applied"] = True
+        prop["applied_at"] = now
+        prop["applied_note"] = args.reason or ""
+        prop.setdefault("history", []).append({"ts": now, "event": "applied", "reason": args.reason or ""})
+        _atomic_write_json(fpath, prop)
+    print("proposal %s marked applied" % prop["slug"])
+    return 0
+
+
+def cmd_pending(args: argparse.Namespace) -> int:
+    all_p = _load_proposals()
+    pending = [p for p in all_p if p.get("status") == "pending"]
+    accepted_unapplied = [p for p in all_p if p.get("status") == "accepted" and not p.get("applied")]
+    summary = {
+        "total": len(all_p),
+        "pending": len(pending),
+        "accepted_unapplied": len(accepted_unapplied),
+        "accepted": sum(1 for p in all_p if p.get("status") == "accepted"),
+        "rejected": sum(1 for p in all_p if p.get("status") == "rejected"),
+        "items": [
+            {
+                "slug": str(p.get("slug") or Path(str(p.get("_file", "unknown"))).stem),
+                "kind": str(p.get("kind") or "improve"),
+                "skill": str(p.get("skill") or ""),
+                "title": str(p.get("title") or ""),
+                "status": str(p.get("status") or "pending"),
+            }
+            for p in pending + accepted_unapplied
+        ],
+    }
+    if args.as_json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+    print("proposals: total=%d pending=%d accepted_unapplied=%d rejected=%d" % (
+        summary["total"], summary["pending"], summary["accepted_unapplied"], summary["rejected"]
+    ))
+    for item in summary["items"]:
+        print("  [%s] %s (%s): %s" % (item["status"], item["slug"], item["skill"] or "new", item["title"]))
+    return 0
+
+
+def cmd_observe(args: argparse.Namespace) -> int:
+    _append_jsonl("observations.jsonl", {
+        "ts": _now_iso(),
+        "session": args.session or "",
+        "skill": args.skill,
+        "note": args.note,
+        "source": "agent",
+    })
+    print("observation recorded for %s" % args.skill)
+    return 0
+
+
+def cmd_evidence(args: argparse.Namespace) -> int:
+    used = _read_jsonl("skills-used.jsonl")
+    obs = _read_jsonl("observations.jsonl")
+    unmatched = _read_jsonl("skill-match-gaps.jsonl")
+    if args.session:
+        used = [r for r in used if r.get("session") == args.session]
+        obs = [r for r in obs if r.get("session") == args.session]
+        unmatched = [r for r in unmatched if r.get("session") == args.session]
+    counts = Counter(str(r.get("skill", "")).split(":")[-1].strip() for r in used if r.get("skill"))
+    panel = {
+        "generated_at": _now_iso(),
+        "session": args.session or "all",
+        "skills_used": dict(counts.most_common(20)),
+        "observations": obs[-20:],
+        "unmatched_prompts": unmatched[-20:],
+        "pending_proposals": len([p for p in _load_proposals() if p.get("status") == "pending"]),
+    }
+    print(json.dumps(panel, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _already_recorded_prompt(session_id: str, prompt_hash: str) -> bool:
+    if not session_id:
+        return False
+    for rec in reversed(_read_jsonl("prompts.jsonl")[-50:]):
+        if rec.get("session") == session_id and rec.get("prompt_sha") == prompt_hash:
+            return True
+    return False
+
+
+def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]:
+    notices: List[str] = []
+    if not prompt_text.strip():
+        return notices
+    prompt_sha = hashlib.sha256(prompt_text.encode("utf-8", "replace")).hexdigest()[:16]
+    if _already_recorded_prompt(session_id, prompt_sha):
+        return notices
+    _append_jsonl("prompts.jsonl", {
+        "ts": _now_iso(),
+        "harness": harness,
+        "session": session_id,
+        "chars": len(prompt_text),
+        "prompt_sha": prompt_sha,
+    })
+    last_skill = _recent_skill_for_session(session_id)
+    if last_skill and CORRECTION_RE.search(prompt_text):
+        _append_jsonl("observations.jsonl", {
+            "ts": _now_iso(),
+            "harness": harness,
+            "session": session_id,
+            "skill": last_skill,
+            "note": prompt_text[:200],
+            "source": "correction_hook",
+        })
+        notices.append(
+            "[skill-forge] Correction detected after using skill `%s`. "
+            "If the skill caused the error, capture a proposal during `/skill-end`." % last_skill
+        )
+    hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
+    if not hits and len(prompt_text.split()) >= 5:
+        _append_jsonl("skill-match-gaps.jsonl", {
+            "ts": _now_iso(),
+            "harness": harness,
+            "session": session_id,
+            "prompt_preview": prompt_text[:160],
+        })
+    elif hits and hits[0]["score"] >= 0.4:
+        top_names = ", ".join(h["name"] for h in hits[:3])
+        notices.append("[skill-forge] Top skill candidates: %s (use `skill-match` to confirm)." % top_names)
+    return notices
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def cmd_agy_invocation() -> int:
+    payload = _read_stdin_json()
+    session_id = str(payload.get("conversationId") or "")
+    prompt_text = str(payload.get("lastUserInput") or "")
+    inv_num = _safe_int(payload.get("invocationNum"), default=0)
+
+    notices: List[str] = []
+    # Deduplicate across repeated PreInvocation calls within the same turn.
+    notices.extend(_handle_prompt(session_id, prompt_text, "antigravity"))
+    if inv_num == 0:
+        pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
+        if pending_n:
+            notices.append(
+                "[skill-forge] %d pending skill proposal(s). Run `session_learning.py --pending` to review."
+                % pending_n
+            )
+    steps = [{"systemMessage": {"systemMessage": msg}} for msg in notices]
+    print(json.dumps({"injectSteps": steps, "terminationBehavior": ""}, ensure_ascii=False))
+    return 0
+
+
+def cmd_agy_tool() -> int:
+    payload = _read_stdin_json()
+    session_id = str(payload.get("conversationId") or "")
+    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    t_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+    raw_path = str(t_args.get("Path") or t_args.get("AbsolutePath") or t_args.get("path") or "")
+    m = SKILL_PATH_RE.search(raw_path.replace("\\", "/"))
+    if m:
+        _append_jsonl("skills-used.jsonl", {
+            "ts": _now_iso(),
+            "harness": "antigravity",
+            "session": session_id,
+            "skill": m.group(1),
+        })
+    print("{}")
+    return 0
+
+
+def cmd_agy_stop() -> int:
+    payload = _read_stdin_json()
+    _append_jsonl("sessions-end.jsonl", {
+        "ts": _now_iso(),
+        "harness": "antigravity",
+        "session": str(payload.get("conversationId") or ""),
+        "reason": str(payload.get("terminationReason") or ""),
+    })
+    print(json.dumps({"decision": "allow"}))
+    return 0
+
+
+def cmd_cc_start() -> int:
+    pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
+    if pending_n:
+        print("[skill-forge] %d pending skill proposal(s). Run `/skill-end` or `session_learning.py --pending`." % pending_n)
+    return 0
+
+
+def cmd_cc_prompt() -> int:
+    payload = _read_stdin_json()
+    session_id = str(payload.get("session_id") or "")
+    prompt_text = str(payload.get("prompt") or "")
+    for msg in _handle_prompt(session_id, prompt_text, "claude-code"):
+        print(msg)
+    return 0
+
+
+def cmd_cc_skill() -> int:
+    payload = _read_stdin_json()
+    session_id = str(payload.get("session_id") or "")
+    tool_in = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    raw_name = str(tool_in.get("skill") or tool_in.get("name") or "").strip()
+    skill_name = raw_name.split(":")[-1].strip()
+    if skill_name:
+        _append_jsonl("skills-used.jsonl", {
+            "ts": _now_iso(),
+            "harness": "claude-code",
+            "session": session_id,
+            "skill": skill_name,
+        })
+    return 0
+
+
+def cmd_cc_end() -> int:
+    payload = _read_stdin_json()
+    _append_jsonl("sessions-end.jsonl", {
+        "ts": _now_iso(),
+        "harness": "claude-code",
+        "session": str(payload.get("session_id") or ""),
+        "reason": str(payload.get("reason") or "session_end"),
+    })
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Skill-Forge portable session learning engine.")
+    sub = p.add_mutually_exclusive_group(required=True)
+    sub.add_argument("--propose", action="store_true")
+    sub.add_argument("--decide", metavar="SLUG")
+    sub.add_argument("--applied", metavar="SLUG")
+    sub.add_argument("--pending", action="store_true")
+    sub.add_argument("--observe", action="store_true")
+    sub.add_argument("--evidence", action="store_true")
+    sub.add_argument("--agy-invocation", action="store_true")
+    sub.add_argument("--agy-tool", action="store_true")
+    sub.add_argument("--agy-stop", action="store_true")
+    sub.add_argument("--cc-start", action="store_true")
+    sub.add_argument("--cc-prompt", action="store_true")
+    sub.add_argument("--cc-skill", action="store_true")
+    sub.add_argument("--cc-end", action="store_true")
+
+    p.add_argument("--kind", choices=("new", "improve", "retire"), default="improve")
+    p.add_argument("--skill", default="")
+    p.add_argument("--title", default="")
+    p.add_argument("--text", default="")
+    p.add_argument("--text-from", default="")
+    p.add_argument("--decision", choices=("accepted", "rejected"), default="accepted")
+    p.add_argument("--reason", default="")
+    p.add_argument("--note", default="")
+    p.add_argument("--session", default="")
+    p.add_argument("--json", action="store_true", dest="as_json")
+    args = p.parse_args(argv)
+
+    if args.propose:
+        return cmd_propose(args)
+    if args.decide is not None:
+        args.slug = args.decide
+        return cmd_decide(args)
+    if args.applied is not None:
+        args.slug = args.applied
+        return cmd_applied(args)
+    if args.pending:
+        return cmd_pending(args)
+    if args.observe:
+        return cmd_observe(args)
+    if args.evidence:
+        return cmd_evidence(args)
+    if args.agy_invocation:
+        return cmd_agy_invocation()
+    if args.agy_tool:
+        return cmd_agy_tool()
+    if args.agy_stop:
+        return cmd_agy_stop()
+    if args.cc_start:
+        return cmd_cc_start()
+    if args.cc_prompt:
+        return cmd_cc_prompt()
+    if args.cc_skill:
+        return cmd_cc_skill()
+    if args.cc_end:
+        return cmd_cc_end()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

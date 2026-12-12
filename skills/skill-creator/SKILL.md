@@ -1,0 +1,41 @@
+---
+name: skill-creator
+description: >-
+  Governed workflow for creating, refining, or applying approved improvement proposals to skills. Enforces YAML frontmatter, Progressive Disclosure under 450 lines, append-only SKILL-LOG.md registration, index rebuild, and doctor verification.
+---
+
+# skill-creator
+
+Creates or modifies skills with repeatable quality gates so skills stay sharp, discoverable, and valid across all coding agents.
+
+## Workflow
+
+1. **Verify overlap first:** Run `skill-match` before creating a new skill. Prefer extending an existing skill over adding a duplicate trigger.
+2. **Author with Progressive Disclosure:**
+   - Place the skill at `<store>/<kebab-case-name>/SKILL.md`.
+   - Start with valid YAML frontmatter containing `name` (exact directory match) and a clear third-person `description` (`>= 40` chars) stating *what* it does and *when* to trigger.
+   - Keep `SKILL.md` under 450 lines; move heavy templates, catalogs, and benchmarks into linked `references/` files.
+3. **Record the change (append-only):** Add one dated row to `SKILL-LOG.md` (`~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`). If `SKILL-LOG.md` is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs:
+
+```bash
+SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+python3 "$SF_ROOT/engine/separar.py" --append --prepare "<repo>" "<relpath/to/SKILL-LOG.md>" "<my_lines.txt>"
+git -C "<repo>" commit -m "chore(skills): log update to <skill-name>"
+```
+
+4. **Validate, sync, and update the stocktake baseline:**
+
+```bash
+python3 "$SF_ROOT/engine/skills_doctor.py"
+python3 "$SF_ROOT/engine/skill_match.py" --rebuild
+python3 "$SF_ROOT/engine/skills_link.py" --check
+printf '{"<skill-name>": {"verdict": "Keep", "reason": "Verified after governed update."}}\n' | \
+  python3 "$SF_ROOT/engine/stocktake.py" save-results --mode quick
+python3 "$SF_ROOT/engine/stocktake.py" quick-diff
+```
+
+5. **Mark accepted proposal applied** (if driven by `/skill-end`):
+
+```bash
+python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<summary>"
+```

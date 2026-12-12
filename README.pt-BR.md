@@ -1,0 +1,166 @@
+<p align="center">
+  <img src="assets/allla-skill-forge-light.png" alt="allla Skill-Forge" width="220" />
+</p>
+
+<h1 align="center">allla Skill-Forge</h1>
+
+<p align="center">
+  <strong>Ciclo portável e sem dependências externas para auto-aprimoramento de skills de agentes de codificação.</strong><br />
+  Instale uma vez e use no <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>Português (Brasil)</strong>
+</p>
+
+---
+
+## O que este kit resolve
+
+Acervos de skills de agentes de codificação envelhecem depressa: arquivos passam de 500 linhas, scripts quebram em silêncio, o agente esquece qual skill já existe e as lições aprendidas em sessões reais se perdem quando o chat termina.
+
+O **allla Skill-Forge** transforma a curadoria de skills em um ciclo fechado, auditável e governado, rodando com biblioteca padrão do Python 3.9+:
+
+1. **Roteamento pré-passo (`skill-match`):** busca offline por TF-IDF com ponte lexical entre português e inglês e invalidação automática de cache quando qualquer skill muda.
+2. **Telemetria em tempo real e detecção de correções (`session_learning.py`):** registra quais skills foram usadas, detecta correções do usuário logo após uma skill atuar e anota lacunas de roteamento em arquivos JSONL com trava de concorrência.
+3. **Encerramento governado de sessão (`skill-end` e `skill-creator`):** transforma atritos reais em propostas formais (`--propose` → `--decide` → `--applied`), garantindo que nenhum agente reescreva suas skills em silêncio sem sua aprovação.
+4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em `SKILL.md`, `scripts/` e `references/` via `quick-diff`, valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
+5. **Robô de equipe opcional (`steward-bot/`, `@grok/agent-sdk`):** roda agenda semanal de inventário, revisa pull requests que tocam em `skills/`, publica resumos no Slack e prepara pull requests de consolidação condicionados à aprovação humana.
+
+## Instalação Rápida (2 Minutos)
+
+### Opção A — Plugin Nativo no Antigravity
+
+```bash
+git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
+agy plugin install ./allla-skill-forge
+```
+
+Os hooks (`PreInvocation`, `PostToolUse` e `Stop`), as regras (`rules/AGENTS.md`) e as 4 skills entram em vigor automaticamente no turno seguinte.
+
+### Opção B — Plugin Nativo no Claude Code
+
+Instalação direta em um passo pelo manifesto de marketplace deste repositório (Claude Code 2.1.275 ou superior):
+
+```bash
+/plugin install allla-skill-forge --marketplace igorregoir-lgtm/allla-skill-forge
+```
+
+Ou carregamento direto a partir de um clone local:
+
+```bash
+git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
+claude --plugin-dir ./allla-skill-forge
+```
+
+Ativa automaticamente os hooks `SessionStart`, `UserPromptSubmit`, `PostToolUse(Skill)` e `SessionEnd`.
+
+### Opção C — Instalação Universal Multiagente (Codex, Cursor, Grok CLI, Hermes ou Ambiente Misto)
+
+```bash
+git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
+cd allla-skill-forge
+./install.sh --dry-run
+./install.sh
+```
+
+O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório.
+
+Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoais intactas:
+
+```bash
+./install.sh --remove
+```
+
+## O que está incluído
+
+| Camada | Componente | Finalidade |
+|---|---|---|
+| Manifestos duplos | `plugin.json` e `hooks.json` | Plugin nativo do Antigravity (`PLUGIN_ROOT` e `PLUGIN_DATA` lidas por `engine/paths.py`) |
+| Manifestos duplos | `.claude-plugin/plugin.json`, `hooks.json` e `marketplace.json` | Plugin nativo do Claude Code e instalação direta por marketplace (`${CLAUDE_PLUGIN_ROOT}`) |
+| Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês e invalidação automática por impressão digital |
+| Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
+| Motor Python 3.9+ | `engine/skills_doctor.py` | Auditor de cabeçalho YAML, scripts locais, binários do host e atalhos quebrados |
+| Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
+| Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
+| Motor Python 3.9+ | `engine/separar.py` | Inclusão seletiva por linha (`--append --prepare`) no índice do Git para arquivos `SKILL-LOG.md` compartilhados |
+| Skills centrais | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Quatro fluxos portáveis abaixo de 450 linhas seguindo Divulgação Progressiva |
+| Robô de equipe | `steward-bot/` | Fase 2 opcional construída sobre `@grok/agent-sdk` |
+
+## Matriz de Capacidades por Agente
+
+| Capacidade | Antigravity | Claude Code | Cursor | Codex, Grok CLI e Hermes |
+|---|---|---|---|---|
+| 4 skills centrais | Automático (plugin) | Automático (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
+| `rules/AGENTS.md` | Automático (plugin) | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
+| Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
+| Telemetria e captura de correções | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Manual via `/skill-end` | Manual via `/skill-end` |
+| `skills_doctor`, `stocktake` e `SKILL-LOG` | 100% nativo | 100% nativo | 100% nativo | 100% nativo |
+
+## Variáveis de Ambiente (Sobrescritas Opcionais)
+
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `SKILLFORGE_ROOT` | `~/.skillforge/root` ou pasta do kit | Raiz da instalação do kit |
+| `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
+| `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
+| `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
+
+## Verificação Local
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
+
+Para times que mantêm um repositório compartilhado de skills, a pasta `steward-bot/` traz um guardião autônomo endurecido sobre `@grok/agent-sdk`:
+
+- **Execução endurecida (`bot/agent.ts`):** ferramentas nativas restritas a leitura (`read`, `grep`, `glob`, `ls`), `local: { sandbox: true }`, contenção de caminhos em `bot/lib/engine.ts` (`SKILLFORGE_ALLOWED_ROOTS` para diretórios extras) e ausência de diário de memória compartilhado entre canais (impedindo vazamento de mensagens privadas do Slack para pull requests públicos do GitHub).
+- **Agenda semanal (`bot/schedules/weekly-stocktake.ts`):** dispara toda segunda-feira às `12:00 UTC` (`0 12 * * 1`), executa `run_skills_doctor`, `run_stocktake_audit` e `list_pending_proposals` sem consumir tokens de modelo, protege contra execução dupla com gravação condicional CAS no `host.kv` e só abre thread no Slack (`buildSlackAuthContext`) quando há achados acionáveis. Exige `SKILLFORGE_SLACK_CHANNEL` para envio ao Slack e não marca a semana como concluída em caso de falha transitória, permitindo reintento limpo.
+- **Canal GitHub (`bot/channels/github.ts`):** usa `cursorAccount: true` combinado com `checks: true` (elevando a permissão para `contents-write` sem fixar repositórios no código), pagina todos os arquivos do pull request para revisar alterações em `skills/`, `SKILL.md` ou `SKILL-LOG.md`, bloqueia comentários de outros bots e responde a menções `@skill-forge-steward` por meio de `submit_skill_pr_review`.
+- **Canal Slack (`bot/channels/slack.ts`):** usa `envPrefix: "SKILLFORGE"` (`SKILLFORGE_SLACK_BOT_TOKEN` e `SKILLFORGE_SLACK_APP_TOKEN`) com `toolApprovals: true`.
+  - **Nota sobre aprovação por botão:** os botões interativos Aprovar e Recusar para ferramentas marcadas com `needsApproval` (`open_stocktake_pr`) operam em Socket Mode (`npx agent-sdk serve`). Em hospedagem gerenciada v2 (`npx agent-sdk deploy`), aprove chamadas estacionadas pelo painel ou pela API do Cursor, ou conecte manipuladores próprios em `onBlockAction`.
+- **6 ferramentas de servidor (`bot/tools/`):**
+  - Somente leitura (`effect: "read"`): `run_skills_doctor`, `run_stocktake_audit` (sinaliza skills com `450` linhas ou mais) e `list_pending_proposals`.
+  - Escritas governadas: `post_slack_digest` (`idempotent`, exceto com `force: true`, deduplicado por semana no KV), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, deduplicado no KV e no GitHub) e `submit_skill_pr_review` (`effect: "write"`, travado no pull request da sessão).
+
+### Validar o `steward-bot/` Localmente (Sem Chave de API)
+
+```bash
+cd steward-bot
+npm install
+npm run check
+npx agent-sdk validate --dir .
+npx agent-sdk info --dir . --json
+npx agent-sdk tool call run_skills_doctor --dir . --input '{}'
+npx agent-sdk tool call run_stocktake_audit --dir . --input '{}'
+npx agent-sdk eval --dir . --list
+```
+
+### Conectar Slack, GitHub e Executar ou Publicar
+
+```bash
+cd steward-bot
+npx agent-sdk login
+npx agent-sdk slack create --dir . --prefix SKILLFORGE
+npx agent-sdk slack doctor --prefix SKILLFORGE
+# Obrigatório para envio semanal ao Slack:
+export SKILLFORGE_SLACK_CHANNEL=C0123ABCDEF
+# Repositório opcional de destino para pull requests de consolidação (dono/repo):
+export SKILLFORGE_GITHUB_REPO=owner/skills-repo
+# Execução própria em Socket Mode (suporta cartões interativos de aprovação no Slack):
+npx agent-sdk serve --dir . --dev --cursor-events --repo owner/skills-repo
+# Ou hospedagem gerenciada (aprovação pelo painel ou API do Cursor):
+npx agent-sdk deploy --dir . --cursor-events-repo owner/skills-repo
+```
+
+## Identidade Visual
+
+As duas versões do ícone em `1024×1024` (SVG vetorial e PNG) ficam em `assets/`:
+- Claro (padrão): `assets/allla-skill-forge-light.png` e `assets/allla-skill-forge-light.svg`
+- Escuro: `assets/allla-skill-forge.png` e `assets/allla-skill-forge.svg`
+
+## Licença
+
+MIT — consulte [LICENSE](LICENSE).

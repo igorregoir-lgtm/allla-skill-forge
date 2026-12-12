@@ -1,0 +1,9 @@
+node_modules
+package-lock.json
+.env
+.env.local
+.agent-serve
+.agent-sdk
+.state
+memory
+dist

@@ -1,0 +1,42 @@
+---
+name: skill-end
+description: >-
+  Session wrap-up and learning capture workflow. Use at the end of a work session to inspect telemetry evidence (skills used, user corrections, routing gaps), ask what the session taught that merits a new or improved skill, and register governed proposals for human approval.
+---
+
+# skill-end
+
+Turns real session friction into governed, high-signal skill improvements instead of forgotten chat history.
+
+## Procedure
+
+1. **Inspect session evidence** (deterministic, read-only):
+
+```bash
+SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+python3 "$SF_ROOT/engine/session_learning.py" --evidence
+python3 "$SF_ROOT/engine/session_learning.py" --pending
+```
+
+2. **Ask the learning question:** Did this session reveal a recurring mistake, missing guardrail, broken command, or reusable workflow that deserves a new skill or an update to an existing one?
+3. **Register a proposal** (never edit `SKILL.md` silently without approval):
+
+```bash
+python3 "$SF_ROOT/engine/session_learning.py" --propose \
+  --kind improve \
+  --skill "<skill-name>" \
+  --title "<concise title>" \
+  --text "<root cause + exact change proposed>"
+```
+
+4. **Record the human decision** once the user approves or rejects:
+
+```bash
+python3 "$SF_ROOT/engine/session_learning.py" --decide "<slug>" --decision accepted --reason "<why>"
+```
+
+5. **Apply accepted proposals via `skill-creator`**, then close the loop (requires `status == accepted`):
+
+```bash
+python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<what changed>"
+```

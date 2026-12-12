@@ -1,0 +1,14 @@
+{
+  "name": "allla-skill-forge-marketplace",
+  "description": "Official marketplace for allla Skill-Forge — portable self-improvement loop for coding-agent skills.",
+  "owner": {
+    "name": "allla.ai"
+  },
+  "plugins": [
+    {
+      "name": "allla-skill-forge",
+      "source": "./",
+      "description": "Portable self-improvement loop for coding-agent skills across Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes."
+    }
+  ]
+}

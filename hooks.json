@@ -1,0 +1,30 @@
+{
+  "skill-forge-learning": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./engine/session_learning.py --agy-invocation",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "view_file|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./engine/session_learning.py --agy-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./engine/session_learning.py --agy-stop",
+        "timeout": 5
+      }
+    ]
+  }
+}
