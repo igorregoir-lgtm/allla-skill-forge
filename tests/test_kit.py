@@ -35,6 +35,7 @@ class SkillForgeKitTests(KitEnvCase):
 
         cc_plugin = json.loads((KIT_ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(cc_plugin["name"], "allla-skill-forge")
+        self.assertEqual(cc_plugin["version"], plugin["version"], "both manifests carry one version")
         self.assertEqual(cc_plugin.get("license"), "MIT")
         self.assertEqual(cc_plugin.get("hooks"), "./.claude-plugin/hooks.json")
         self.assertEqual(cc_plugin.get("icon"), "./assets/allla-skill-forge-light.png")
