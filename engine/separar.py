@@ -97,24 +97,37 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
         head_lines = _split_lines_preserving_eol(head_text, eol)
         wt_lines = _split_lines_preserving_eol(wt_text, eol)
 
-        # Strict append-only guarantee: HEAD lines must remain an exact prefix of the working tree.
-        if wt_lines[:len(head_lines)] != head_lines:
+        # Walk the working tree in its own order. Keep the line that is next in HEAD and the
+        # lines of this session; any other line is pending from another session and stays out.
+        # HEAD only has to survive in order (a subsequence), not as a prefix: a session can
+        # still stage its line after another session committed one written below it.
+        pending_mine = list(mine)
+        staged_lines: List[str] = []
+        left_out = 0
+        head_pos = 0
+        for ln in wt_lines:
+            if head_pos < len(head_lines) and ln == head_lines[head_pos]:
+                staged_lines.append(ln)
+                head_pos += 1
+            elif ln in pending_mine:
+                pending_mine.remove(ln)
+                staged_lines.append(ln)
+            else:
+                left_out += 1
+        if head_pos != len(head_lines):
             raise SystemExit(
-                "separar: %s was modified before HEAD EOF; --append only supports pure appended lines"
-                % relpath
+                "separar: %s was modified before HEAD EOF (HEAD line %d is changed or missing); "
+                "--append only supports pure appended lines" % (relpath, head_pos + 1)
+            )
+        if pending_mine:
+            raise SystemExit(
+                "separar: line not found in appended working tree tail: %r" % (pending_mine[0][:80],)
             )
 
-        remaining = list(wt_lines[len(head_lines):])
-        for ln in mine:
-            if ln not in remaining:
-                raise SystemExit("separar: line not found in appended working tree tail: %r" % (ln[:80],))
-            remaining.remove(ln)
-
-        staged_lines = head_lines + mine
         trailing = eol if (wt_text.endswith(eol) or head_text.endswith(eol)) else ""
         staged_text = eol.join(staged_lines) + trailing
         print("  %s: staging +%d own line(s) | leaving %d concurrent line(s) unstaged" % (
-            relpath, len(mine), len(remaining)
+            relpath, len(mine), left_out
         ))
 
         if prepare:

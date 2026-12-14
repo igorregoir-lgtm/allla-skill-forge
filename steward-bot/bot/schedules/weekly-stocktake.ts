@@ -21,6 +21,7 @@ type StocktakeSummary = {
 type ProposalSummary = {
   pending: number;
   acceptedUnapplied: number;
+  unreadableCount?: number;
 };
 
 const CLAIM_TTL_MS = 30 * 60 * 1000;
@@ -82,7 +83,10 @@ export default defineSchedule({
         proposalCall.isError ||
         (doctor !== null && (!doctor.ok || doctor.errorCount > 0 || doctor.warningCount > 0)) ||
         (stocktake !== null && (stocktake.changedCount > 0 || stocktake.oversizedCount > 0)) ||
-        (proposals !== null && (proposals.pending > 0 || proposals.acceptedUnapplied > 0));
+        (proposals !== null &&
+          (proposals.pending > 0 ||
+            proposals.acceptedUnapplied > 0 ||
+            (proposals.unreadableCount ?? 0) > 0));
 
       const doctorRecord: JsonObject = doctor
         ? {
@@ -105,6 +109,7 @@ export default defineSchedule({
         ? {
             pending: proposals.pending,
             acceptedUnapplied: proposals.acceptedUnapplied,
+            unreadable: proposals.unreadableCount ?? 0,
           }
         : { error: true };
 
@@ -155,7 +160,7 @@ export default defineSchedule({
         Preflight counts:
         - Doctor: ${doctor ? `${doctor.skillCount} skills (${doctor.errorCount} errors, ${doctor.warningCount} warnings)` : "failed"}
         - Stocktake: ${stocktake ? `${stocktake.totalSkills} skills, ${stocktake.changedCount} changed, ${stocktake.oversizedCount} oversized` : "failed"}
-        - Proposals: ${proposals ? `${proposals.pending} pending, ${proposals.acceptedUnapplied} accepted-unapplied` : "failed"}
+        - Proposals: ${proposals ? `${proposals.pending} pending, ${proposals.acceptedUnapplied} accepted-unapplied, ${proposals.unreadableCount ?? 0} unreadable file(s)` : "failed"}
         ${repoTarget ? `- Target GitHub repository: ${repoTarget}` : "- Target GitHub repository: unset (summarize in Slack without opening a PR unless asked)"}
 
         Re-verify with tools if needed, post a concise team summary in this thread,

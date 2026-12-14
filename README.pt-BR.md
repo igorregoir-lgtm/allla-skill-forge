@@ -24,7 +24,7 @@ O **allla Skill-Forge** transforma a curadoria de skills em um ciclo fechado, au
 1. **Roteamento pré-passo (`skill-match`):** busca offline por TF-IDF com ponte lexical entre português e inglês e invalidação automática de cache quando qualquer skill muda.
 2. **Telemetria em tempo real e detecção de correções (`session_learning.py`):** registra quais skills foram usadas, detecta correções do usuário logo após uma skill atuar e anota lacunas de roteamento em arquivos JSONL com trava de concorrência.
 3. **Encerramento governado de sessão (`skill-end` e `skill-creator`):** transforma atritos reais em propostas formais (`--propose` → `--decide` → `--applied`), garantindo que nenhum agente reescreva suas skills em silêncio sem sua aprovação.
-4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em `SKILL.md`, `scripts/` e `references/` via `quick-diff`, valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
+4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em qualquer arquivo de uma skill via `quick-diff`, valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
 5. **Robô de equipe opcional (`steward-bot/`, `@grok/agent-sdk`):** roda agenda semanal de inventário, revisa pull requests que tocam em `skills/`, publica resumos no Slack e prepara pull requests de consolidação condicionados à aprovação humana.
 
 ## Instalação Rápida (2 Minutos)
@@ -101,7 +101,7 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 
 | Variável | Padrão | Finalidade |
 |---|---|---|
-| `SKILLFORGE_ROOT` | `~/.skillforge/root` ou pasta do kit | Raiz da instalação do kit |
+| `SKILLFORGE_ROOT` | pasta do kit que contém `engine/` | Raiz da instalação do kit. O motor nunca lê `~/.skillforge/root`; esse arquivo é o último recurso dos trechos de shell dentro das skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
@@ -123,7 +123,7 @@ Para times que mantêm um repositório compartilhado de skills, a pasta `steward
   - **Nota sobre aprovação por botão:** os botões interativos Aprovar e Recusar para ferramentas marcadas com `needsApproval` (`open_stocktake_pr`) operam em Socket Mode (`npx agent-sdk serve`). Em hospedagem gerenciada v2 (`npx agent-sdk deploy`), aprove chamadas estacionadas pelo painel ou pela API do Cursor, ou conecte manipuladores próprios em `onBlockAction`.
 - **6 ferramentas de servidor (`bot/tools/`):**
   - Somente leitura (`effect: "read"`): `run_skills_doctor`, `run_stocktake_audit` (sinaliza skills com `450` linhas ou mais) e `list_pending_proposals`.
-  - Escritas governadas: `post_slack_digest` (`idempotent`, exceto com `force: true`, deduplicado por semana no KV), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, deduplicado no KV e no GitHub) e `submit_skill_pr_review` (`effect: "write"`, travado no pull request da sessão).
+  - Escritas governadas: `post_slack_digest` (`idempotent`, exceto com `force: true`, deduplicado por semana no KV), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, deduplicado no KV e no GitHub) e `submit_skill_pr_review` (`effect: "write"`, travado no pull request da sessão; pede mudanças ou comenta e nunca aprova: a aprovação fica com um revisor humano).
 
 ### Validar o `steward-bot/` Localmente (Sem Chave de API)
 

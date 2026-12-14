@@ -113,7 +113,8 @@ def _atomic_write(idx_path: Path, payload: Dict[str, object]) -> None:
         raise
 
 
-def build_index(store: Path) -> Dict[str, object]:
+def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
+    """Builds the index and saves it. With strict=False a failed save is tolerated."""
     docs: List[Dict[str, object]] = []
     df: Counter = Counter()
     if store.is_dir():
@@ -143,7 +144,12 @@ def build_index(store: Path) -> Dict[str, object]:
         "df": dict(df),
         "docs": docs,
     }
-    _atomic_write(paths.match_index_path(), idx)
+    try:
+        _atomic_write(paths.match_index_path(), idx)
+    except OSError:
+        # The saved index is only a cache: a query still answers when it cannot be written.
+        if strict:
+            raise
     return idx
 
 
@@ -162,7 +168,7 @@ def load_index(store: Path) -> Dict[str, object]:
                 return data
         except (OSError, ValueError):
             pass
-    return build_index(store)
+    return build_index(store, strict=False)
 
 
 def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]]:
@@ -174,7 +180,7 @@ def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]
     if not q_toks:
         return []
     q_tf = Counter(q_toks)
-    scored: List[Tuple[float, Dict[str, object]]] = []
+    scored: List[Tuple[bool, float, Dict[str, object]]] = []
     for doc in docs:
         tf = doc.get("tf", {})
         doc_len = float(doc.get("len", 1))
@@ -184,15 +190,19 @@ def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]
                 idf = math.log(1.0 + (n_docs + 1.0) / (1.0 + float(df.get(tok, 0))))
                 score += (float(tf[tok]) / math.sqrt(doc_len)) * idf * math.log(1.0 + qcnt)
         if score > 0.0:
-            scored.append((score, doc))
-    scored.sort(key=lambda item: (-item[0], str(item[1].get("name", ""))))
+            described = bool(str(doc.get("description") or "").strip())
+            scored.append((described, score, doc))
+    # A skill with no description is short, so its name alone would score high. Missing
+    # data must not win: described skills always rank first, the rest follow, flagged.
+    scored.sort(key=lambda item: (not item[0], -item[1], str(item[2].get("name", ""))))
     out = []
-    for sc, doc in scored[:top]:
+    for described, sc, doc in scored[:top]:
         out.append({
             "name": doc["name"],
             "score": round(sc, 4),
             "path": doc["path"],
             "description": doc.get("description", ""),
+            "described": described,
         })
     return out
 
@@ -205,10 +215,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--top", type=int, default=5, help="Max results to return")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
     args = parser.parse_args(argv)
+    if args.top < 1:
+        parser.error("--top must be 1 or more")
 
     st = paths.store_dir(args.store)
+    if not st.is_dir():
+        print("skill_match: store not found: %s" % st, file=sys.stderr)
+        return 1
     if args.rebuild:
-        idx = build_index(st)
+        try:
+            idx = build_index(st)
+        except OSError as exc:
+            print("skill_match: could not save the index (%s)" % exc.__class__.__name__, file=sys.stderr)
+            return 1
         print("index rebuilt: %d skills (%s)" % (idx["total"], st))
         return 0
 
@@ -225,7 +244,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("no skill matched above threshold")
         return 0
     for h in hits:
-        print("  %.3f  %-28s  %s" % (h["score"], h["name"], str(h["description"])[:90]))
+        shown = str(h["description"])[:90] if h["described"] else "(no description: run skills_doctor)"
+        print("  %.3f  %-28s  %s" % (h["score"], h["name"], shown))
     return 0
 
 

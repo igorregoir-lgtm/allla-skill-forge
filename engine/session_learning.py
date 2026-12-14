@@ -18,7 +18,7 @@ import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 try:
     import fcntl
@@ -34,6 +34,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 import skill_match  # noqa: E402
+from exitcodes import EXIT_REFUSED  # noqa: E402
 
 CORRECTION_RE = re.compile(
     r"\b(wrong|incorrect|no,\s+do|instead\s+of|that\s+failed|stop\s+doing|don't\s+do|"
@@ -41,6 +42,28 @@ CORRECTION_RE = re.compile(
     re.IGNORECASE,
 )
 SKILL_PATH_RE = re.compile(r"skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md$", re.IGNORECASE)
+# A skill name is third-party text. Only a name of this shape is echoed into a hook notice,
+# because the host agent reads hook output as part of its own context.
+SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+# Proposal lifecycle: the decisions each status may still receive. A proposal that was
+# already applied is final whatever this table says (see cmd_decide).
+DECISION_TRANSITIONS: Dict[str, frozenset] = {
+    "pending": frozenset({"accepted", "rejected"}),
+    # An acceptance can be withdrawn until it is applied. A rejection is final: whoever wants
+    # the idea back makes a new proposal, so one record never swings back and forth.
+    "accepted": frozenset({"rejected"}),
+    "rejected": frozenset(),
+}
+# The table is also the list of statuses a proposal file may carry: anything else is damage.
+KNOWN_STATUSES = frozenset(DECISION_TRANSITIONS)
+
+# What each Antigravity hook must print for the host to carry on when the hook itself fails.
+_HOOK_FALLBACK_OUTPUT = {
+    "agy_invocation": '{"injectSteps": [], "terminationBehavior": ""}',
+    "agy_tool": "{}",
+    "agy_stop": '{"decision": "allow"}',
+}
 
 
 def _now_iso() -> str:
@@ -86,6 +109,8 @@ def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp_name, target)
     except BaseException:
         try:
@@ -150,20 +175,37 @@ def _recent_skill_for_session(session_id: str) -> Optional[str]:
     return None
 
 
-def _load_proposals() -> List[Dict[str, Any]]:
+def _scan_proposals() -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Returns the readable proposals and the names of the files that could not be read as one.
+
+    A damaged file is reported, never skipped in silence: a proposal that vanishes from the
+    queue would look exactly like a proposal nobody ever made.
+    """
     items: List[Dict[str, Any]] = []
+    unreadable: List[str] = []
     pdir = _proposals_dir(create=False)
     if not pdir.is_dir():
-        return items
+        return items, unreadable
     for p in sorted(pdir.glob("*.json")):
+        if p.name.startswith("."):
+            continue  # a temporary file left by an interrupted atomic write
         try:
             obj = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(obj, dict):
-                obj["_file"] = str(p)
-                items.append(obj)
         except (OSError, ValueError):
+            unreadable.append(p.name)
             continue
-    return items
+        if not isinstance(obj, dict) or obj.get("status") not in KNOWN_STATUSES:
+            # No valid status means nobody can say where the proposal stands: it is damage,
+            # not a pending proposal that the queue would then hide and --decide would accept.
+            unreadable.append(p.name)
+            continue
+        obj["_file"] = str(p)
+        items.append(obj)
+    return items, unreadable
+
+
+def _load_proposals() -> List[Dict[str, Any]]:
+    return _scan_proposals()[0]
 
 
 def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
@@ -184,7 +226,14 @@ def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
 def cmd_propose(args: argparse.Namespace) -> int:
     body = args.text
     if args.text_from:
-        body = Path(args.text_from).read_text(encoding="utf-8")
+        try:
+            body = Path(args.text_from).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print("--propose: cannot read the --text-from file (%s)" % exc.__class__.__name__, file=sys.stderr)
+            return 1
+    if not (body or "").strip():
+        print("--propose: the proposal text is empty", file=sys.stderr)
+        return EXIT_REFUSED
     with _state_lock():
         slug = "%s-%s-%s" % (_today(), _slugify(args.kind), _slugify(args.skill or args.title))
         pdir = _proposals_dir(create=True)
@@ -215,12 +264,20 @@ def cmd_decide(args: argparse.Namespace) -> int:
         prop = _find_single_proposal(args.slug)
         if prop is None:
             return 1
+        slug = prop.get("slug", args.slug)
+        current = str(prop["status"])
+        if prop.get("applied"):
+            print("proposal %s was already applied; its decision is final" % slug, file=sys.stderr)
+            return EXIT_REFUSED
+        if args.decision not in DECISION_TRANSITIONS.get(current, frozenset()):
+            print("proposal %s is %s and cannot be decided as %s" % (slug, current, args.decision), file=sys.stderr)
+            return EXIT_REFUSED
         fpath = Path(prop.pop("_file"))
         now = _now_iso()
         prop["status"] = args.decision
         prop["decided_at"] = now
-        if args.reason:
-            prop["decision_reason"] = args.reason
+        # Always overwritten: a withdrawal must not keep the reason given for the acceptance.
+        prop["decision_reason"] = args.reason or ""
         prop.setdefault("history", []).append({"ts": now, "event": args.decision, "reason": args.reason or ""})
         _atomic_write_json(fpath, prop)
     print("proposal %s -> %s" % (prop["slug"], args.decision))
@@ -232,13 +289,19 @@ def cmd_applied(args: argparse.Namespace) -> int:
         prop = _find_single_proposal(args.slug)
         if prop is None:
             return 1
+        if prop.get("applied"):
+            print(
+                "proposal %s was already applied; the first record stands" % prop.get("slug", args.slug),
+                file=sys.stderr,
+            )
+            return EXIT_REFUSED
         if prop.get("status") != "accepted":
             print(
                 "proposal %s cannot be marked applied while status=%r (accept it first with --decide)"
                 % (prop.get("slug", args.slug), prop.get("status")),
                 file=sys.stderr,
             )
-            return 1
+            return EXIT_REFUSED
         fpath = Path(prop.pop("_file"))
         now = _now_iso()
         prop["applied"] = True
@@ -251,7 +314,7 @@ def cmd_applied(args: argparse.Namespace) -> int:
 
 
 def cmd_pending(args: argparse.Namespace) -> int:
-    all_p = _load_proposals()
+    all_p, unreadable = _scan_proposals()
     pending = [p for p in all_p if p.get("status") == "pending"]
     accepted_unapplied = [p for p in all_p if p.get("status") == "accepted" and not p.get("applied")]
     summary = {
@@ -270,16 +333,24 @@ def cmd_pending(args: argparse.Namespace) -> int:
             }
             for p in pending + accepted_unapplied
         ],
+        "unreadable": unreadable,
     }
+    if unreadable:
+        print(
+            "[skill-forge] %d proposal file(s) could not be read: %s" % (len(unreadable), ", ".join(unreadable)),
+            file=sys.stderr,
+        )
+    # The counts above cover only the files that could be read, so a damaged queue is an error.
+    status = 1 if unreadable else 0
     if args.as_json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
-        return 0
-    print("proposals: total=%d pending=%d accepted_unapplied=%d rejected=%d" % (
-        summary["total"], summary["pending"], summary["accepted_unapplied"], summary["rejected"]
+        return status
+    print("proposals: total=%d pending=%d accepted_unapplied=%d rejected=%d unreadable=%d" % (
+        summary["total"], summary["pending"], summary["accepted_unapplied"], summary["rejected"], len(unreadable)
     ))
     for item in summary["items"]:
         print("  [%s] %s (%s): %s" % (item["status"], item["slug"], item["skill"] or "new", item["title"]))
-    return 0
+    return status
 
 
 def cmd_observe(args: argparse.Namespace) -> int:
@@ -303,13 +374,15 @@ def cmd_evidence(args: argparse.Namespace) -> int:
         obs = [r for r in obs if r.get("session") == args.session]
         unmatched = [r for r in unmatched if r.get("session") == args.session]
     counts = Counter(str(r.get("skill", "")).split(":")[-1].strip() for r in used if r.get("skill"))
+    proposals, unreadable = _scan_proposals()
     panel = {
         "generated_at": _now_iso(),
         "session": args.session or "all",
         "skills_used": dict(counts.most_common(20)),
         "observations": obs[-20:],
         "unmatched_prompts": unmatched[-20:],
-        "pending_proposals": len([p for p in _load_proposals() if p.get("status") == "pending"]),
+        "pending_proposals": len([p for p in proposals if p.get("status") == "pending"]),
+        "unreadable_proposals": len(unreadable),
     }
     print(json.dumps(panel, ensure_ascii=False, indent=2))
     return 0
@@ -348,10 +421,11 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
             "note": prompt_text[:200],
             "source": "correction_hook",
         })
-        notices.append(
-            "[skill-forge] Correction detected after using skill `%s`. "
-            "If the skill caused the error, capture a proposal during `/skill-end`." % last_skill
-        )
+        if SAFE_SKILL_NAME_RE.fullmatch(last_skill):
+            notices.append(
+                "[skill-forge] Correction detected after using skill `%s`. "
+                "If the skill caused the error, capture a proposal during `/skill-end`." % last_skill
+            )
     hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
     if not hits and len(prompt_text.split()) >= 5:
         _append_jsonl("skill-match-gaps.jsonl", {
@@ -361,8 +435,14 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
             "prompt_preview": prompt_text[:160],
         })
     elif hits and hits[0]["score"] >= 0.4:
-        top_names = ", ".join(h["name"] for h in hits[:3])
-        notices.append("[skill-forge] Top skill candidates: %s (use `skill-match` to confirm)." % top_names)
+        suggested = [
+            str(h["name"]) for h in hits[:3]
+            if h.get("described") and SAFE_SKILL_NAME_RE.fullmatch(str(h["name"]))
+        ]
+        if suggested:
+            notices.append(
+                "[skill-forge] Top skill candidates: %s (use `skill-match` to confirm)." % ", ".join(suggested)
+            )
     return notices
 
 
@@ -467,6 +547,18 @@ def cmd_cc_end() -> int:
     return 0
 
 
+def _run_hook(name: str, handler: Callable[[], int]) -> int:
+    """Telemetry hooks observe a session; they must never break it or block a prompt."""
+    try:
+        return handler()
+    except Exception as exc:  # noqa: BLE001 - any failure here must stay out of the user's way
+        print("[skill-forge] %s hook skipped: %s" % (name.replace("_", "-"), exc.__class__.__name__), file=sys.stderr)
+        fallback = _HOOK_FALLBACK_OUTPUT.get(name)
+        if fallback is not None:
+            print(fallback)
+        return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Skill-Forge portable session learning engine.")
     sub = p.add_mutually_exclusive_group(required=True)
@@ -489,7 +581,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--title", default="")
     p.add_argument("--text", default="")
     p.add_argument("--text-from", default="")
-    p.add_argument("--decision", choices=("accepted", "rejected"), default="accepted")
+    p.add_argument("--decision", choices=("accepted", "rejected"), default=None)
     p.add_argument("--reason", default="")
     p.add_argument("--note", default="")
     p.add_argument("--session", default="")
@@ -497,8 +589,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = p.parse_args(argv)
 
     if args.propose:
+        if not args.title.strip() or not (args.text.strip() or args.text_from):
+            p.error("--propose requires --title and --text (or --text-from)")
         return cmd_propose(args)
     if args.decide is not None:
+        if args.decision is None:
+            # No default on purpose: an approval gate must never be passed by leaving a flag out.
+            p.error("--decide requires an explicit --decision accepted|rejected")
         args.slug = args.decide
         return cmd_decide(args)
     if args.applied is not None:
@@ -510,20 +607,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_observe(args)
     if args.evidence:
         return cmd_evidence(args)
-    if args.agy_invocation:
-        return cmd_agy_invocation()
-    if args.agy_tool:
-        return cmd_agy_tool()
-    if args.agy_stop:
-        return cmd_agy_stop()
-    if args.cc_start:
-        return cmd_cc_start()
-    if args.cc_prompt:
-        return cmd_cc_prompt()
-    if args.cc_skill:
-        return cmd_cc_skill()
-    if args.cc_end:
-        return cmd_cc_end()
+    hooks = (
+        ("agy_invocation", cmd_agy_invocation),
+        ("agy_tool", cmd_agy_tool),
+        ("agy_stop", cmd_agy_stop),
+        ("cc_start", cmd_cc_start),
+        ("cc_prompt", cmd_cc_prompt),
+        ("cc_skill", cmd_cc_skill),
+        ("cc_end", cmd_cc_end),
+    )
+    for flag, handler in hooks:
+        if getattr(args, flag):
+            return _run_hook(flag, handler)
     return 0
 
 

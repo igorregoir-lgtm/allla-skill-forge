@@ -16,6 +16,7 @@ type PendingSummary = {
     title: string;
     status: string;
   }>;
+  unreadable?: string[];
 };
 
 export default defineTool({
@@ -37,12 +38,22 @@ export default defineTool({
       ["--pending", "--json"],
       { dataDir: resolvedData },
     );
-    if (res.exitCode !== 0) {
+    // Exit code 1 with a JSON summary means some proposal files could not be read. The
+    // counts still hold for the readable ones, so report the damage instead of failing blind.
+    let parsed: PendingSummary | undefined;
+    if (res.exitCode === 0 || res.exitCode === 1) {
+      try {
+        parsed = JSON.parse(res.stdout) as PendingSummary;
+      } catch {
+        parsed = undefined;
+      }
+    }
+    if (parsed === undefined || typeof parsed.total !== "number") {
       throw new Error(
         `session_learning --pending failed (exit ${res.exitCode}): ${res.stderr.trim() || res.stdout.trim()}`,
       );
     }
-    const parsed = JSON.parse(res.stdout) as PendingSummary;
+    const unreadable = Array.isArray(parsed.unreadable) ? parsed.unreadable : [];
     return {
       dataDir: resolvedData,
       total: parsed.total,
@@ -51,6 +62,8 @@ export default defineTool({
       accepted: parsed.accepted,
       rejected: parsed.rejected,
       items: parsed.items,
+      unreadableCount: unreadable.length,
+      unreadable,
     };
   },
 });

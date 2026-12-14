@@ -5,13 +5,14 @@ import * as z from "zod/v4";
 
 export default defineTool({
   description: prompt`
-    Post a review decision on the current GitHub pull request session after
-    running skills_doctor and stocktake checks. Bound to the session PR so it
-    can never post to an unrelated pull request.
+    Post a review on the current GitHub pull request session after running
+    skills_doctor and stocktake checks: request changes, or leave a comment.
+    It never approves, because approval stays with a human reviewer. Bound to
+    the session PR so it can never post to an unrelated pull request.
   `,
   effect: "write",
   inputSchema: z.object({
-    verdict: z.enum(["approve", "request_changes", "comment"]),
+    verdict: z.enum(["request_changes", "comment"]),
     summary: z
       .string()
       .min(10)
@@ -37,7 +38,6 @@ export default defineTool({
     }
 
     const eventMap = {
-      approve: "APPROVE",
       request_changes: "REQUEST_CHANGES",
       comment: "COMMENT",
     } as const;
