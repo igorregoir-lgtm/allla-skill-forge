@@ -29,7 +29,7 @@ python3 "$SF_ROOT/engine/session_learning.py" --propose \
   --text "<root cause + exact change proposed>"
 ```
 
-4. **Record the human decision** once the user approves or rejects:
+4. **Record the human decision** once the user approves or rejects. `--decision` is mandatory: leaving it out is refused, never read as approval. An acceptance can be withdrawn with `--decision rejected` until it is applied. A rejected or applied proposal is final; to bring the idea back, register a new proposal:
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --decide "<slug>" --decision accepted --reason "<why>"

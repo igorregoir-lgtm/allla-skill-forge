@@ -14,6 +14,10 @@ from typing import List, Optional
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
+import skills_link  # noqa: E402
+
+# Same limit the steward bot flags (steward-bot/bot/tools/run_stocktake_audit.ts); a test keeps them equal.
+MAX_RECOMMENDED_LINES = 450
 
 FM_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.S)
 FENCED_SH = re.compile(r"```(?:bash|sh|shell|console|zsh)[^\n]*\n(.*?)```", re.S)
@@ -76,6 +80,9 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         if not entries:
             print("skills_doctor: skill '%s' not found in %s" % (only_skill, store), file=sys.stderr)
             return 1
+    if not entries:
+        # Nothing was inspected, so nothing can be called healthy.
+        errors.append("store has no skills: %s" % store)
 
     for d in entries:
         name = d.name
@@ -85,7 +92,17 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         if not sm.is_file():
             errors.append("%s: missing SKILL.md" % name)
             continue
-        raw = sm.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            raw = sm.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            errors.append("%s: unreadable SKILL.md (%s)" % (name, exc.__class__.__name__))
+            continue
+        line_count = len(raw.splitlines())
+        if line_count >= MAX_RECOMMENDED_LINES:
+            warns.append(
+                "%s: SKILL.md has %d lines (>= %d); move detail into references/"
+                % (name, line_count, MAX_RECOMMENDED_LINES)
+            )
         m = FM_RE.match(raw)
         if not m:
             errors.append("%s: missing YAML frontmatter" % name)
@@ -124,12 +141,18 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
             elif t.is_dir():
                 scan_dirs.append(t)
 
+    store_real = os.path.realpath(str(store))
     for base in scan_dirs:
         for child in sorted(base.iterdir()):
             if only_skill and child.name != only_skill:
                 continue
             if child.is_symlink() and not child.exists():
-                errors.append("broken symlink: %s" % child)
+                # Only a link that belongs to this store is this store's failure. A broken
+                # link somebody else left in a tool folder is reported, and nothing more.
+                if base == store or skills_link._points_into(child, store_real):
+                    errors.append("broken symlink: %s" % child)
+                else:
+                    warns.append("broken symlink not managed by this store: %s" % child)
 
     print("skills_doctor: %d skills (%d errors, %d warnings)" % (len(entries), len(errors), len(warns)))
     for e in errors:

@@ -6,12 +6,13 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 import tempfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Set
 
 try:
     import fcntl
@@ -27,6 +28,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 import skill_match  # noqa: E402
+from exitcodes import EXIT_REFUSED  # noqa: E402
+
+# The only verdicts save-results stores. A missing or unknown one is refused, never read as "Keep".
+PLAIN_VERDICTS = ("Keep", "Improve", "Update", "Retire")
+MERGE_VERDICT_RE = re.compile(r"^Merge into (\S+)$")
+_SKIPPED_TREE_PARTS = frozenset({"__pycache__", "node_modules"})
 
 
 @contextlib.contextmanager
@@ -53,18 +60,19 @@ def _results_lock(res_path: Path) -> Iterator[None]:
 
 
 def _skill_mtime_utc(skill_dir: Path, skill_md: Path) -> str:
+    """Newest mtime of any file of the skill, so an edit anywhere in it reopens its verdict."""
     max_ns = skill_md.stat().st_mtime_ns
-    for sub in ("scripts", "references"):
-        sub_dir = skill_dir / sub
-        if sub_dir.is_dir():
-            for child in sub_dir.rglob("*"):
-                if child.is_file():
-                    try:
-                        ns = child.stat().st_mtime_ns
-                        if ns > max_ns:
-                            max_ns = ns
-                    except OSError:
-                        continue
+    for child in skill_dir.rglob("*"):
+        rel_parts = child.relative_to(skill_dir).parts
+        if any(part.startswith(".") or part in _SKIPPED_TREE_PARTS for part in rel_parts):
+            continue
+        try:
+            if child.is_file():
+                ns = child.stat().st_mtime_ns
+                if ns > max_ns:
+                    max_ns = ns
+        except OSError:
+            continue
     dt = datetime.fromtimestamp(max_ns / 1_000_000_000.0, tz=timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -187,6 +195,64 @@ def cmd_quick_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verdict_problems(
+    incoming: Dict[str, Any], inv: Dict[str, Dict[str, Any]], removed: Set[str]
+) -> List[str]:
+    """Everything that makes a batch unacceptable. An empty list means every entry can be saved.
+
+    `removed` holds the names that still have a saved verdict although their folder left the
+    store. Such a skill can only be closed (retired or merged), which clears it from the
+    baseline; any other name that is not in the store is a typo and is refused.
+    """
+    problems: List[str] = []
+    if not incoming:
+        problems.append("the input has no verdicts")
+    retiring = {
+        name for name, entry in incoming.items()
+        if isinstance(entry, dict) and isinstance(entry.get("verdict"), str) and entry["verdict"].strip() == "Retire"
+    }
+    for name, entry in incoming.items():
+        if name not in inv and name not in removed:
+            problems.append("%s: unknown skill (not in the store)" % name)
+            continue
+        if not isinstance(entry, dict):
+            problems.append("%s: expected an object with 'verdict' and 'reason'" % name)
+            continue
+        verdict = entry.get("verdict")
+        if not isinstance(verdict, str) or not verdict.strip():
+            problems.append("%s: missing verdict" % name)
+            continue
+        verdict = verdict.strip()
+        if "reason" in entry and not isinstance(entry["reason"], str):
+            problems.append("%s: reason must be text" % name)
+            continue
+        merge = MERGE_VERDICT_RE.match(verdict)
+        if merge is not None:
+            target = merge.group(1)
+            if target == name or target not in inv:
+                problems.append("%s: merge target %r is not another skill in the store" % (name, target))
+            elif target in retiring:
+                problems.append("%s: merge target %r is retired by this same batch" % (name, target))
+            continue
+        if verdict not in PLAIN_VERDICTS:
+            problems.append(
+                "%s: unknown verdict %r (use %s, or 'Merge into <skill>')"
+                % (name, verdict, ", ".join(PLAIN_VERDICTS))
+            )
+        elif name in removed and verdict != "Retire":
+            problems.append(
+                "%s: its folder is no longer in the store; close it with 'Retire' or 'Merge into <skill>'" % name
+            )
+    return problems
+
+
+def _refuse(problems: List[str]) -> int:
+    print("save-results: batch refused, nothing was saved (%d problem(s)):" % len(problems), file=sys.stderr)
+    for problem in problems:
+        print("  - %s" % problem, file=sys.stderr)
+    return EXIT_REFUSED
+
+
 def cmd_save_results(args: argparse.Namespace) -> int:
     try:
         raw = Path(args.input_file).read_text(encoding="utf-8") if args.input_file else sys.stdin.read()
@@ -203,7 +269,16 @@ def cmd_save_results(args: argparse.Namespace) -> int:
         print("save-results: invalid JSON input: %s" % exc, file=sys.stderr)
         return 1
     if isinstance(incoming, list):
-        incoming = {d["name"]: d for d in incoming if isinstance(d, dict) and "name" in d}
+        listed: Dict[str, Any] = {}
+        for pos, item in enumerate(incoming):
+            item_name = item.get("name") if isinstance(item, dict) else None
+            if not isinstance(item_name, str) or not item_name.strip():
+                return _refuse(["item %d of the list has no skill name" % pos])
+            if item_name in listed:
+                # The last entry used to win in silence and hide an earlier invalid one.
+                return _refuse(["%s appears more than once in the list" % item_name])
+            listed[item_name] = item
+        incoming = listed
     if not isinstance(incoming, dict):
         print("save-results: expected object or list", file=sys.stderr)
         return 1
@@ -216,16 +291,25 @@ def cmd_save_results(args: argparse.Namespace) -> int:
     with _results_lock(res_p):
         prev = _load_results_dict(res_p)
         prev_raw = prev.get("skills")
+        prev_skills: Dict[str, Any] = dict(prev_raw) if isinstance(prev_raw, dict) else {}
+        removed = set(prev_skills) - set(inv)
+        # All or nothing: one bad entry refuses the whole batch, so a typo can never wipe or
+        # half-write the saved verdicts.
+        problems = _verdict_problems(incoming, inv, removed)
+        if problems:
+            return _refuse(problems)
         # In full mode, start fresh so stale verdicts are never silently carried over as completed.
-        skills: Dict[str, Any] = {} if args.mode == "full" else (dict(prev_raw) if isinstance(prev_raw, dict) else {})
+        skills: Dict[str, Any] = {} if args.mode == "full" else prev_skills
         saved_count = 0
+        cleared_count = 0
         for name, v in incoming.items():
-            if not isinstance(v, dict) or name not in inv:
+            if name in removed:
+                cleared_count += 1  # closed: the filter below drops it from the baseline
                 continue
             meta = inv[name]
             skills[name] = {
                 "path": meta["path"],
-                "verdict": v.get("verdict", "Keep"),
+                "verdict": v["verdict"].strip(),
                 "reason": v.get("reason", ""),
                 "mtime": meta["mtime"],
             }
@@ -248,6 +332,8 @@ def cmd_save_results(args: argparse.Namespace) -> int:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp_name, res_p)
         except BaseException:
             try:
@@ -256,7 +342,9 @@ def cmd_save_results(args: argparse.Namespace) -> int:
                 pass
             raise
 
-    print("%s: %d verdict(s) saved, %d/%d skills (%s)" % (res_p, saved_count, fresh_evals, total, args.mode))
+    print("%s: %d verdict(s) saved, %d removed skill(s) closed, %d/%d skills (%s)" % (
+        res_p, saved_count, cleared_count, fresh_evals, total, args.mode
+    ))
     return 0
 
 

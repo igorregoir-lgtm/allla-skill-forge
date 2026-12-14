@@ -7,45 +7,15 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 
-KIT_ROOT = Path(__file__).resolve().parent.parent
+from kit_env import KIT_ROOT, KitEnvCase
+
 HOME_LEAK_RE = re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")
 
 
-class SkillForgeKitTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="skill-forge-test-")
-        self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / "home"
-        self.data = Path(self.tmp.name) / "data"
-        self.home.mkdir()
-        self.data.mkdir()
-        for rel in (".claude", ".codex", ".grok", ".gemini/config", ".hermes/skills"):
-            (self.home / rel).mkdir(parents=True, exist_ok=True)
-        self.env = dict(os.environ)
-        self.env["HOME"] = str(self.home)
-        self.env["SKILLFORGE_ROOT"] = str(KIT_ROOT)
-        self.env["SKILLFORGE_DATA"] = str(self.data)
-        self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")
-        self.env["PLUGIN_ROOT"] = str(KIT_ROOT)
-        self.env["PLUGIN_DATA"] = str(self.data)
-        self.env.pop("SKILLFORGE_STATE", None)
-        self.env.pop("SKILLFORGE_RESULTS", None)
-
-    def run_py(self, script: str, *args: str, stdin_text: str = "") -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, str(KIT_ROOT / "engine" / script)] + list(args),
-            input=stdin_text,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
+class SkillForgeKitTests(KitEnvCase):
     def test_manifests_and_hooks_valid_and_zero_private_leaks(self):
         self.assertTrue((KIT_ROOT / "LICENSE").is_file())
         plugin = json.loads((KIT_ROOT / "plugin.json").read_text(encoding="utf-8"))
@@ -359,6 +329,7 @@ class SkillForgeKitTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
         log = repo / "SKILL-LOG.md"
         log.write_bytes(b"# Log\r\n| base |\r\n")
         subprocess.run(["git", "-C", str(repo), "add", "SKILL-LOG.md"], check=True)

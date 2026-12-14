@@ -24,7 +24,7 @@ Coding-agent skill libraries decay fast: skills grow past 500 lines, scripts bre
 1. **Pre-step routing (`skill-match`):** Offline TF-IDF discovery with an English and Portuguese lexical bridge and automatic cache invalidation.
 2. **Real-time telemetry & correction detection (`session_learning.py`):** Captures which skills are used, detects user corrections immediately after a skill runs, and logs routing gaps into locked JSONL files.
 3. **Governed session wrap-up (`skill-end` & `skill-creator`):** Converts friction into approval-gated proposals (`--propose` → `--decide` → `--applied`) so agents never silently rewrite your skills.
-4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across `SKILL.md`, `scripts/`, and `references/` for `< 0.2s` incremental diffs, validates YAML frontmatter and host CLIs, and enforces collision-free per-skill symlinks.
+4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for `< 0.2s` incremental diffs, validates YAML frontmatter and host CLIs, and enforces collision-free per-skill symlinks.
 5. **Optional Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`):** Runs weekly stocktake schedules, reviews pull requests touching `skills/`, posts Slack digests, and prepares approval-gated consolidation pull requests.
 
 ## Quick Install (2 Minutes)
@@ -101,7 +101,7 @@ To cleanly remove only the symlinks created by this kit:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SKILLFORGE_ROOT` | `~/.skillforge/root` or script parent | Path to the kit root |
+| `SKILLFORGE_ROOT` | the kit folder that holds `engine/` | Path to the kit root. The engine never reads `~/.skillforge/root`; that file is the last fallback of the shell snippets inside the skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (or `PLUGIN_DATA`) | Base directory for state, logs, and index |
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` or `<root>/skills` | Canonical skills store |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
@@ -123,7 +123,7 @@ For shared team skill repositories, `steward-bot/` packages a hardened team stew
   - **Approval mode note:** Native Slack Approve and Deny button clicks on `needsApproval` tools (`open_stocktake_pr`) resolve over Socket Mode (`npx agent-sdk serve`). On Cursor-managed v2 hosting (`npx agent-sdk deploy`), approve parked calls via the Cursor dashboard or API, or wire custom `onBlockAction` handlers.
 - **6 Server Tools (`bot/tools/`):**
   - Read-only (`effect: "read"`): `run_skills_doctor`, `run_stocktake_audit` (flags skills `>= 450` lines), `list_pending_proposals`.
-  - Governed writes: `post_slack_digest` (`idempotent` unless `force: true`, KV weekly dedupe), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, KV + GitHub PR dedupe), `submit_skill_pr_review` (`effect: "write"`, bound to the active PR session).
+  - Governed writes: `post_slack_digest` (`idempotent` unless `force: true`, KV weekly dedupe), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, KV + GitHub PR dedupe), `submit_skill_pr_review` (`effect: "write"`, bound to the active PR session; it requests changes or comments and never approves, so approval stays with a human reviewer).
 
 ### Verify `steward-bot/` Locally (No API Key Required)
 

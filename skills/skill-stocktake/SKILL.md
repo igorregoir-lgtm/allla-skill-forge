@@ -26,7 +26,7 @@ python3 "$SF_ROOT/engine/stocktake.py" scan --json
 ```
 
 3. **Evaluate each changed skill** holistically into one verdict: `Keep`, `Improve`, `Update`, `Merge into <target>`, or `Retire`, always writing a concrete, self-contained `reason`.
-4. **Persist verdicts atomically** (uses real UTC mtimes from disk; accepts a JSON object keyed by skill name or a list of `{"name", "verdict", "reason"}` objects):
+4. **Persist verdicts atomically** (uses real UTC mtimes from disk; accepts a JSON object keyed by skill name or a list of `{"name", "verdict", "reason"}` objects). The batch is all or nothing: a missing or unknown verdict, an unknown skill name, or a `Merge into <target>` whose target is not another skill in the store refuses the whole batch with exit code `2` and saves nothing. A skill whose folder you already removed is closed with `Retire` or `Merge into <skill>`, which clears it from the baseline:
 
 ```bash
 cat <<'EOF' | python3 "$SF_ROOT/engine/stocktake.py" save-results --mode quick
