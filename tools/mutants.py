@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Deterministic mutation run: proves the suite fails when a promise of the kit is broken.
+
+    python3 tools/mutants.py            # every mutant
+    python3 tools/mutants.py O1 E3      # some of them
+    python3 tools/mutants.py --list
+
+Copies the kit to a temporary folder, checks that the tests every mutant relies on pass
+there unchanged (the baseline), then plants one mutant at a time and runs its tests. A
+mutant is killed when its tests fail. The real working tree is never modified.
+
+Each mutant is an exact text replacement that must match once. When a refactor moves the
+text, the mutant reports NOT APPLIED and the run fails: update the mutant, never drop it
+quietly.
+
+Exit codes follow engine/exitcodes.py: 0 every mutant killed; 2 a mutant survived (the
+suite missed a broken promise); 1 the run could not decide (red baseline, a mutant that did
+not apply, bot mutants without steward-bot/node_modules).
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import List, NamedTuple, Sequence
+
+KIT_ROOT = Path(__file__).resolve().parent.parent
+BOT = "npm test"
+SKIP = {".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".defeitos",
+        ".agent-sdk", ".agent-serve", ".state", "dist", "memory"}
+
+
+class Mutant(NamedTuple):
+    id: str
+    breaks: str
+    path: str
+    old: str
+    new: str
+    tests: Sequence[str]  # unittest names under tests/, or BOT for the steward bot suite
+
+
+MUTANTS: List[Mutant] = [
+    # Code that predates the 2026-12-12 audit: eight of these survived then (RF-28).
+    Mutant("O1", "IDF replaced by a constant", "engine/skill_match.py",
+           "idf = math.log(1.0 + (n_docs + 1.0) / (1.0 + float(df.get(tok, 0))))", "idf = 1.0",
+           ["test_old_code_guards.RouterRanking"]),
+    Mutant("O2", "references/ left out of the change scan", "engine/stocktake.py",
+           'if not any(part.startswith(".") or part in _SKIPPED_TREE_PARTS for part in rel_parts):',
+           'if not any(part.startswith(".") or part in _SKIPPED_TREE_PARTS or part == "references" for part in rel_parts):',
+           ["test_old_code_guards.StocktakeWindows"]),
+    Mutant("O3", "--decision defaults to rejected", "engine/session_learning.py",
+           'p.add_argument("--decision", choices=("accepted", "rejected"), default=None)',
+           'p.add_argument("--decision", choices=("accepted", "rejected"), default="rejected")',
+           ["test_defect_guards.ProposalGateGuards"]),
+    Mutant("O4", "doctor stops comparing the name with the folder", "engine/skills_doctor.py",
+           "if not fn or fn.group(1).strip().strip(\"\\\"'\") != name:", "if False:",
+           ["test_old_code_guards.DoctorNames"]),
+    Mutant("O5", "telemetry written without the state lock", "engine/session_learning.py",
+           "    with _state_lock():\n        target = paths.state_dir() / filename",
+           "    if True:\n        paths.state_dir().mkdir(parents=True, exist_ok=True)\n        target = paths.state_dir() / filename",
+           ["test_old_code_guards.TelemetryLock"]),
+    Mutant("O6", "30-day usage window widened to 30000 days", "engine/stocktake.py",
+           "if delta <= timedelta(days=30):", "if delta <= timedelta(days=30000):",
+           ["test_old_code_guards.StocktakeWindows"]),
+    Mutant("O7", "ranking tie-break by name removed", "engine/skill_match.py",
+           'scored.sort(key=lambda item: (not item[0], -item[1], str(item[2].get("name", ""))))',
+           "scored.sort(key=lambda item: (not item[0], -item[1]))",
+           ["test_old_code_guards.RouterRanking"]),
+    Mutant("O8", "'errado' dropped from the correction words", "engine/session_learning.py",
+           'r"errado|nao\\s+e\\s+isso|', 'r"nao\\s+e\\s+isso|',
+           ["test_old_code_guards.CorrectionWords"]),
+    Mutant("O9", "--remove deletes any symlink", "engine/skills_link.py",
+           "                    if _points_into(child, store_real):\n                        if not dry:\n                            child.unlink()",
+           "                    if child.is_symlink():\n                        if not dry:\n                            child.unlink()",
+           ["test_old_code_guards.LinkRemoval"]),
+    # The approval gate (waves 0 and 1): silence, an agent or a skipped rule never approves.
+    Mutant("G1", "a decision with no --decision is accepted", "engine/session_learning.py",
+           'p.add_argument("--decision", choices=("accepted", "rejected"), default=None)',
+           'p.add_argument("--decision", choices=("accepted", "rejected"), default="accepted")',
+           ["test_defect_guards.ProposalGateGuards"]),
+    Mutant("G2", "the transition table is ignored", "engine/session_learning.py",
+           "        if args.decision not in DECISION_TRANSITIONS.get(current, frozenset()):", "        if False:",
+           ["test_defect_guards.ProposalTransitionTableGuards", "test_defect_guards.ProposalGateGuards"]),
+    Mutant("G3", "a rejection can become an acceptance", "engine/session_learning.py",
+           '    "rejected": frozenset(),', '    "rejected": frozenset({"accepted"}),',
+           ["test_defect_guards.ProposalGateGuards"]),
+    Mutant("G4", "an agent's name is accepted as the decider", "engine/session_learning.py",
+           "    elif all(w in NOT_A_PERSON_WORDS for w in words):", "    elif False:",
+           ["test_decision_gate"]),
+    Mutant("G5", "a placeholder reason is accepted", "engine/session_learning.py",
+           "    if len(reason) < MIN_REASON_CHARS or PLACEHOLDER_RE.fullmatch(reason):", "    if False:",
+           ["test_decision_gate"]),
+    Mutant("G6", "an invalid stocktake batch is saved", "engine/stocktake.py",
+           "        if problems:\n            return _refuse(problems)", "        if False:\n            return _refuse(problems)",
+           ["test_defect_guards.StocktakeSaveResultsGuards"]),
+    Mutant("G7", "the bot may approve a pull request", "steward-bot/bot/tools/submit_skill_pr_review.ts",
+           'verdict: z.enum(["request_changes", "comment"])', 'verdict: z.enum(["approve", "request_changes", "comment"])',
+           ["test_defect_guards.BotGovernanceGuards"]),
+    Mutant("G8", "a stranger's comment wakes the bot", "steward-bot/bot/lib/policy.ts",
+           'const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);',
+           'const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"]);',
+           [BOT]),
+    Mutant("G9", "a doctor run that checked nothing reads as healthy", "steward-bot/bot/lib/doctor.ts",
+           "  if (skillCount === 0) {\n    state = \"no_data\";", "  if (false) {\n    state = \"no_data\";",
+           [BOT]),
+    # Exit codes (wave 2): 1 could not run, 2 refused by rule.
+    Mutant("E1", "doctor refusal exits 1", "engine/skills_doctor.py",
+           "    return EXIT_REFUSED if errors else EXIT_OK", "    return EXIT_ERROR if errors else EXIT_OK",
+           ["test_exit_codes.DoctorExitCodes"]),
+    Mutant("E2", "an empty store is a doctor refusal", "engine/skills_doctor.py",
+           "(2).\n        return EXIT_ERROR", "(2).\n        return EXIT_REFUSED",
+           ["test_exit_codes.DoctorExitCodes"]),
+    Mutant("E3", "separar refusal exits 1", "engine/separar.py",
+           "        return EXIT_REFUSED\n    except CouldNotRun", "        return EXIT_ERROR\n    except CouldNotRun",
+           ["test_exit_codes.SepararExitCodes"]),
+    Mutant("E4", "a missing lines file crashes separar", "engine/separar.py",
+           "    except OSError as exc:\n        raise CouldNotRun(\"cannot read %s (%s)\" % (my_lines_file,",
+           "    except KeyError as exc:\n        raise CouldNotRun(\"cannot read %s (%s)\" % (my_lines_file,",
+           ["test_exit_codes.SepararExitCodes"]),
+    Mutant("E5", "a deleted tracked file crashes separar", "engine/separar.py",
+           "        except OSError as exc:\n            raise CouldNotRun(\"cannot read %s (%s)\" % (relpath,",
+           "        except KeyError as exc:\n            raise CouldNotRun(\"cannot read %s (%s)\" % (relpath,",
+           ["test_exit_codes.SepararExitCodes"]),
+    Mutant("E6", "a file that is not UTF-8 crashes separar", "engine/separar.py",
+           "        except UnicodeDecodeError:\n            raise Refused(\"%s is not UTF-8 text\" % relpath)",
+           "        except KeyError:\n            raise Refused(\"%s is not UTF-8 text\" % relpath)",
+           ["test_exit_codes.SepararExitCodes"]),
+    Mutant("E7", "link --check refusal exits 1", "engine/skills_link.py",
+           "        return EXIT_REFUSED\n    return EXIT_OK", "        return EXIT_ERROR\n    return EXIT_OK",
+           ["test_exit_codes.LinkCheckExitCodes"]),
+    Mutant("E8", "an empty stocktake batch exits 1", "engine/stocktake.py",
+           '        return _refuse(["the input is empty"])', "        return 1",
+           ["test_exit_codes.SaveResultsExitCodes"]),
+    Mutant("E9", "the bot reads a doctor refusal without errors as healthy", "steward-bot/bot/lib/doctor.ts",
+           "errorCount > 0 || run.exitCode === EXIT_REFUSED", "errorCount > 0",
+           [BOT]),
+    # Parity and published numbers (wave 2).
+    Mutant("P1", "the two manifests carry different versions", ".claude-plugin/plugin.json",
+           '"version": "', '"version": "9',
+           ["test_parity.ManifestParity"]),
+    Mutant("P2", "a hook calls a flag the engine renamed", "engine/session_learning.py",
+           'sub.add_argument("--cc-end", action="store_true")', 'sub.add_argument("--cc-finish", action="store_true")',
+           ["test_parity.HookParity"]),
+    Mutant("P3", "the bot reads a different doctor summary", "steward-bot/bot/lib/doctor.ts",
+           r"(\d+)\s+warnings\)", r"(\d+)\s+warning\)",
+           ["test_parity.BotEngineParity"]),
+    Mutant("P4", "a document quotes another line limit", "rules/AGENTS.md",
+           "under 450 lines", "under 500 lines",
+           ["test_parity.RuleParity"]),
+    Mutant("C1", "a speed is published without evidence", "README.md",
+           "## Exit Codes\n", "## Exit Codes\n\nEvery command answers in under 50 ms.\n",
+           ["test_claims"]),
+    Mutant("C2", "the engine changes after it was measured", "engine/stocktake.py",
+           '"""Skill stocktake engine: scan, quick-diff, and atomic save-results."""',
+           '"""Skill stocktake engine: scan, quick-diff, and atomic save-results (changed)."""',
+           ["test_claims"]),
+    Mutant("C3", "the README promises an older Python than CI tests", "README.md",
+           "| Python 3.9+ engine | `engine/separar.py`", "| Python 3.8+ engine | `engine/separar.py`",
+           ["test_claims"]),
+]
+
+
+def _copy_kit(dest: Path) -> None:
+    shutil.copytree(KIT_ROOT, dest, ignore=lambda _dir, names: [n for n in names if n in SKIP])
+    modules = KIT_ROOT / "steward-bot" / "node_modules"
+    if modules.is_dir():
+        (dest / "steward-bot" / "node_modules").symlink_to(modules, target_is_directory=True)
+
+
+def _passes(kit: Path, tests: Sequence[str]) -> bool:
+    py = [t for t in tests if t != BOT]
+    if py:
+        r = subprocess.run([sys.executable, "-m", "unittest", "-q"] + py, cwd=str(kit / "tests"),
+                           capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            return False
+    if BOT in tests:
+        r = subprocess.run(["npm", "test"], cwd=str(kit / "steward-bot"), capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            return False
+    return True
+
+
+def main(argv: List[str] = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("ids", nargs="*", help="run only these mutants")
+    p.add_argument("--list", action="store_true")
+    args = p.parse_args(argv)
+    known = {m.id for m in MUTANTS}
+    if len(known) != len(MUTANTS):
+        print("mutants: two mutants share an id", file=sys.stderr)
+        return 1
+    if args.list:
+        for m in MUTANTS:
+            print("%-3s %-60s %s" % (m.id, m.breaks, m.path))
+        return 0
+    unknown = sorted(set(args.ids) - known)
+    if unknown:
+        print("mutants: unknown id(s): %s" % ", ".join(unknown), file=sys.stderr)
+        return 2
+    chosen = [m for m in MUTANTS if not args.ids or m.id in args.ids]
+    needs_bot = any(BOT in m.tests for m in chosen)
+    if needs_bot and not (KIT_ROOT / "steward-bot" / "node_modules").is_dir():
+        print("mutants: bot mutants need steward-bot/node_modules: run `npm ci --ignore-scripts` there", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
+        kit = Path(tmp) / "kit"
+        _copy_kit(kit)
+        baseline = sorted({t for m in chosen for t in m.tests})
+        if not _passes(kit, baseline):
+            print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline))
+            return 1
+        print("baseline: green (%d test groups)" % len(baseline))
+        killed, survived, not_applied = [], [], []
+        for m in chosen:
+            target = kit / m.path
+            original = target.read_text(encoding="utf-8")
+            if original.count(m.old) != 1:
+                not_applied.append(m.id)
+                print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)))
+                continue
+            target.write_text(original.replace(m.old, m.new), encoding="utf-8")
+            try:
+                alive = _passes(kit, m.tests)
+            finally:
+                target.write_text(original, encoding="utf-8")
+            (survived if alive else killed).append(m.id)
+            print("%-12s %-3s %s" % ("SURVIVED" if alive else "killed", m.id, m.breaks))
+        print("killed %d of %d; survived: %s; not applied: %s" % (
+            len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
+    if not_applied:
+        return 1
+    return 2 if survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

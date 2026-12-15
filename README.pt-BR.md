@@ -21,17 +21,17 @@
 
 ## O que este kit resolve
 
-Acervos de skills de agentes de codificação envelhecem depressa: arquivos passam de 500 linhas, scripts quebram em silêncio, o agente esquece qual skill já existe e as lições aprendidas em sessões reais se perdem quando o chat termina.
+Acervos de skills de agentes de codificação envelhecem depressa: arquivos crescem até ficarem longos demais para carregar, scripts quebram em silêncio, o agente esquece qual skill já existe e as lições aprendidas em sessões reais se perdem quando o chat termina.
 
 O **allla Skill-Forge** transforma a curadoria de skills em um ciclo fechado, auditável e governado, rodando com biblioteca padrão do Python 3.9+:
 
 1. **Roteamento pré-passo (`skill-match`):** busca offline por TF-IDF com ponte lexical entre português e inglês e invalidação automática de cache quando qualquer skill muda.
 2. **Telemetria em tempo real e detecção de correções (`session_learning.py`):** registra quais skills foram usadas, detecta correções do usuário logo após uma skill atuar e anota lacunas de roteamento em arquivos JSONL com trava de concorrência.
 3. **Encerramento governado de sessão (`skill-end` e `skill-creator`):** transforma atritos reais em propostas formais (`--propose` → `--decide` → `--applied`), garantindo que nenhum agente reescreva suas skills em silêncio sem sua aprovação.
-4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em qualquer arquivo de uma skill via `quick-diff`, valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
+4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em qualquer arquivo de uma skill via `quick-diff` ([medido em 300 skills](docs/claims.md)), valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
 5. **Robô de equipe opcional (`steward-bot/`, `@grok/agent-sdk`):** roda agenda semanal de inventário, revisa pull requests que tocam em `skills/`, publica resumos no Slack e prepara pull requests de consolidação condicionados à aprovação humana.
 
-## Instalação Rápida (2 Minutos)
+## Instalação Rápida
 
 ### Opção A — Plugin Nativo no Antigravity
 
@@ -99,7 +99,7 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 | `rules/AGENTS.md` | Automático (plugin) | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
 | Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
 | Telemetria e captura de correções | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Manual via `/skill-end` | Manual via `/skill-end` |
-| `skills_doctor`, `stocktake` e `SKILL-LOG` | 100% nativo | 100% nativo | 100% nativo | 100% nativo |
+| `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
 ## A Trava de Aprovação e o Limite Dela
 
@@ -120,14 +120,28 @@ A trava que o agente não atravessa é a revisão humana imposta pelo servidor d
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 
+## Códigos de Saída
+
+Todo comando do motor responde com um de três códigos, para que um script ou um passo de CI saiba o que corrigir:
+
+| Código | Significado | Exemplos |
+|---|---|---|
+| `0` | Rodou e aprovou. | `skills_doctor.py` não achou erro; `save-results` gravou o lote |
+| `1` | Não conseguiu rodar, então nada foi julgado. | acervo não encontrado, acervo vazio, arquivo de entrada ilegível, falha do `git` |
+| `2` | Rodou e recusou a entrada por regra. | uma skill quebra uma regra, `--check` acha colisão, lote inválido, decisão sem `--by` |
+
+Antes da 1.3.0, `skills_doctor.py`, `skills_link.py --check` e `separar.py` saíam com `1` ao recusar. Quem só confere se o código é diferente de zero não é afetado.
+
 ## Verificação Local
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 engine/skills_doctor.py --store skills --no-globals
+python3 tools/mutants.py      # planta defeitos conhecidos numa cópia; todos precisam ser pegos
+python3 tools/bench.py        # mede as velocidades que a documentação publica (veja docs/claims.md)
 ```
 
-As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22.
+As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 

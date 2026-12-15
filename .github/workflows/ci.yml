@@ -67,3 +67,26 @@ jobs:
         run: npm run check
       - name: Tests
         run: npm test
+
+  # Plants each known mutant in a copy of the kit and fails if the suite still passes,
+  # so a weakened test turns CI red (tools/mutants.py; exit 2 means a mutant survived).
+  mutants:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: mutants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install the bot from the lockfile, without install scripts
+        working-directory: steward-bot
+        run: npm ci --ignore-scripts
+      - name: Every mutant must be killed
+        run: python tools/mutants.py

@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 import skills_link  # noqa: E402
+from exitcodes import EXIT_ERROR, EXIT_OK, EXIT_REFUSED  # noqa: E402
 from skill_match import FM_RE  # noqa: E402
 
 # Same limit the steward bot flags (steward-bot/bot/tools/run_stocktake_audit.ts); a test keeps them equal.
@@ -69,7 +70,7 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
 
     if not store.is_dir():
         print("skills_doctor: store not found: %s" % store, file=sys.stderr)
-        return 1
+        return EXIT_ERROR
 
     entries = sorted(
         p for p in store.iterdir()
@@ -79,7 +80,7 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         entries = [p for p in entries if p.name == only_skill]
         if not entries:
             print("skills_doctor: skill '%s' not found in %s" % (only_skill, store), file=sys.stderr)
-            return 1
+            return EXIT_ERROR
     if not entries:
         # Nothing was inspected, so nothing can be called healthy.
         errors.append("store has no skills: %s" % store)
@@ -159,7 +160,10 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         print("  [ERROR] %s" % e)
     for w in warns:
         print("  [WARN]  %s" % w)
-    return 1 if errors else 0
+    if not entries:
+        # Nothing was checked: that is missing data (1), not a verdict on the skills (2).
+        return EXIT_ERROR
+    return EXIT_REFUSED if errors else EXIT_OK
 
 
 def main(argv: Optional[List[str]] = None) -> int:

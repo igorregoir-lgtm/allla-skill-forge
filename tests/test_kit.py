@@ -301,7 +301,7 @@ class SkillForgeKitTests(KitEnvCase):
             encoding="utf-8",
         )
         res_bad = self.run_py("skills_doctor.py", "--store", str(store), "--no-globals")
-        self.assertEqual(res_bad.returncode, 1)
+        self.assertEqual(res_bad.returncode, 2)
         self.assertIn("description too short", res_bad.stdout)
         self.assertIn("missing bundled script 'scripts/sub/missing.py'", res_bad.stdout)
 
@@ -321,7 +321,7 @@ class SkillForgeKitTests(KitEnvCase):
         # 3. Broken root symlink at ~/.claude/skills must be flagged as an error
         os.symlink("/nonexistent-target-for-test", str(self.home / ".claude/skills"))
         res_broken = self.run_py("skills_doctor.py", "--store", str(store))
-        self.assertEqual(res_broken.returncode, 1)
+        self.assertEqual(res_broken.returncode, 2)
         self.assertIn("broken symlink:", res_broken.stdout)
 
     def test_separar_append_stages_only_own_lines_and_preserves_crlf(self):
