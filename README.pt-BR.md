@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Antes de concluir a tarefa, o agente avalia as skills que usou. Se um ajuste puder ajudar nas próximas vezes, ele explica por quê e mostra exatamente o que mudar. Você decide se aprova.<br />
+  Cada proposta explica por que mudar, o que você ganha no projeto que está desenvolvendo e se vale a pena aprovar. Você decide.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -22,22 +22,32 @@
 
 ## O que este kit resolve
 
-**Já precisou corrigir o mesmo erro do seu agente mais de uma vez?** Imagine que sua equipe passou a usar `pnpm test`, mas a skill de testes ainda recomenda `npm test`. Você corrige o agente e os testes passam. Na sessão seguinte, a instrução antiga continua lá.
+**Seu agente deixou passar um erro. Como evitar que ele se repita na próxima entrega?** Imagine que sua loja receba o mesmo pedido duas vezes depois de uma falha de conexão. Os testes passam, mas o sistema desconta os itens do estoque em dobro.
 
-Com o **allla Skill-Forge**, assim que você corrige o agente, ele confere as instruções da skill. Se o erro veio da skill e o ajuste também servir para as próximas tarefas, **o agente propõe a mudança na hora**, sem esperar que você peça.
+Com o **allla Skill-Forge 2.0**, o agente avalia as skills que usou durante cada tarefa e volta a examiná-las assim que você aponta um erro. Se encontra uma melhoria útil, ele prepara a proposta sem esperar que você peça. Veja como seria o parecer nesse exemplo.
 
-> **Proposta de melhoria**
+> **Proposta para a skill de testes de importação**
 >
-> Na skill de testes, substituir `npm test` por `pnpm test` para seguir o novo padrão da equipe.
+> No teste, envie duas vezes um pedido com o mesmo identificador e confira se houve uma única baixa no estoque.
+>
+> **Por que mudar?** A skill só verifica a primeira importação. Quando repetimos o envio no teste, o sistema deu baixa duas vezes no estoque.
+>
+> **Para que serve no seu trabalho?** O grafo do projeto mostra que a importação de pedidos atualiza o estoque. O novo teste ajuda a identificar uma baixa em dobro antes que o erro chegue à loja.
+>
+> **O que poderia dar errado?** Um cliente pode fazer dois pedidos iguais. O teste precisa distinguir uma nova compra de um reenvio.
+>
+> **Recomendo aprovar.** Ao repetir o mesmo identificador de pedido, o teste reproduz o reenvio sem confundir duas compras legítimas.
 
-- **Você decide o que muda.** Se aprovar a proposta, o agente usa a `skill-creator` para atualizar a instrução. O histórico mostra quem decidiu, por quê e o que mudou.
+**E se a proposta fosse bloquear compras com os mesmos itens?** O parecer poderia ser “Recomendo rejeitar. Duas compras legítimas podem ter os mesmos itens. O problema é processar duas vezes o mesmo pedido.”
+
+- **Você decide o que muda.** Você pode discordar da recomendação. Só depois da sua aprovação o agente usa a `skill-creator` para atualizar a instrução. O histórico mostra quem decidiu, por quê e o que mudou.
 - **Encontre a skill certa sem decorar nomes.** Ao ler “auditar o inventário de skills e aposentar as antigas”, o `skill-match` sugere a `skill-stocktake`, mesmo com a descrição em inglês.
 - **Veja o balanço da sessão.** O comando opcional `/skill-end` reúne as correções registradas, os pedidos que ficaram sem uma skill correspondente e as propostas em aberto.
 - **Descubra problemas antes que atrapalhem o trabalho.** A `skill-stocktake` mostra o que mudou desde a última revisão. O `skills_doctor.py` aponta instruções longas demais, scripts ausentes, atalhos quebrados e comandos indisponíveis.
 
 **Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor roda na sua máquina, funciona sem internet e usa apenas a biblioteca padrão do Python 3.9 ou superior.
 
-**Trabalha em equipe?** O robô opcional `steward-bot` faz o inventário semanal, revisa pull requests que alteram skills e publica um resumo no Slack. Ele pede aprovação humana antes de abrir um pull request para consolidar skills.
+**Trabalha em equipe?** O robô opcional `steward-bot` faz o inventário semanal, revisa pull requests que alteram skills e publica um resumo no Slack. A ferramenta que consulta a fila de propostas devolve apenas contagens. O robô pede aprovação humana antes de abrir um pull request para consolidar skills.
 
 ## Instalação Rápida
 
@@ -94,6 +104,8 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 | Manifestos duplos | `.claude-plugin/plugin.json`, `hooks.json` e `marketplace.json` | Plugin nativo do Claude Code e instalação direta por marketplace (`${CLAUDE_PLUGIN_ROOT}`) |
 | Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês, raiz das palavras e invalidação automática por impressão digital |
 | Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
+| Motor Python 3.9+ | `engine/work_sources.py` | Consulta grafos e repositórios locais para identificar o que o projeto desenvolve |
+| Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
 | Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
@@ -109,8 +121,19 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 | `rules/AGENTS.md` | Automático (plugin) | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
 | Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
 | Registro automático de uso e correções | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Sem hooks nativos | Sem hooks nativos |
-| Avaliação e propostas durante a tarefa | Plugin nativo | Plugin nativo | Regras do projeto | Regras do projeto |
+| Avaliação das skills durante a tarefa | Plugin nativo | Plugin nativo | Regras do projeto | Regras do projeto |
+| Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
+
+## Como a proposta chega até você
+
+1. **Seu agente identifica onde a mudança seria útil.** Ele consulta primeiro o grafo do projeto atual, que mostra como as partes do sistema se conectam. Se o grafo faltar ou não ajudar, ele examina o repositório local. Também pode consultar o histórico de uso das skills e as observações das sessões. Se não houver histórico, o que o agente verificou na própria tarefa pode bastar.
+2. **O agente põe a ideia à prova.** A mudança é necessária? Resolve o problema? Qual tarefa se beneficia? Quando há outro agente disponível, ele faz uma revisão independente. Caso contrário, o próprio agente examina a proposta. Mesmo o comando simples `--propose` gera uma recomendação local e deixa a decisão em aberto.
+3. **Você lê o parecer e decide.** Use `python3 engine/session_learning.py --pending` para ler as propostas em aberto ou `--show SLUG` para consultar uma pelo identificador completo. A opção `--pending --json` gera um resumo para outras ferramentas.
+
+**Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
+
+**Já usa a versão 1.x?** Seus comandos continuam funcionando. Você pode decidir sobre as propostas pendentes sem reapresentá-las e aplicar as mudanças já aprovadas.
 
 ## A Trava de Aprovação e o Limite Dela
 
@@ -132,7 +155,7 @@ python3 engine/session_learning.py --verify-chain   # 0 íntegro, 2 achou proble
 
 O `skills_doctor.py` roda a mesma checagem quando confere a máquina (sem `--no-globals`). As propostas anteriores à 1.4.0 entram no livro como estão, quando a primeira proposta ou decisão o inicia; cada uma fica registrada como `adopted`, e não como decisão que alguém acompanhou.
 
-Um livro danificado trava toda proposta, decisão e `--applied` até uma pessoa agir. Guarde os arquivos danificados como registro e tire `ledger.jsonl` e `ledger.jsonl.anchor.json` de `state/`; a próxima gravação inicia um livro novo, que adota os arquivos de proposta como estiverem naquele momento.
+Se o histórico estiver danificado, o kit bloqueia novas propostas, decisões e aplicações. Preserve os arquivos danificados. Restaure as propostas, `ledger.jsonl`, `ledger.jsonl.anchor.json` e o registro de mudanças a partir da mesma cópia de segurança confiável. Em seguida, rode `--verify-chain`. A versão 2.0 exige o histórico para reconhecer a decisão humana sobre uma proposta com parecer.
 
 O nível, dito sem rodeio: o livro revela acidente, fim cortado e edição descuidada. Quem controla a pasta de dados consegue reescrever o livro e a âncora juntos. Para um registro que resista a isso, guarde as skills num repositório cujas revisões o servidor de git imponha (veja acima).
 
@@ -148,7 +171,11 @@ As notas de agente gravadas com `--observe` não são texto de pedido e ficam. U
 
 ## Dados e provedores
 
-O motor não envia nada pela rede. Telemetria, propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina, e um teste falha se algum arquivo do motor importar um módulo de rede. Só o robô de equipe, que é opcional, fala com serviços de fora:
+O motor Python roda sem internet e não inclui uma API de modelo. A telemetria, as propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina. Um teste falha se algum arquivo do motor importar um módulo de rede.
+
+Seu ambiente controla quais modelos recebem as consultas e onde eles rodam. Mantenha o resultado de `--work-context` em ambiente privado. Envie ao revisor apenas a proposta com os fatos verificados e suas referências. Exclua nomes, caminhos privados, segredos, mensagens e transcrições. Mantenha arquivos privados fora das pastas que o robô de equipe pode ler.
+
+O robô de equipe opcional usa os serviços abaixo.
 
 | O que sai da máquina | Para onde vai | Quando |
 |---|---|---|
@@ -191,7 +218,7 @@ Todo comando do motor responde com um de três códigos, para que um script ou u
 
 | Código | Significado | Exemplos |
 |---|---|---|
-| `0` | Rodou e aprovou. | `skills_doctor.py` não achou erro; `save-results` gravou o lote |
+| `0` | O comando funcionou. | `--propose` gravou uma proposta para decisão humana. |
 | `1` | Não conseguiu rodar, então nada foi julgado. | acervo não encontrado, acervo vazio, arquivo de entrada ilegível, falha do `git` |
 | `2` | Rodou e recusou a entrada por regra. | uma skill quebra uma regra, `--check` acha colisão, lote inválido, decisão sem `--by` |
 

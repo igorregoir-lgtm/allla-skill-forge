@@ -8,6 +8,8 @@ description: >-
 
 Creates or modifies skills with repeatable quality gates so skills stay sharp, discoverable, and valid across all coding agents.
 
+Before writing, check the full identifier with `engine/session_learning.py --show "<slug>" --json`. Proceed only with an explicit human acceptance (`status == "accepted"`) and `applied == false`. A recommendation leaves the proposal pending, whether favorable or unfavorable. If the proposed change itself has evolved, explain the new change, its benefit to the project and your recommendation before asking for a decision.
+
 ## Workflow
 
 1. **Verify overlap first:** Run `skill-match` before creating a new skill. Prefer extending an existing skill over adding a duplicate trigger.
@@ -23,7 +25,7 @@ python3 "$SF_ROOT/engine/separar.py" --append --prepare "<repo>" "<relpath/to/SK
 git -C "<repo>" commit -m "chore(skills): log update to <skill-name>"
 ```
 
-4. **Validate, sync, and update the stocktake baseline:**
+4. **Validate, sync, and update the stocktake baseline.** The example uses `Keep` for an active skill. For a removed skill already in the inventory, replace it with `Retire` or `Merge into <skill>` and state the reason. Back up the skill and update its callers before removing it.
 
 ```bash
 python3 "$SF_ROOT/engine/skills_doctor.py"

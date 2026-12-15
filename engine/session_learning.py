@@ -22,8 +22,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
+import proposal_review  # noqa: E402
 import skill_match  # noqa: E402
 import usage  # noqa: E402
+import work_sources  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 # Telemetry growth (RF-31): a prompt reads only the end of a file, and a file rotates past this size.
@@ -52,10 +54,12 @@ SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # has both the skill instructions and the outcome needed to justify a proposal.
 TASK_REVIEW = (
     "Before finishing this task, check each skill actually used against retries, corrections and verified results. "
-    "Skip incidental reads. For a confirmed reusable fix, use the installed Skill-Forge engine/session_learning.py "
-    "with --pending --json to avoid duplicates, then --propose --skill NAME --title TITLE --text FIX for a new "
-    "finding. Present the cause and exact change for human approval. Omit private details. Never approve or edit "
-    "skills during review."
+    "Ignore incidental reads. For a reusable fix, check --pending --json with Skill-Forge's engine/session_learning.py. "
+    "Consult --work-context for the project graph, repository and relevant sessions. Explain the change in "
+    "plain language and what a real task gains. Challenge the idea, using a second agent when available. "
+    "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
+    "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
+    "Omit private details. Never approve or edit skills during review."
 )
 
 # Blocks a host pastes into the prompt (T-32): reminders and messages from the host or from other
@@ -148,9 +152,9 @@ def _slugify(text: str) -> str:
     return s[:48] or "proposal"
 
 
-def _state_lock() -> ContextManager[None]:
+def _state_lock(*, read_only: bool = False) -> ContextManager[None]:
     """The lock every writer of the state folder holds: telemetry, proposals and the ledger."""
-    return kit_io.exclusive_lock(paths.state_dir() / ".lock")
+    return kit_io.exclusive_lock(paths.state_dir() / ".lock", read_only=read_only)
 
 
 def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
@@ -265,15 +269,20 @@ def _scan_proposals() -> Tuple[List[Dict[str, Any]], List[str]]:
         if p.name.startswith("."):
             continue  # a temporary file left by an interrupted atomic write
         try:
-            obj = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            obj = ledger.loads(p.read_text(encoding="utf-8"))
+            ledger.canon(obj)
+        except (OSError, ValueError, RecursionError):
             unreadable.append(p.name)
             continue
-        if not isinstance(obj, dict) or obj.get("status") not in KNOWN_STATUSES:
+        if (not isinstance(obj, dict) or not isinstance(obj.get("slug", ""), str)
+                or not isinstance(obj.get("applied", False), bool)
+                or not isinstance(obj.get("status"), str)
+                or obj["status"] not in KNOWN_STATUSES):
             # No valid status means nobody can say where the proposal stands: it is damage,
             # not a pending proposal that the queue would then hide and --decide would accept.
             unreadable.append(p.name)
             continue
+        obj["slug"] = obj.get("slug") or p.stem
         obj["_file"] = str(p)
         items.append(obj)
     return items, unreadable
@@ -287,20 +296,22 @@ def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
     if not slug_query:
         print("expected non-empty proposal slug", file=sys.stderr)
         return None
-    all_p = _load_proposals()
-    exact = [p for p in all_p if p.get("slug") == slug_query]
-    if len(exact) == 1:
-        return exact[0]
-    matches = [p for p in all_p if slug_query in str(p.get("slug", ""))]
+    # A missing file for X must never redirect a human decision to X-2.
+    matches = [p for p in _load_proposals() if p["slug"] == slug_query]
     if len(matches) != 1:
-        print("expected 1 match for %r, found %d" % (slug_query, len(matches)), file=sys.stderr)
+        print("expected 1 exact match for %r, found %d. Use the full proposal ID" %
+              (slug_query, len(matches)), file=sys.stderr)
         return None
     return matches[0]
 
 
+def _has_advice(prop: dict) -> bool:
+    return any(k in prop for k in ("review", "context", "advice"))
+
+
 def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
     """What a proposal file says, in the terms the ledger records. The text is kept as its hash."""
-    return {
+    state = {
         "kind": str(prop.get("kind") or ""),
         "skill": str(prop.get("skill") or ""),
         "title": str(prop.get("title") or ""),
@@ -310,6 +321,11 @@ def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
         "decided_by": str(prop.get("decided_by") or ""),
         "decision_reason": str(prop.get("decision_reason") or ""),
     }
+    # Preserve the original projection for 1.x. Never copy personal evidence into ledger lines.
+    if _has_advice(prop):
+        details = {k: prop[k] for k in ("context", "review", "advice") if k in prop}
+        state["review_sha"] = hashlib.sha256(ledger.canon(details)).hexdigest()
+    return state
 
 
 def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[str], List[str]]:
@@ -338,11 +354,16 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
 
 def _ledger_view(start: bool) -> Tuple[Dict[str, Dict[str, Any]], List[str], List[str]]:
     """Verifies and replays the ledger. With `start`, and only while no ledger exists, starts it by
-    adopting the proposal files on disk: after that day a file the ledger never saw is damage."""
+    adopting legacy proposal files. Reviewed proposals always require their original ledger."""
     lpath = paths.ledger_path()
     if start and not lpath.exists() and not ledger.anchor_path(lpath).exists():
-        for prop in _load_proposals():
-            slug = str(prop.get("slug") or Path(str(prop["_file"])).stem)
+        items = _load_proposals()
+        if any(_has_advice(prop) for prop in items):
+            return {}, [], ["reviewed proposals are missing their ledger. Restore the matching backup"]
+        if len({prop["slug"] for prop in items}) != len(items):
+            return {}, [], ["duplicate proposal identifiers. Check the files before adoption"]
+        for prop in items:
+            slug = prop["slug"]
             ledger.append(lpath, {"event": "adopted", "slug": slug, "ts": _now_iso(), "state": _projection(prop)})
     problems = ledger.verify(lpath)
     if problems:
@@ -355,11 +376,22 @@ def _ledger_refusal(prop: Dict[str, Any], states: Dict[str, Dict[str, Any]]) -> 
     slug = str(prop.get("slug") or "")
     state = states.get(slug)
     if state is None:
-        return "proposal %s is not in the ledger: its file was written by hand after the ledger started" % slug
-    differs = [field for field, value in _projection(prop).items() if state.get(field) != value]
+        return "proposal %s is not in the ledger. Check the files and restore the matching backup" % slug
+    actual = _projection(prop)
+    differs = sorted(k for k in state.keys() | actual.keys() if state.get(k) != actual.get(k))
     if differs:
         return "proposal %s differs from the ledger in %s: its file was edited by hand" % (
             slug, ", ".join(field.replace("_sha", "") for field in differs))
+    return _review_refusal(prop)
+
+
+def _review_refusal(prop: dict) -> str:
+    if "review" in prop:
+        try:
+            digest = proposal_review.packet(prop, prop["context"])["case_id"]
+            proposal_review.validate(prop["context"], prop["review"], digest)
+        except (KeyError, ValueError, TypeError):
+            return "proposal %s has an invalid independent review" % prop.get("slug", "")
     return ""
 
 
@@ -378,20 +410,35 @@ def _skill_log_names(slug: str) -> Tuple[Optional[bool], str]:
     return False, "proposal %s was applied, but SKILL-LOG.md has no row naming it" % slug
 
 
-def verify_chain() -> Tuple[List[str], int, int]:
-    """Problems, ledger events and proposal files checked. Read-only: it never starts the ledger."""
-    with _state_lock():
-        states, applied, problems = _ledger_view(start=False)
-        events = 0 if problems else len(ledger.read_bodies(paths.ledger_path()))
-        items, unreadable = _scan_proposals()
-    problems += ["proposal file %s cannot be read as a proposal" % name for name in unreadable]
-    if events:
-        for prop in items:
+def _queue_problems(items: list, unreadable: list, states: dict) -> List[str]:
+    """Check each projection, including missing or duplicated files. Report unreadable files separately."""
+    problems = []
+    seen = set()
+    check_ledger = ledger_started()
+    for prop in items:
+        slug = prop["slug"]
+        if slug in seen:
+            problems.append("duplicate proposal %s" % slug)
+        seen.add(slug)
+        if check_ledger:
             refusal = _ledger_refusal(prop, states)
             if refusal:
                 problems.append(refusal)
-        on_disk = {str(prop.get("slug") or "") for prop in items}
-        problems += ["proposal %s is in the ledger, but its file is missing" % s for s in sorted(set(states) - on_disk)]
+    missing = set(states) - seen - {Path(name).stem for name in unreadable}
+    problems.extend("proposal %s is in the ledger, but its file is missing" % s for s in sorted(missing))
+    return problems
+
+
+def verify_chain() -> Tuple[List[str], int, int]:
+    """Problems, ledger events and proposal files checked. Read-only: it never starts the ledger."""
+    with _state_lock(read_only=True):
+        states, applied, problems = _ledger_view(start=False)
+        events = 0 if problems else len(ledger.read_bodies(paths.ledger_path()))
+        items, unreadable = _scan_proposals()
+        if not problems:
+            problems.extend(_queue_problems(items, unreadable, states))
+    problems += ["proposal file %s cannot be read as a proposal" % name for name in unreadable]
+    if events:
         for slug in applied:
             logged, why = _skill_log_names(slug)
             if not logged:
@@ -402,8 +449,10 @@ def verify_chain() -> Tuple[List[str], int, int]:
 
 
 def ledger_started() -> bool:
+    """A reviewed file is itself evidence of a ledger, even after a partial restore."""
     lpath = paths.ledger_path()
-    return lpath.exists() or ledger.anchor_path(lpath).exists()
+    return (lpath.exists() or ledger.anchor_path(lpath).exists()
+            or any(_has_advice(prop) for prop in _load_proposals()))
 
 
 def cmd_verify_chain(args: argparse.Namespace) -> int:
@@ -430,6 +479,104 @@ def _refuse_on_ledger(problems: List[str], command: str) -> int:
     return EXIT_REFUSED
 
 
+def _work_context(args: argparse.Namespace, *, brief: bool = True) -> dict:
+    """Read hints only on request, outside the prompt hooks. Keep raw sources out of the review."""
+    rows, warnings = work_sources.inspect_projects(args.repository, args.graph)
+    def telemetry(filename: str) -> list:
+        if not args.skill and not args.session:
+            return []
+        try:
+            current = paths.state_dir() / filename
+            if ((current.exists() and not current.is_file())
+                    or any(path.is_symlink() for path in paths.telemetry_files(filename))):
+                raise OSError("Expected a regular telemetry file")
+            records = _read_jsonl(filename)
+        except (OSError, RecursionError):
+            warnings.append(f"Session evidence unavailable from {filename}.")
+            return []
+        return [r for r in records if not args.session or r.get("session") == args.session]
+
+    used = telemetry("skills-used.jsonl")
+    observations = telemetry("observations.jsonl")
+    skill = usage.skill_name({"skill": args.skill})
+    for row in reversed(observations):
+        if row.get("source") != "agent" or (skill and usage.skill_name(row) != skill):
+            continue
+        note = row.get("note")
+        if not isinstance(note, str) or not note.strip() or work_sources.SENSITIVE.search(note):
+            continue
+        hint = " ".join(note.split())[:320]
+        if not hint.isprintable():
+            continue
+        key = hashlib.sha256(ledger.canon({"skill": usage.skill_name(row), "hint": hint})).hexdigest()
+        rows.append(("session", key, hint))
+    items = {}
+    for source, key, hint in rows:
+        ref = source + "-" + key[:16]
+        items[ref] = {"ref": ref, "source": source, "hint": hint}
+    candidates = list(items.values())
+    if brief:
+        query = set(skill_match.tokenize(args.skill + " " + args.title, expand_bridge=True))
+        def relevance(item):
+            return len(query.intersection(skill_match.tokenize(item["hint"])))
+        # Reserve space for each source. A busy repository must not bury the user's task notes.
+        candidates = [item for source in ("graph", "repository", "session")
+                      for item in sorted((i for i in candidates if i["source"] == source),
+                                         key=relevance, reverse=True)[:24]]
+    return {"items": candidates, "uses": usage.count_uses(used)[skill] if skill else 0, "warnings": warnings}
+
+
+def _work_mentions(args: argparse.Namespace, proposal: dict) -> dict:
+    """Older clients give only title and text. Keep only words already present in their suggestion."""
+    words = re.findall(r"[^\W\d_]{4,}", proposal["title"] + " " + proposal["text"][:800])
+    generic = {"skill", "skills", "test", "tests", "teste", "testes", "project", "projeto"}
+    terms = {word: set(skill_match.tokenize(word)) for word in dict.fromkeys(words) if word.lower() not in generic}
+    mentions = {}
+    for item in _work_context(args)["items"]:
+        if item["source"] in mentions:
+            continue
+        tokens = set(skill_match.tokenize(item["hint"]))
+        for word, roots in terms.items():
+            if roots & tokens:
+                mentions[item["source"]] = word
+                break
+    return mentions
+
+
+def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
+    context = {}
+    if args.context_from:
+        try:
+            candidate = proposal_review.read_object(args.context_from, "--context-from")
+            available = {item["ref"] for item in _work_context(args, brief=False)["items"]}
+            proposal_review.check_context(candidate, available)
+            context = candidate
+        except (ValueError, OSError) as exc:
+            if args.review_packet or args.review_from:
+                raise
+            print(f"Optional context unavailable ({type(exc).__name__}). Using the current task.", file=sys.stderr)
+    if not args.review_packet and not args.review_from:
+        mentions = {}
+        if not context and not args.benefit.strip():
+            try:
+                mentions = _work_mentions(args, proposal)
+            except (OSError, ValueError, RecursionError):
+                print("Project hints unavailable. Using the current task.", file=sys.stderr)
+        details = {"advice": proposal_review.advice(proposal, context, args, mentions)}
+        if context:
+            details["context"] = context
+        return details
+    if not context:
+        context = {"author": "working-agent", "language": proposal_review.language(proposal, args.language),
+                   "evidence": args.why or proposal_review.NO_OBSERVATION, "work": []}
+    packet = proposal_review.packet(proposal, context)
+    if args.review_packet:
+        return packet
+    review = proposal_review.read_object(args.review_from, "--review-from")
+    proposal_review.validate(context, review, packet["case_id"])
+    return {"context": context, "review": review}
+
+
 def cmd_propose(args: argparse.Namespace) -> int:
     body = args.text
     if args.text_from:
@@ -440,6 +587,18 @@ def cmd_propose(args: argparse.Namespace) -> int:
             return 1
     if not (body or "").strip():
         print("--propose: the proposal text is empty", file=sys.stderr)
+        return EXIT_REFUSED
+    proposal = {"kind": args.kind, "skill": args.skill, "title": args.title, "text": body}
+    try:
+        details = _proposal_details(args, proposal)
+        if args.review_packet:
+            print(json.dumps(details, ensure_ascii=False, indent=2))
+            return 0
+    except OSError as exc:
+        print(f"Cannot read review input ({type(exc).__name__})", file=sys.stderr)
+        return EXIT_ERROR
+    except ValueError as exc:
+        print(f"Review refused. {exc}", file=sys.stderr)
         return EXIT_REFUSED
     with _state_lock():
         states, _, problems = _ledger_view(start=True)
@@ -456,10 +615,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
         obj = {
             "slug": target.stem,
             "created_at": now,
-            "kind": args.kind,
-            "skill": args.skill or "",
-            "title": args.title,
-            "text": body or "",
+            **proposal,
+            **details,
             "status": "pending",
             "applied": False,
             "history": [{"ts": now, "event": "created"}],
@@ -468,6 +625,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
         ledger.append(paths.ledger_path(), {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
         _atomic_write_json(target, obj)
     print("proposal saved: %s (%s)" % (obj["slug"], target))
+    print(proposal_review.card(obj))
     return 0
 
 
@@ -587,8 +745,40 @@ def cmd_applied(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_show(args: argparse.Namespace) -> int:
+    if not paths.state_dir().exists():
+        print("No proposals yet", file=sys.stderr)
+        return EXIT_ERROR
+    with _state_lock(read_only=True):
+        prop = _find_single_proposal(args.show)
+        if prop is None:
+            return EXIT_ERROR
+        states, _, problems = _ledger_view(start=False)
+        if problems:
+            return _refuse_on_ledger(problems, "--show")
+        refusal = _ledger_refusal(prop, states) if ledger_started() else _review_refusal(prop)
+        if refusal:
+            return _refuse_on_ledger([refusal], "--show")
+    prop.pop("_file", None)
+    if args.as_json:
+        print(json.dumps(prop, ensure_ascii=False, indent=2))
+    else:
+        print(f"[{prop['status']}] {prop['slug']} — {prop.get('title', '')}")
+        print(proposal_review.card(prop))
+    return 0
+
+
 def cmd_pending(args: argparse.Namespace) -> int:
-    all_p, unreadable = _scan_proposals()
+    # On a first read a missing directory already gives a complete empty snapshot.
+    all_p, unreadable = [], []
+    if paths.state_dir().exists():
+        with _state_lock(read_only=True):
+            all_p, unreadable = _scan_proposals()
+            states, _, problems = _ledger_view(start=False)
+            if not problems:
+                problems.extend(_queue_problems(all_p, unreadable, states))
+            if problems:
+                return _refuse_on_ledger(problems, "--pending")
     pending = [p for p in all_p if p.get("status") == "pending"]
     accepted_unapplied = [p for p in all_p if p.get("status") == "accepted" and not p.get("applied")]
     summary = {
@@ -623,8 +813,9 @@ def cmd_pending(args: argparse.Namespace) -> int:
     print("proposals: total=%d pending=%d accepted_unapplied=%d rejected=%d unreadable=%d" % (
         summary["total"], summary["pending"], summary["accepted_unapplied"], summary["rejected"], len(unreadable)
     ))
-    for item in summary["items"]:
+    for item, proposal in zip(summary["items"], pending + accepted_unapplied):
         print("  [%s] %s (%s): %s" % (item["status"], item["slug"], item["skill"] or "new", item["title"]))
+        print(proposal_review.card(proposal))
     return status
 
 
@@ -902,6 +1093,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Skill-Forge portable session learning engine.")
     sub = p.add_mutually_exclusive_group(required=True)
     sub.add_argument("--propose", action="store_true")
+    sub.add_argument("--work-context", action="store_true", help="Look up local work hints for this task")
+    sub.add_argument("--review-packet", action="store_true", help="Prepare an independent review without saving a proposal")
+    sub.add_argument("--show", metavar="SLUG", help="Show one proposal and its local review")
     sub.add_argument("--decide", metavar="SLUG")
     sub.add_argument("--applied", metavar="SLUG")
     sub.add_argument("--pending", action="store_true")
@@ -924,6 +1118,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--title", default="")
     p.add_argument("--text", default="")
     p.add_argument("--text-from", default="")
+    p.add_argument("--repository", action="append", default=[], metavar="PATH", help="Project to consult (repeatable)")
+    p.add_argument("--graph", action="append", default=[], metavar="FILE", help="Local project graph (repeatable)")
+    p.add_argument("--language", choices=("en", "pt-BR"), default="")
+    p.add_argument("--why", default="", help="Why the change is needed")
+    p.add_argument("--benefit", default="", help="What the person's project or task gains")
+    p.add_argument("--objection", default="", help="Main downside or counterexample")
+    p.add_argument("--recommendation", choices=("approve", "reject"), default="")
+    p.add_argument("--context-from", default="", metavar="FILE", help="Verified observations and work references (JSON)")
+    p.add_argument("--review-from", default="", metavar="FILE", help="Separate reviewer's assessment (JSON)")
     p.add_argument("--decision", choices=("accepted", "rejected"), default=None)
     p.add_argument("--by", default="", help="Full name of the person who decided (required by --decide)")
     p.add_argument("--reason", default="")
@@ -932,10 +1135,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--json", action="store_true", dest="as_json")
     args = p.parse_args(argv)
 
-    if args.propose:
+    if args.work_context:
+        print(json.dumps(_work_context(args), ensure_ascii=False, indent=2))
+        return 0
+    if args.propose or args.review_packet:
         if not args.title.strip() or not (args.text.strip() or args.text_from):
-            p.error("--propose requires --title and --text (or --text-from)")
+            p.error("--propose and --review-packet require --title and --text (or --text-from)")
         return cmd_propose(args)
+    if args.show is not None:
+        return cmd_show(args)
     if args.decide is not None:
         if args.decision is None:
             # No default on purpose: an approval gate must never be passed by leaving a flag out.
