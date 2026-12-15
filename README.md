@@ -69,7 +69,7 @@ cd allla-skill-forge
 ./install.sh
 ```
 
-`install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`. It exits with code `2` while a collision remains, after finishing every other step. When the kit folder moves, run it again from the new place: it relinks the links it left at the old one.
+`install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`. It exits with code `2` while a collision remains, after finishing every other step. When the kit folder moves, run it again from the new place: it relinks the links it left at the old one. On Windows, run it from Git Bash, with Developer Mode on or as an administrator, because Windows lets only those create symlinks.
 
 To cleanly remove only the symlinks created by this kit:
 
@@ -196,7 +196,7 @@ python3 tools/mutants.py      # plants known defects in a copy; every one must b
 python3 tools/bench.py        # measures the speeds the docs publish (see docs/claims.md)
 ```
 
-The same checks, plus the steward bot's type check and tests, run on GitHub on every pull request and on every push to `main` (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22, and `main` takes a merge only when the four jobs pass. The steward bot needs Node 22.13 or newer, as `@grok/agent-sdk` does. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
+The same checks, plus the steward bot's type check and tests, run on GitHub on every pull request and on every push to `main` (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 on Linux, Python 3.13 on Windows for the engine, and Node 22, and `main` takes a merge only when the five jobs pass. The steward bot needs Node 22.13 or newer, as `@grok/agent-sdk` does. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
 
 ## Phase 2 — Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`)
 

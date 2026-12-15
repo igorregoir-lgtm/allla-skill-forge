@@ -69,7 +69,7 @@ cd allla-skill-forge
 ./install.sh
 ```
 
-O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório. Ele sai com código `2` enquanto houver colisão, depois de concluir todos os outros passos. Quando a pasta do kit mudar de lugar, rode-o de novo a partir do lugar novo: ele religa os atalhos que deixou no antigo.
+O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório. Ele sai com código `2` enquanto houver colisão, depois de concluir todos os outros passos. Quando a pasta do kit mudar de lugar, rode-o de novo a partir do lugar novo: ele religa os atalhos que deixou no antigo. No Windows, rode-o pelo Git Bash, com o Modo de Desenvolvedor ligado ou como administrador, porque só assim o Windows deixa criar atalhos simbólicos.
 
 Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoais intactas:
 
@@ -196,7 +196,7 @@ python3 tools/mutants.py      # planta defeitos conhecidos numa cópia; todos pr
 python3 tools/bench.py        # mede as velocidades que a documentação publica (veja docs/claims.md)
 ```
 
-As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub em todo pull request e a cada push na `main` (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22, e a `main` só aceita merge com os quatro trabalhos verdes. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
+As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub em todo pull request e a cada push na `main` (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 no Linux, Python 3.13 no Windows para o motor e Node 22, e a `main` só aceita merge com os cinco trabalhos verdes. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 
