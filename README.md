@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Each proposal explains why the change matters, how it would help the project you’re building and whether it’s worth approving. You decide.<br />
+  It explains what would change, how it would help your project, and why it recommends approving or rejecting the proposal. You decide.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -22,32 +22,33 @@
 
 ## Why Skill-Forge?
 
-**Your agent missed a bug. How do you keep it out of the next release?** Imagine your store receives the same order twice after a connection drops. The tests pass, but the system deducts the items from inventory twice.
+**Your agent looks for ways to improve its work, even when everything goes right.**
 
-With **allla Skill-Forge 2.0**, your agent reviews the skills it uses during each task and takes a closer look whenever you correct it. When it spots a useful improvement, it prepares a proposal without waiting for you to ask. Here’s how that could look.
+With **allla Skill-Forge**, your agent reviews the *skills* it uses on each task. These are the instructions that guide its work. When it spots a way to get better results, **it proposes the change without waiting for you to ask**.
 
-> **Proposed change to the import testing skill**
+Imagine every test for your online store has passed. As your agent reviews the skill it used, it spots a gap. What happens if the connection drops and the store receives the same order twice?
+
+> **Your agent’s suggestion**
 >
-> In the test, send the same order ID twice and check that inventory drops only once.
+> **What would change?** Add a test that sends the same order twice and checks that stock drops only once.
 >
-> **Why change this?** The skill only checks the first import. When we tried sending the order again, the system deducted the items twice.
+> **How would this help the store?** If you have 10 shirts and a customer buys one, you should have 9 left. If stock drops to 8, the test flags that the system counted the same sale twice.
 >
-> **How does this help your work?** Your project graph shows that importing orders updates inventory. The new test helps catch a double deduction before it reaches your store.
->
-> **What could go wrong?** A customer might buy the same items twice. The test needs to distinguish a new purchase from a retry.
->
-> **I recommend approval.** Reusing the same order ID reproduces the retry while keeping two legitimate purchases separate.
+> **I recommend approving this change.** The test uses the order number to distinguish a retry from a new purchase.
 
-**What if the agent proposed blocking orders with identical items?** The recommendation could read, “I recommend rejecting this change. Two valid purchases can contain the same items. The problem is processing one order twice.”
+What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-- **You decide what changes.** You can disagree with the recommendation. Only after you approve does your agent use `skill-creator` to update the instructions. The history shows who decided, why, and what changed.
-- **Find the right skill without memorizing names.** Ask your agent to “audit my skills and retire old ones.” `skill-match` suggests `skill-stocktake` whether you ask in English or Portuguese.
-- **See the whole session at a glance.** The optional `/skill-end` recap brings together recorded corrections, requests without a matching skill, and open proposals.
-- **Catch problems before they slow you down.** Use `skill-stocktake` to see what’s changed since your last review. Run `skills_doctor.py` to spot overly long instructions, missing scripts, broken links, and unavailable commands.
+**You decide what changes.** Your agent updates the skill only with your approval. The history shows what changed, who decided, and why.
 
-**Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your machine using only the Python 3.9+ standard library.
+### What else can Skill-Forge do for you?
 
-**Working with a team?** The optional `steward-bot` takes a weekly inventory, reviews pull requests that change skills, and posts a summary to Slack. Its proposal tool returns only counts. The bot asks for human approval before opening a pull request to consolidate skills.
+- **Find the right skill.** Describe the task in English or Portuguese. `skill-match` suggests a skill even if you don’t know its name.
+- **Keep your skills up to date.** `skill-stocktake` shows what changed. `skills_doctor.py` flags overly long instructions, missing scripts, broken links, and unavailable commands.
+- **Recap the session whenever you like.** The optional `/skill-end` command brings together open proposals, recorded corrections, and requests that didn’t match a skill.
+
+**Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your computer using only the Python 3.9+ standard library.
+
+**Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills.
 
 ## Quick Install
 
