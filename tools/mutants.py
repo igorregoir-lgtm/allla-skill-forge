@@ -408,6 +408,10 @@ MUTANTS: List[Mutant] = [
     Mutant("B8", "a malformed model parameter is guessed", "steward-bot/bot/lib/model.ts",
            "const m = PARAM_RE.exec(pair.trim());", 'const m = PARAM_RE.exec(pair.trim()) ?? [pair, pair, "guessed"];',
            [BOT]),
+    # Claude Code hooks that never block a prompt (wave 5, T-36, RF-36).
+    Mutant("K1", "a Claude Code hook fails when the plugin root is gone", ".claude-plugin/hooks.json",
+           'exec python3 \\"$f\\" --cc-prompt || exit 0', 'exec python3 \\"$f\\" --cc-prompt || exit 2',
+           ["test_parity.ClaudeHooksNeverBlock"]),
     # Documentation backlog (wave 5, T-38) and the data section (T-35).
     Mutant("D1", "a variable the code reads is left out of the README", "README.md",
            "| `SKILLFORGE_PYTHON` | `python3` | Steward bot: the Python that runs the engine |\n", "",
