@@ -1,6 +1,6 @@
 {
   "name": "allla-skill-forge",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Portable self-improvement loop for coding-agent skills: pre-step routing, usage telemetry, correction detection, governed proposals, fast stocktake audits, and health checks.",
   "icon": "./assets/allla-skill-forge-light.png",
   "license": "MIT",

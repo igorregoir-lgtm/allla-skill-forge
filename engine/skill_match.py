@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Offline TF-IDF skill router with lightweight EN/PT bridge."""
+"""Offline TF-IDF skill router with lightweight EN/PT bridge.
+
+A score is the cosine between the prompt and the skill, from 0 to 1. Prompt words that no skill
+uses are left out, so a long prompt is not penalised for its chatter."""
 from __future__ import annotations
 
 import argparse
@@ -22,11 +25,28 @@ import paths  # noqa: E402
 # every position. The steward bot reads files written by strangers, so that is a way to stall it.
 FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]{1,}")
+PART_SPLIT_RE = re.compile(r"[-_]+")
 
+# A change in how text becomes tokens or weights makes a saved index wrong even when no skill
+# changed: the index records this number and is rebuilt when it differs (RF-32).
+INDEX_VERSION = 2
+# Below MIN_SCORE a skill shares too little with the prompt to be named; the prompt hook names
+# skills from SUGGEST_SCORE up. Both were chosen on the labelled prompts in
+# tests/test_router_ranking.py, which fail when a change moves a prompt across them.
+MIN_SCORE = 0.10
+SUGGEST_SCORE = 0.20
+
+# Function words carry no topic. Left in, "to" or "what" alone lifts an unrelated prompt over the floor.
 STOPWORDS = frozenset({
     "the", "and", "for", "with", "that", "this", "from", "when", "use", "your",
     "into", "about", "para", "com", "que", "uma", "por", "dos", "das", "nos",
     "nas", "como", "mais", "sem", "ate", "sobre", "isso", "esta", "este",
+    "to", "of", "on", "in", "is", "it", "or", "an", "be", "at", "by", "as", "if", "we", "my", "me",
+    "so", "our", "are", "was", "you", "can", "not", "all", "any", "its", "has", "have", "will",
+    "what", "which", "who", "how", "why", "where", "there", "then", "than", "them", "they", "their",
+    "these", "those", "should", "would", "could", "please", "after", "before", "some", "each",
+    "de", "da", "em", "na", "os", "um", "se", "ou", "ao", "eu", "ele", "ela", "seu", "sua", "pra",
+    "pro", "mas", "foi", "ser", "tem", "nao", "sim", "ja", "aqui", "ali", "qual", "quais", "pelo", "pela",
 })
 
 PT_EN_BRIDGE = {
@@ -54,7 +74,15 @@ def _norm(text: str) -> str:
 
 
 def tokenize(text: str, expand_bridge: bool = False) -> List[str]:
-    base = [t for t in TOKEN_RE.findall(_norm(text)) if t not in STOPWORDS]
+    base: List[str] = []
+    for tok in TOKEN_RE.findall(_norm(text)):
+        if tok in STOPWORDS:
+            continue
+        base.append(tok)
+        # "quick-diff" is also "quick" and "diff": a prompt that writes them apart must still match.
+        parts = [part for part in PART_SPLIT_RE.split(tok) if len(part) >= 2 and part not in STOPWORDS]
+        if parts != [tok]:
+            base.extend(parts)
     if not expand_bridge:
         return base
     out = list(base)
@@ -115,6 +143,10 @@ def _atomic_write(idx_path: Path, payload: Dict[str, object]) -> None:
         raise
 
 
+def _idf(n_docs: int, doc_freq: float) -> float:
+    return math.log(1.0 + (n_docs + 1.0) / (1.0 + float(doc_freq)))
+
+
 def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
     """Builds the index and saves it. With strict=False a failed save is tolerated."""
     docs: List[Dict[str, object]] = []
@@ -127,8 +159,7 @@ def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
             if not sm.is_file():
                 continue
             name, desc = parse_frontmatter(sm)
-            toks = tokenize(name.replace("-", " ") + " " + name + " " + desc, expand_bridge=False)
-            tf = Counter(toks)
+            tf = Counter(tokenize(name + " " + desc, expand_bridge=False))
             for k in tf:
                 df[k] += 1
             docs.append({
@@ -137,9 +168,13 @@ def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
                 "path": str(sm),
                 "description": desc,
                 "tf": dict(tf),
-                "len": max(1, len(toks)),
             })
+    n_docs = max(1, len(docs))
+    for doc in docs:
+        weights = [count * _idf(n_docs, df[tok]) for tok, count in doc["tf"].items()]  # type: ignore[union-attr]
+        doc["norm"] = math.sqrt(sum(w * w for w in weights)) or 1.0
     idx: Dict[str, object] = {
+        "version": INDEX_VERSION,
         "store": str(store),
         "fingerprint": _store_fingerprint(store),
         "total": len(docs),
@@ -163,6 +198,7 @@ def load_index(store: Path) -> Dict[str, object]:
             data = json.loads(idx_path.read_text(encoding="utf-8"))
             if (
                 isinstance(data, dict)
+                and data.get("version") == INDEX_VERSION
                 and data.get("store") == str(store)
                 and data.get("fingerprint") == current_fp
                 and isinstance(data.get("docs"), list)
@@ -181,17 +217,19 @@ def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]
     q_toks = tokenize(query, expand_bridge=True)
     if not q_toks:
         return []
-    q_tf = Counter(q_toks)
+    # Only words some skill uses take part: the rest of a prompt says nothing about any skill.
+    q_weights = {
+        tok: math.log(1.0 + qcnt) * _idf(n_docs, df[tok]) for tok, qcnt in Counter(q_toks).items() if df.get(tok)
+    }
+    q_norm = math.sqrt(sum(w * w for w in q_weights.values()))
+    if not q_norm:
+        return []
     scored: List[Tuple[bool, float, Dict[str, object]]] = []
     for doc in docs:
         tf = doc.get("tf", {})
-        doc_len = float(doc.get("len", 1))
-        score = 0.0
-        for tok, qcnt in q_tf.items():
-            if tok in tf:
-                idf = math.log(1.0 + (n_docs + 1.0) / (1.0 + float(df.get(tok, 0))))
-                score += (float(tf[tok]) / math.sqrt(doc_len)) * idf * math.log(1.0 + qcnt)
-        if score > 0.0:
+        dot = sum(w * float(tf[tok]) * _idf(n_docs, df[tok]) for tok, w in q_weights.items() if tok in tf)
+        score = dot / (q_norm * float(doc.get("norm") or 1.0))
+        if score >= MIN_SCORE and score > 0.0:
             described = bool(str(doc.get("description") or "").strip())
             scored.append((described, score, doc))
     # A skill with no description is short, so its name alone would score high. Missing
@@ -243,7 +281,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(json.dumps(hits, ensure_ascii=False, indent=2))
         return 0
     if not hits:
-        print("no skill matched above threshold")
+        print("no skill matched above the floor (%.2f)" % MIN_SCORE)
         return 0
     for h in hits:
         shown = str(h["description"])[:90] if h["described"] else "(no description: run skills_doctor)"

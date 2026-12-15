@@ -15,7 +15,6 @@ import os
 import re
 import sys
 import tempfile
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -35,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ledger  # noqa: E402
 import paths  # noqa: E402
 import skill_match  # noqa: E402
+import usage  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 # Telemetry growth (RF-31): a prompt reads only the end of a file, and a file rotates past this size.
@@ -58,6 +58,49 @@ SKILL_PATH_RE = re.compile(r"skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md$", re.IGNORE
 # A skill name is third-party text. Only a name of this shape is echoed into a hook notice,
 # because the host agent reads hook output as part of its own context.
 SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+# Blocks a host pastes into the prompt (T-32): reminders and messages from the host or from other
+# sessions, and automatic notices. None of it is what the user asked, so none of it routes or reads as
+# a correction. A tag name ends at a space, ">" or "/", so "<system-reminder-x>" is not one of them.
+HOST_BLOCK_TAGS = (
+    r"system-reminder|cross-session-message|task-notification|ci-monitor[\w-]*|side-sessions-event|"
+    r"agent-message|local-command[\w-]*|bash-input|bash-stdout|bash-stderr|scheduled-task|"
+    r"create-pr-command|command-message|command-name|heartbeat"
+)
+# Pasted text routes (a paste can be the whole request), but a correction is only what the user wrote.
+PASTED_TAGS = "pasted_content"
+COMMAND_ARGS_TAG_RE = re.compile(r"</?command-args(?=[\s>/])[^>]*>", re.IGNORECASE)
+NOTICE_PREFIXES = ("[system notification",)
+
+
+def _block_rules(tags: str) -> Tuple["re.Pattern[str]", "re.Pattern[str]", "re.Pattern[str]"]:
+    end = r"(?=[\s>/])"
+    return (
+        re.compile(r"<(%s)%s[^>]*>.*?</\1%s[^>]*>" % (tags, end, end), re.S | re.I),  # a whole block
+        re.compile(r"^.*?</(?:%s)%s[^>]*>" % (tags, end), re.S | re.I),  # a closing tag alone: all before it
+        # An opening tag alone counts only at the start of a line: "explain the <tag> tag" is a request.
+        re.compile(r"(?:\A|\n)[ \t]*<(?:%s)%s[^>]*>.*\Z" % (tags, end), re.S | re.I),
+    )
+
+
+_HOST_BLOCK_RULES = _block_rules(HOST_BLOCK_TAGS)
+_PASTED_RULES = _block_rules(PASTED_TAGS)
+
+
+def _strip_blocks(text: str, rules: Tuple["re.Pattern[str]", ...]) -> str:
+    for rule in rules:
+        text = rule.sub("", text)
+    return text.strip()
+
+
+def user_text(prompt: str) -> Tuple[str, str]:
+    """(the text to route, the words the user wrote themself). Both empty for a prompt made only of
+    host blocks or a system notice."""
+    routed = COMMAND_ARGS_TAG_RE.sub("", _strip_blocks(prompt, _HOST_BLOCK_RULES)).strip()
+    if routed.lower().startswith(NOTICE_PREFIXES):
+        routed = ""
+    return routed, _strip_blocks(routed, _PASTED_RULES)
+
 
 # Proposal lifecycle: the decisions each status may still receive. A proposal that was
 # already applied is final whatever this table says (see cmd_decide).
@@ -642,7 +685,7 @@ def cmd_evidence(args: argparse.Namespace) -> int:
         used = [r for r in used if r.get("session") == args.session]
         obs = [r for r in obs if r.get("session") == args.session]
         unmatched = [r for r in unmatched if r.get("session") == args.session]
-    counts = Counter(str(r.get("skill", "")).split(":")[-1].strip() for r in used if r.get("skill"))
+    counts = usage.count_uses(used)
     proposals, unreadable = _scan_proposals()
     panel = {
         "generated_at": _now_iso(),
@@ -709,7 +752,8 @@ def cmd_purge_prompts(args: argparse.Namespace) -> int:
 
 def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]:
     notices: List[str] = []
-    if not prompt_text.strip():
+    prompt_text, own_words = user_text(prompt_text)
+    if not prompt_text:
         return notices
     prompt_sha = hashlib.sha256(prompt_text.encode("utf-8", "replace")).hexdigest()[:16]
     if _already_recorded_prompt(session_id, prompt_sha):
@@ -723,7 +767,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
     })
     keep_text = _log_prompt_text()
     last_skill = _recent_skill_for_session(session_id)
-    if last_skill and CORRECTION_RE.search(prompt_text):
+    if last_skill and CORRECTION_RE.search(own_words):
         correction: Dict[str, Any] = {
             "ts": _now_iso(),
             "harness": harness,
@@ -734,7 +778,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
             "source": "correction_hook",
         }
         if keep_text:
-            correction["note"] = prompt_text[:200]
+            correction["note"] = own_words[:200]
         _append_jsonl("observations.jsonl", correction)
         if SAFE_SKILL_NAME_RE.fullmatch(last_skill):
             notices.append(
@@ -753,10 +797,11 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
         if keep_text:
             gap["prompt_preview"] = prompt_text[:160]
         _append_jsonl("skill-match-gaps.jsonl", gap)
-    elif hits and hits[0]["score"] >= 0.4:
+    elif hits:
         suggested = [
             str(h["name"]) for h in hits[:3]
-            if h.get("described") and SAFE_SKILL_NAME_RE.fullmatch(str(h["name"]))
+            if h.get("described") and float(h["score"]) >= skill_match.SUGGEST_SCORE
+            and SAFE_SKILL_NAME_RE.fullmatch(str(h["name"]))
         ]
         if suggested:
             notices.append(
@@ -806,6 +851,7 @@ def cmd_agy_tool() -> int:
             "harness": "antigravity",
             "session": session_id,
             "skill": m.group(1),
+            "via": "read",
         })
     print("{}")
     return 0
@@ -851,6 +897,7 @@ def cmd_cc_skill() -> int:
             "harness": "claude-code",
             "session": session_id,
             "skill": skill_name,
+            "via": "invoke",
         })
     return 0
 
