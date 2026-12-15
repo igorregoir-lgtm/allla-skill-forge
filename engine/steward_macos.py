@@ -1,4 +1,5 @@
 """Optional per-user macOS delivery for local_steward.py."""
+
 from __future__ import annotations
 
 import os
@@ -14,11 +15,22 @@ LABEL = "ai.allla.skillforge.weekly"
 SCRIPT = Path(__file__).resolve().with_name("local_steward.py")
 
 
-def job(store: Path, language: str) -> dict:
-    return {
+def job(store: Path, language: str, extra=()) -> dict:
+    spec = {
         "Label": LABEL,
-        "ProgramArguments": [sys.executable, "-I", "-B", str(SCRIPT), "--weekly", "--deliver",
-                             "--store", str(store), "--language", language],
+        "ProgramArguments": [
+            sys.executable,
+            "-I",
+            "-B",
+            str(SCRIPT),
+            "--weekly",
+            "--deliver",
+            "--store",
+            str(store),
+            "--language",
+            language,
+            *extra,
+        ],
         "RunAtLoad": True,
         "StartCalendarInterval": {"Weekday": 1, "Hour": 9, "Minute": 0},
         # Recover a missed login, failed scan or failed launch. A completed week is a no-op.
@@ -31,13 +43,20 @@ def job(store: Path, language: str) -> dict:
         },
     }
 
+    if "--legacy-mac" in extra:
+        home = paths.data_dir() / "local-steward"
+        spec["EnvironmentVariables"].update(TZ="America/Sao_Paulo", LANG="pt_BR.UTF-8")
+        spec["StandardOutPath"] = str(home / "delivery.log")
+        spec["StandardErrorPath"] = str(home / "errors.log")
+    return spec
+
 
 def launch(action: str, plist: Path):
-    domain = "gui/%d" % os.getuid()
+    domain = f"gui/{os.getuid()}"
     subprocess.run(["/bin/launchctl", action, domain, str(plist)], check=True, timeout=30)
 
 
-def configure(plist: Path, store: Path, language: str, remove: bool):
+def configure(plist: Path, store: Path, language: str, remove: bool, *, extra=(), migrate=False):
     """Never overwrite another service. A failed upgrade restores the previous job."""
     if plist.is_symlink():
         raise ValueError("Refusing to replace a linked LaunchAgent.")
@@ -46,7 +65,32 @@ def configure(plist: Path, store: Path, language: str, remove: bool):
         old = plist.read_text(encoding="utf-8")
         current = plistlib.loads(old.encode())
         args = current.get("ProgramArguments", [])
-        if current.get("Label") != LABEL or args[1:6] != ["-I", "-B", str(SCRIPT), "--weekly", "--deliver"]:
+        home = paths.data_dir() / "local-steward"
+        legacy = [
+            "-B",
+            "-I",
+            str(home / "weekly.py"),
+            "--agents",
+            str(store.parent),
+            "--reports",
+            str(home / "reports"),
+            "--deliver",
+        ]
+        same = args[1:6] == ["-I", "-B", str(SCRIPT), "--weekly", "--deliver"]
+        if (
+            current.get("Label") == LABEL
+            and args[1:] == legacy
+            and migrate
+            and not remove
+            and "--legacy-mac" in extra
+            and store.name == "skills"
+        ):
+            backup = plist.with_suffix(".plist.bak")
+            if backup.is_symlink() or (backup.exists() and backup.read_bytes() != plist.read_bytes()):
+                raise ValueError("A different migration backup already exists")
+            if not backup.exists():
+                kit_io.atomic_write_text(backup, old)
+        elif current.get("Label") != LABEL or not same:
             raise ValueError("Another local steward already owns this schedule. It was left untouched.")
         launch("bootout", plist)
     if remove:
@@ -54,7 +98,7 @@ def configure(plist: Path, store: Path, language: str, remove: bool):
             plist.unlink()
         return
     try:
-        kit_io.atomic_write_text(plist, plistlib.dumps(job(store, language)).decode())
+        kit_io.atomic_write_text(plist, plistlib.dumps(job(store, language, extra)).decode())
         launch("bootstrap", plist)
     except (OSError, ValueError, subprocess.SubprocessError):
         if old is None:
@@ -65,10 +109,19 @@ def configure(plist: Path, store: Path, language: str, remove: bool):
         raise
 
 
-def deliver(path: Path, language: str):
+def deliver(path: Path, language: str, summary: str = ""):
     subprocess.run(["/usr/bin/open", "-g", str(path)], check=True, timeout=30)
-    message = ("Seu relatório semanal de skills está pronto." if language == "pt-BR"
-               else "Your weekly skill report is ready.")
+    notify(
+        summary
+        or (
+            "Seu relatório semanal de skills está pronto."
+            if language == "pt-BR"
+            else "Your weekly skill report is ready."
+        )
+    )
+
+
+def notify(message):
     script = 'on run argv\n display notification (item 1 of argv) with title "allla Skill-Forge"\nend run'
     try:
         subprocess.run(["/usr/bin/osascript", "-e", script, message], check=True, timeout=15)

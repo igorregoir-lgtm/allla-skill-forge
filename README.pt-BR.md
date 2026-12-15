@@ -48,7 +48,7 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 **Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor funciona no seu computador, sem internet, e usa apenas a biblioteca padrão do Python 3.9 ou superior.
 
-**Novidade da versão 2.1 · Receba um relatório semanal no seu computador.** [O robô local](#seu-relatório-semanal-de-skills) mostra o que mudou, quais skills você mais usou e quais propostas aguardam uma decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
+**Novidade da versão 2.2 · Sua semana de skills em um só lugar.** [O relatório local](#seu-relatório-semanal-de-skills) chega no macOS, Windows e Linux. Veja o que mudou e abra as propostas que aguardam sua decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
 
 **Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes.
 
@@ -101,34 +101,44 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 
 ## Seu relatório semanal de skills
 
-**Comece a segunda-feira sabendo o que merece sua atenção.** Um script ausente pode interromper o trabalho. Já uma skill longa pode funcionar bem. O robô local separa os problemas técnicos das sugestões de redução de tamanho e coloca as skills mais usadas no início da lista de revisão.
+**Veja o que merece sua atenção nesta segunda-feira.** O robô reúne problemas técnicos, skills longas que você usa com frequência e propostas de melhoria. Abra o nome de uma skill na fila para ler a proposta local. Só você decide o que aplicar.
 
-Na pasta do kit, gere uma prévia em HTML. O comando mostra o caminho do relatório e preserva a comparação semanal. Funciona no macOS, Linux e Windows com Python 3.9 ou superior.
+**Gere uma prévia.** Na pasta do kit, use Python 3.9 ou superior. O primeiro exemplo usa a pasta configurada, que pode conter apenas as quatro skills incluídas. No segundo, substitua o caminho pela pasta original das suas skills. No Windows, você pode trocar `python3` por `py -3`.
 
 ```bash
 python3 engine/local_steward.py
 python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
 ```
 
-Use a pasta original das skills no lugar de `/path/to/skills`. Por padrão, o robô consulta o acervo configurado no kit, que pode ter apenas as quatro skills incluídas. O robô ignora atalhos e examina o restante de cada skill. Quando um script não aparece na pasta da skill, o relatório sugere conferir se ele está no projeto. O relatório sai em inglês por padrão. Acrescente `--language pt-BR` para recebê-lo em português.
-
-**No macOS, você pode ativar a entrega automática.** Execute o primeiro comando uma vez, acrescentando `--store` e `--language pt-BR` se desejar. Mantenha a pasta do kit no mesmo lugar.
+**Receba o relatório automaticamente.** Execute uma vez o comando abaixo. Use a mesma pasta e o idioma da prévia que preferiu. O padrão é inglês. Mantenha a pasta do kit no mesmo lugar.
 
 ```bash
-python3 engine/local_steward.py --install
+python3 engine/local_steward.py --install --store "/path/to/skills" --language pt-BR
 ```
 
-Para desativar a entrega sem apagar os relatórios, execute este comando separadamente.
+A primeira edição abre após a instalação. Depois, a entrega acontece às **segundas-feiras, às 9h locais**. Se o computador estiver desligado, o robô tenta de novo ao entrar na sessão e a cada hora. Um aviso resume as contagens. Se a entrega falhar, o robô pede uma notificação de falha uma vez por dia. O sistema pode silenciar os avisos.
+
+| Sistema | O que você precisa |
+|---|---|
+| macOS | Sessão de usuário com `launchd` |
+| Windows | Agendador de Tarefas e Windows PowerShell com o módulo ScheduledTasks |
+| Linux | Sessão gráfica com `systemd --user`, `xdg-open` e, para avisos, `notify-send`. A agenda usa `XDG_CONFIG_HOME` ou `~/.config` |
+
+Há uma agenda integrada por usuário. Para salvar uma edição por semana com seu próprio agendador, execute `python3 engine/local_steward.py --weekly`. Para remover a agenda integrada e preservar os relatórios, execute separadamente o comando abaixo.
 
 ```bash
 python3 engine/local_steward.py --remove
 ```
 
-O primeiro relatório abre em segundo plano quando você ativa a agenda. Depois, o Mac abre a edição semanal às **segundas-feiras, às 9h locais**, e solicita uma notificação. A cada hora e ao iniciar a sessão, o robô confere se perdeu alguma entrega. Cada edição concluída é entregue uma única vez. Em outros sistemas, use o agendador local para executar `python3 engine/local_steward.py --weekly`.
+**Como ler os números.** A primeira edição semanal serve de referência. A próxima mostra quais skills entraram, mudaram ou saíram, inclusive mudanças em arquivos de apoio. O relatório compara os últimos sete dias com os sete anteriores e informa quando faltam registros. A prévia não altera a comparação.
 
-**O que você vai ver.** A primeira edição semanal serve de referência. A partir da segunda, você vê quais skills entraram, mudaram ou saíram, inclusive quando a mudança foi em um arquivo de apoio. O relatório compara o uso dos últimos sete dias com os sete anteriores a partir das sessões registradas. A fila de propostas corresponde à pasta de dados selecionada no Skill-Forge. O robô avisa quando falta histórico e deixa todas as decisões com você.
+**Escolha a fonte.** O kit verifica o histórico de decisões do Skill-Forge. Se a pasta escolhida for `.agents/skills` com registros da allla em `.agents/.estado/aprendizado-sessao`, o robô lê os usos e as propostas locais da allla. Valida os campos dos arquivos Markdown e sinaliza dados incompletos. Use `--source kit` ou `--source allla` para fixar a fonte. As filas ficam separadas.
 
-A prévia `preview.html`, a edição mais recente `latest.html` e o histórico semanal ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skillforge/local-steward/`), separados por acervo e pasta de registros. Os relatórios locais podem conter nomes de skills e mensagens de diagnóstico. Os pedidos que você fez ao agente e o texto das propostas ficam de fora. O robô local nunca executa scripts das skills.
+**Verifique os scripts.** Acrescente `--project "/path/to/project"` para conferir referências em uma pasta de projeto. Repita a opção para outros projetos. O robô ignora atalhos internos e não executa scripts das skills. Em uma instalação da allla de sua confiança, `--trust-allla-doctor` autoriza executar o verificador local `.agents/bin/skills-doctor.py` para conferir projetos e atalhos. A escolha da pasta, sozinha, nunca ativa essa execução.
+
+**Já recebia o relatório original da allla no Mac?** Use a pasta original, `--source allla`, `--language pt-BR` e `--legacy-mac` na prévia. Confira os números antes de repetir com `--install`. Essa opção preserva a agenda de Brasília, a comparação e os arquivos em `local-steward/reports`, incluindo `ultimo.html`. O robô guarda uma cópia da agenda reconhecida e não substitui uma agenda desconhecida.
+
+Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skillforge/local-steward/`), separados por acervo e histórico. Abra `preview.html` para a prévia ou `latest.html` para a edição mais recente. Mantenha os relatórios privados. Podem conter nomes, diagnósticos e caminhos locais para as propostas. O robô deixa de fora o texto dos pedidos e das propostas.
 
 ## O que está incluído
 
@@ -145,7 +155,7 @@ A prévia `preview.html`, a edição mais recente `latest.html` e o histórico s
 | Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
 | Motor Python 3.9+ | `engine/separar.py` | Inclusão seletiva por linha (`--append --prepare`) no índice do Git para arquivos `SKILL-LOG.md` compartilhados |
 | Skills centrais | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Quatro fluxos portáveis abaixo de 450 linhas seguindo Divulgação Progressiva |
-| Robô local | `engine/local_steward.py` | Relatórios em HTML sem internet e entrega semanal opcional no macOS |
+| Robô local | `engine/local_steward.py` | Relatórios em HTML sem internet e entrega semanal no macOS, Windows e Linux |
 | Robô de equipe | `steward-bot/` | Fase 2 opcional construída sobre `@grok/agent-sdk` |
 
 ## Matriz de Capacidades por Agente

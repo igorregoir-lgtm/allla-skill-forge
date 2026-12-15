@@ -14,8 +14,8 @@ from unittest.mock import patch
 from kit_env import KIT_ROOT, KitEnvCase
 
 sys.path.insert(0, str(KIT_ROOT / "engine"))
-import local_steward as bot  # noqa: E402
-import steward_macos as mac  # noqa: E402
+import local_steward as bot
+import steward_macos as mac
 
 
 class Weekly(KitEnvCase):
@@ -33,8 +33,7 @@ class Weekly(KitEnvCase):
         directory = self.store / name
         directory.mkdir(parents=True)
         (directory / "SKILL.md").write_text(
-            "---\nname: %s\ndescription: Verify inventory changes after retrying a purchase order.\n---\n"
-            % name, encoding="utf-8")
+            f"---\nname: {name}\ndescription: Verify inventory changes after retrying a purchase order.\n---\n", encoding="utf-8")
         return directory
 
     def report(self, now=None, **kw):
@@ -86,8 +85,8 @@ class Weekly(KitEnvCase):
         state = self.data / "state"
         state.mkdir()
         def row(session, days, skill="orders", via="invoke"):
-            return json.dumps(dict(session=session, ts=(self.now - timedelta(days=days)).isoformat(),
-                                   skill=skill, via=via, note="SECRET")) + "\n"
+            return json.dumps({"session": session, "ts": (self.now - timedelta(days=days)).isoformat(),
+                                   "skill": skill, "via": via, "note": "SECRET"}) + "\n"
         (state / "skills-used.jsonl.1").write_text(row("s1", 2) + row("s2", 8) + row("s3", 14))
         (state / "skills-used.jsonl").write_text(row("s1", 1) + row("s4", 1, "skill-stocktake")
                                                  + row("s4", 1, via="read") + row("s5", -1) + row("s6", 8, "skill-stocktake")
@@ -178,10 +177,9 @@ class Weekly(KitEnvCase):
         day = datetime(2026, 12, 21, 9, tzinfo=timezone.utc)
         self.assertEqual(bot.cycle(day), "2026-12-21")
         self.assertEqual(bot.cycle(day - timedelta(seconds=1)), "2026-12-14")
-        with patch.object(mac, "deliver", side_effect=OSError):
-            with self.assertRaises(OSError):
-                self.report(deliver=True)
-        with patch.object(mac, "deliver") as send:
+        with patch.object(bot.desktop, "deliver", side_effect=OSError), self.assertRaises(OSError):
+            self.report(deliver=True)
+        with patch.object(bot.desktop, "deliver") as send:
             path = self.report(deliver=True)
             self.report(deliver=True)
             send.assert_called_once()
@@ -221,9 +219,8 @@ class Weekly(KitEnvCase):
             call.assert_not_called()
         self.assertEqual(plist.read_bytes(), other)
         plist.unlink()
-        with patch.object(mac, "launch", side_effect=subprocess.CalledProcessError(1, "launchctl")):
-            with self.assertRaises(subprocess.CalledProcessError):
-                mac.configure(plist, self.store, "en", False)
+        with patch.object(mac, "launch", side_effect=subprocess.CalledProcessError(1, "launchctl")), self.assertRaises(subprocess.CalledProcessError):
+            mac.configure(plist, self.store, "en", False)
         self.assertFalse(plist.exists())
 
     def test_schedule_is_optional_and_removal_keeps_reports(self):
