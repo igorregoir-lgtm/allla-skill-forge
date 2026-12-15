@@ -7,6 +7,10 @@ import type { EngineRunResult } from "./engine.js";
  */
 export type DoctorState = "ok" | "failed" | "no_data";
 
+/** Same values as engine/exitcodes.py: 1 could not run, 2 refused by rule. */
+export const EXIT_ERROR = 1;
+export const EXIT_REFUSED = 2;
+
 export type DoctorReport = {
   state: DoctorState;
   skillCount: number;
@@ -44,8 +48,11 @@ export function readDoctorRun(run: EngineRunResult): DoctorReport {
   let state: DoctorState = "ok";
   if (skillCount === 0) {
     state = "no_data";
-  } else if (run.exitCode !== 0 || errorCount > 0) {
+  } else if (errorCount > 0 || run.exitCode === EXIT_REFUSED) {
     state = "failed";
+  } else if (run.exitCode !== 0) {
+    // Exit 1 or anything unknown: doctor could not finish, so nothing was judged.
+    state = "no_data";
   }
   return { state, skillCount, errorCount, warningCount, errors, warnings };
 }

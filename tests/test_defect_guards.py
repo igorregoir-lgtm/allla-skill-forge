@@ -496,7 +496,7 @@ class DoctorGuards(KitEnvCase):
     def test_broken_symlink_into_this_store_is_still_an_error(self):
         os.symlink(str(self.store / "vanished-skill"), str(self.claude_skills / "vanished-skill"))
         res = self.run_py("skills_doctor.py", "--store", str(self.store))
-        self.assertEqual(res.returncode, EXIT_ERROR, res.stdout + res.stderr)
+        self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
         self.assertRegex(res.stdout, r"\[ERROR\] broken symlink: .*vanished-skill")
 
     def test_install_survives_a_foreign_broken_symlink(self):
@@ -535,7 +535,8 @@ class DoctorGuards(KitEnvCase):
         target.chmod(0)
         self.addCleanup(target.chmod, 0o644)
         res = self.run_py("skills_doctor.py", "--store", str(self.store), "--no-globals")
-        self.assertEqual(res.returncode, EXIT_ERROR, res.stdout + res.stderr)
+        # The doctor ran; the store breaks the rule "every skill has a readable SKILL.md".
+        self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
         self.assertIn("skill-end: unreadable SKILL.md", res.stdout)
         self.assertNotIn("Traceback", res.stderr)
 
@@ -575,7 +576,7 @@ class SepararGuards(KitEnvCase):
     def test_committed_line_that_was_removed_is_still_refused(self):
         self.log.write_text("# Log\n| session-a |\n", encoding="utf-8")
         res = self.stage("| session-a |")
-        self.assertEqual(res.returncode, EXIT_ERROR, res.stdout + res.stderr)
+        self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
         self.assertIn("modified before HEAD EOF", res.stderr)
 
 

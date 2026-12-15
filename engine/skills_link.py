@@ -15,6 +15,7 @@ from typing import List, Optional
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
+from exitcodes import EXIT_ERROR, EXIT_OK, EXIT_REFUSED  # noqa: E402
 
 
 def _points_into(link_path: Path, store_real: str, expected_name: Optional[str] = None) -> bool:
@@ -48,7 +49,7 @@ def _skills_in(store: Path) -> List[str]:
 def run_link(store: Path, dry_run: bool = False, remove: bool = False, check_only: bool = False) -> int:
     if not store.is_dir():
         print("skills_link: store not found: %s" % store, file=sys.stderr)
-        return 1
+        return EXIT_ERROR
     store_real = os.path.realpath(str(store))
     skills = _skills_in(store)
     dry = dry_run or check_only
@@ -131,15 +132,15 @@ def run_link(store: Path, dry_run: bool = False, remove: bool = False, check_onl
 
     if check_only and (total_collisions > 0 or total_broken > 0):
         print("check failed: %d collision(s), %d broken symlink(s)" % (total_collisions, total_broken), file=sys.stderr)
-        return 1
-    return 0
+        return EXIT_REFUSED
+    return EXIT_OK
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Link Skill-Forge skills into installed coding agents.")
     p.add_argument("--store", help="Path to skills store")
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--check", action="store_true", help="Read-only check; exit 1 on collisions or broken symlinks")
+    p.add_argument("--check", action="store_true", help="Read-only check; exit 2 on collisions or broken symlinks")
     p.add_argument("--remove", action="store_true", help="Remove only symlinks pointing into this store")
     args = p.parse_args(argv)
     return run_link(paths.store_dir(args.store), dry_run=args.dry_run, remove=args.remove, check_only=args.check)

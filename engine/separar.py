@@ -27,6 +27,16 @@ except ImportError:
     msvcrt = None  # type: ignore[assignment]
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
+
+
+class Refused(Exception):
+    """The input or the index breaks a rule of append-only staging; nothing was staged."""
+
+
+class CouldNotRun(Exception):
+    """git or the lines file could not be read; nothing was decided."""
 
 
 @contextlib.contextmanager
@@ -60,7 +70,7 @@ def _git(repo: Path, *args: str, stdin_bytes: Optional[bytes] = None) -> bytes:
     )
     if r.returncode != 0:
         err = r.stderr.decode("utf-8", "replace").strip()
-        raise SystemExit("separar: git %s failed: %s" % (" ".join(args[:2]), err))
+        raise CouldNotRun("git %s failed: %s" % (" ".join(args[:2]), err))
     return r.stdout
 
 
@@ -72,11 +82,16 @@ def _split_lines_preserving_eol(text: str, eol: str) -> List[str]:
 
 
 def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare: bool = False) -> int:
-    raw_mine = my_lines_file.read_bytes().decode("utf-8")
+    try:
+        raw_mine = my_lines_file.read_bytes().decode("utf-8")
+    except OSError as exc:
+        raise CouldNotRun("cannot read %s (%s)" % (my_lines_file, exc.__class__.__name__))
+    except UnicodeDecodeError:
+        raise Refused("%s is not UTF-8 text" % my_lines_file)
     mine_eol = "\r\n" if "\r\n" in raw_mine else "\n"
     mine = _split_lines_preserving_eol(raw_mine, mine_eol)
     if not mine or not any(ln.strip() for ln in mine):
-        raise SystemExit("separar: no lines provided in %s" % my_lines_file)
+        raise Refused("no lines provided in %s" % my_lines_file)
 
     git_dir_raw = _git(repo, "rev-parse", "--git-dir").decode("utf-8").strip()
     git_dir = Path(git_dir_raw) if Path(git_dir_raw).is_absolute() else (repo / git_dir_raw)
@@ -86,12 +101,19 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
         if prepare:
             cached = _git(repo, "diff", "--cached", "--name-only").decode("utf-8").split()
             if cached:
-                raise SystemExit("separar: index is not empty (%s); aborting" % ", ".join(cached[:5]))
+                raise Refused("index is not empty (%s); aborting" % ", ".join(cached[:5]))
 
         head_oid = _git(repo, "rev-parse", "HEAD").decode("utf-8").strip()
         head_blob = _git(repo, "rev-parse", "HEAD:" + relpath).decode("utf-8").strip()
-        head_text = _git(repo, "show", head_blob).decode("utf-8")
-        wt_text = (repo / relpath).read_bytes().decode("utf-8")
+        try:
+            wt_bytes = (repo / relpath).read_bytes()
+        except OSError as exc:
+            raise CouldNotRun("cannot read %s (%s)" % (relpath, exc.__class__.__name__))
+        try:
+            head_text = _git(repo, "show", head_blob).decode("utf-8")
+            wt_text = wt_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("%s is not UTF-8 text" % relpath)
 
         eol = "\r\n" if "\r\n" in head_text or ("\r\n" in wt_text and "\n" not in head_text) else "\n"
         head_lines = _split_lines_preserving_eol(head_text, eol)
@@ -115,13 +137,13 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
             else:
                 left_out += 1
         if head_pos != len(head_lines):
-            raise SystemExit(
-                "separar: %s was modified before HEAD EOF (HEAD line %d is changed or missing); "
+            raise Refused(
+                "%s was modified before HEAD EOF (HEAD line %d is changed or missing); "
                 "--append only supports pure appended lines" % (relpath, head_pos + 1)
             )
         if pending_mine:
-            raise SystemExit(
-                "separar: line not found in appended working tree tail: %r" % (pending_mine[0][:80],)
+            raise Refused(
+                "line not found in appended working tree tail: %r" % (pending_mine[0][:80],)
             )
 
         trailing = eol if (wt_text.endswith(eol) or head_text.endswith(eol)) else ""
@@ -133,16 +155,16 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
         if prepare:
             meta = _git(repo, "ls-files", "-s", "--", relpath).decode("utf-8").split()
             if len(meta) < 2:
-                raise SystemExit("separar: %s is not tracked in git" % relpath)
+                raise Refused("%s is not tracked in git" % relpath)
             if meta[0] not in ("100644", "100755"):
-                raise SystemExit("separar: unsupported git mode %s for %s" % (meta[0], relpath))
+                raise Refused("unsupported git mode %s for %s" % (meta[0], relpath))
             if meta[1] != head_blob:
-                raise SystemExit(
-                    "separar: index blob for %s does not match HEAD (%s != %s); aborting"
+                raise Refused(
+                    "index blob for %s does not match HEAD (%s != %s); aborting"
                     % (relpath, meta[1][:12], head_blob[:12])
                 )
             if _git(repo, "rev-parse", "HEAD").decode("utf-8").strip() != head_oid:
-                raise SystemExit("separar: HEAD moved during preparation; retry safely")
+                raise Refused("HEAD moved during preparation; retry safely")
             sha = _git(
                 repo, "hash-object", "-w", "--stdin", stdin_bytes=staged_text.encode("utf-8")
             ).decode("utf-8").strip()
@@ -161,7 +183,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("relpath", help="Tracked file path relative to repo root")
     p.add_argument("lines_file", help="File containing your exact added lines, one per line")
     args = p.parse_args(argv)
-    return stage_appended_lines(Path(args.repo), args.relpath, Path(args.lines_file), prepare=args.prepare)
+    try:
+        return stage_appended_lines(Path(args.repo), args.relpath, Path(args.lines_file), prepare=args.prepare)
+    except Refused as exc:
+        print("separar: refused, nothing staged: %s" % exc, file=sys.stderr)
+        return EXIT_REFUSED
+    except CouldNotRun as exc:
+        print("separar: %s" % exc, file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":

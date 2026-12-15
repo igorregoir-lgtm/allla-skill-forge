@@ -1,0 +1,108 @@
+"""Every number the kit publishes has evidence, or it does not get published (RF-26).
+
+Speeds are measured by tools/bench.py into docs/claims.md. These tests do not time anything
+(a timing test is noise in CI); they check that the published text, the registry in
+tools/bench.py and the recorded measurement agree, and that the measurement is of this code.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+
+from kit_env import KIT_ROOT
+
+sys.path.insert(0, str(KIT_ROOT / "tools"))
+import bench  # noqa: E402
+
+SPEED_RE = re.compile(
+    r"sub-?second|menos de \d+ segundos?|<\s*\d+(?:\.\d+)?\s*s\b"
+    r"|\b\d+(?:\.\d+)?\s*(?:ms|seconds?|segundos?|minutes?|minutos?)\b",
+    re.I,
+)
+CORE_SKILLS = ("skill-creator", "skill-end", "skill-match", "skill-stocktake")
+
+
+def _published_texts():
+    """(relative path, text) of everything a reader of the kit sees."""
+    files = ["README.md", "README.pt-BR.md", "rules/AGENTS.md", "steward-bot/AGENTS.md", "steward-bot/bot/instructions.md"]
+    files += sorted(str(p.relative_to(KIT_ROOT)) for p in (KIT_ROOT / "skills").glob("*/SKILL.md"))
+    for rel in files:
+        yield rel, (KIT_ROOT / rel).read_text(encoding="utf-8")
+    for path in sorted((KIT_ROOT / "engine").glob("*.py")):
+        doc = re.search(r'^(?:#![^\n]*\n)?"""(.*?)"""', path.read_text(encoding="utf-8"), re.S)
+        if doc:
+            yield str(path.relative_to(KIT_ROOT)), doc.group(1)
+
+
+def _claims_table():
+    text = bench.CLAIMS_FILE.read_text(encoding="utf-8")
+    rows = {}
+    for m in re.finditer(r"^\| `([\w.-]+)` \| ([\d.]+) \| ([\d.]+) \| (\S+) \|", text, re.M):
+        rows[m.group(1)] = {"bound": float(m.group(2)), "slowest": float(m.group(3)), "holds": m.group(4)}
+    return text, rows
+
+
+class PublishedNumbers(unittest.TestCase):
+    def test_every_published_speed_is_a_registered_claim(self):
+        registered = {}
+        for claim in bench.CLAIMS:
+            for rel, phrase in claim["published"]:
+                registered.setdefault(rel, []).append(phrase)
+        unregistered = []
+        for rel, text in _published_texts():
+            for line in text.splitlines():
+                if "timeout" in line.lower() or not SPEED_RE.search(line):
+                    continue
+                if not any(phrase in line for phrase in registered.get(rel, [])):
+                    unregistered.append("%s: %s" % (rel, line.strip()[:120]))
+        self.assertEqual(unregistered, [], "speeds published without evidence in tools/bench.py")
+
+    def test_every_registered_phrase_is_still_published(self):
+        for claim in bench.CLAIMS:
+            for rel, phrase in claim["published"]:
+                self.assertIn(phrase, (KIT_ROOT / rel).read_text(encoding="utf-8"), "%s: %s" % (rel, claim["id"]))
+
+    def test_the_recorded_measurement_covers_every_claim_and_each_holds(self):
+        _, rows = _claims_table()
+        self.assertEqual(sorted(rows), sorted(c["id"] for c in bench.CLAIMS), "run python3 tools/bench.py --write")
+        for claim in bench.CLAIMS:
+            row = rows[claim["id"]]
+            self.assertEqual(row["bound"], claim["bound"], claim["id"])
+            self.assertLess(row["slowest"], row["bound"], claim["id"])
+            self.assertEqual(row["holds"], "yes", claim["id"])
+
+    def test_the_recorded_measurement_is_of_this_engine(self):
+        text, _ = _claims_table()
+        recorded = re.search(r"Engine fingerprint: `([0-9a-f]+)`", text)
+        self.assertIsNotNone(recorded, "docs/claims.md has no engine fingerprint")
+        self.assertEqual(
+            recorded.group(1), bench.engine_fingerprint(),
+            "the engine changed after docs/claims.md was measured: run python3 tools/bench.py --write",
+        )
+        store = re.search(r"Store: (\d+) synthetic skills", text)
+        self.assertIsNotNone(store)
+        self.assertEqual(int(store.group(1)), bench.DEFAULT_SKILLS, "the published claims name this store size")
+
+    def test_core_skills_stay_under_the_published_line_limit(self):
+        doctor = (KIT_ROOT / "engine" / "skills_doctor.py").read_text(encoding="utf-8")
+        limit = int(re.search(r"^MAX_RECOMMENDED_LINES = (\d+)", doctor, re.M).group(1))
+        self.assertIn("`< %d` lines" % limit, (KIT_ROOT / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("abaixo de %d linhas" % limit, (KIT_ROOT / "README.pt-BR.md").read_text(encoding="utf-8"))
+        for name in CORE_SKILLS:
+            lines = len((KIT_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8").splitlines())
+            self.assertLess(lines, limit, name)
+
+    def test_the_python_floor_in_the_readmes_is_the_one_ci_tests(self):
+        ci = (KIT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        matrix = re.search(r"python: \[([^\]]+)\]", ci)
+        self.assertIsNotNone(matrix, "no Python matrix in ci.yml")
+        versions = [v.strip().strip("\"'") for v in matrix.group(1).split(",")]
+        floor = min(versions, key=lambda v: tuple(int(x) for x in v.split(".")))
+        for readme in ("README.md", "README.pt-BR.md"):
+            published = set(re.findall(r"Python (\d+\.\d+)\+", (KIT_ROOT / readme).read_text(encoding="utf-8")))
+            self.assertEqual(published, {floor}, readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

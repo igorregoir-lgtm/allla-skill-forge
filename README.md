@@ -21,17 +21,17 @@
 
 ## Why Skill-Forge?
 
-Coding-agent skill libraries decay fast: skills grow past 500 lines, scripts break silently, agents forget which skills exist, and lessons learned in real sessions vanish when the chat ends.
+Coding-agent skill libraries decay fast: skills keep growing until they are too long to load, scripts break silently, agents forget which skills exist, and lessons learned in real sessions vanish when the chat ends.
 
 **allla Skill-Forge** turns skill maintenance into a closed, governed, zero-dependency loop:
 
 1. **Pre-step routing (`skill-match`):** Offline TF-IDF discovery with an English and Portuguese lexical bridge and automatic cache invalidation.
 2. **Real-time telemetry & correction detection (`session_learning.py`):** Captures which skills are used, detects user corrections immediately after a skill runs, and logs routing gaps into locked JSONL files.
 3. **Governed session wrap-up (`skill-end` & `skill-creator`):** Converts friction into approval-gated proposals (`--propose` → `--decide` → `--applied`) so agents never silently rewrite your skills.
-4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for `< 0.2s` incremental diffs, validates YAML frontmatter and host CLIs, and enforces collision-free per-skill symlinks.
+4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for incremental diffs ([measured on 300 skills](docs/claims.md)), validates YAML frontmatter and host CLIs, and enforces collision-free per-skill symlinks.
 5. **Optional Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`):** Runs weekly stocktake schedules, reviews pull requests touching `skills/`, posts Slack digests, and prepares approval-gated consolidation pull requests.
 
-## Quick Install (2 Minutes)
+## Quick Install
 
 ### Option A — Antigravity Native Plugin
 
@@ -99,7 +99,7 @@ To cleanly remove only the symlinks created by this kit:
 | `rules/AGENTS.md` | Automatic (plugin) | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
 | Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
 | Telemetry & correction hooks | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Manual via `/skill-end` | Manual via `/skill-end` |
-| `skills_doctor`, `stocktake`, `SKILL-LOG` | 100% native | 100% native | 100% native | 100% native |
+| `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
 ## The Approval Gate, and Its Limit
 
@@ -120,14 +120,28 @@ The gate an agent cannot pass is a human review enforced by the git host. If you
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` or `<root>/skills` | Canonical skills store |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 
+## Exit Codes
+
+Every engine command answers with one of three codes, so a script or a CI step can tell what to fix:
+
+| Code | Meaning | Examples |
+|---|---|---|
+| `0` | It ran and approved. | `skills_doctor.py` found no error; `save-results` saved the batch |
+| `1` | It could not run, so nothing was judged. | store not found, empty store, unreadable input file, `git` failure |
+| `2` | It ran and refused the input by rule. | a skill breaks a rule, `--check` finds a collision, an invalid batch, a decision without `--by` |
+
+Before 1.3.0, `skills_doctor.py`, `skills_link.py --check` and `separar.py` exited `1` on a refusal. A caller that only checks for a non-zero code is not affected.
+
 ## Verify Locally
 
 ```bash
 python3 -m unittest discover -s tests -v
 python3 engine/skills_doctor.py --store skills --no-globals
+python3 tools/mutants.py      # plants known defects in a copy; every one must be caught
+python3 tools/bench.py        # measures the speeds the docs publish (see docs/claims.md)
 ```
 
-The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22.
+The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
 
 ## Phase 2 — Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`)
 

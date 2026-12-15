@@ -10,7 +10,7 @@ Keeps a skill library lean and accurate through incremental sub-second audits (`
 
 ## Quick Scan Flow
 
-1. **Detect changed skills** against the cached baseline (`< 0.2s`):
+1. **Detect changed skills** against the cached baseline:
 
 ```bash
 SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"

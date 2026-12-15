@@ -12,7 +12,6 @@ import shlex
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 
 from kit_env import KIT_ROOT, KitEnvCase
 
@@ -105,6 +104,16 @@ class BotEngineParity(KitEnvCase):
         self.assertIsNotNone(ts, "default data directory not found in engine.ts")
         self.assertEqual(py.group(1), ts.group(1))
 
+    def test_bot_and_engine_share_the_exit_codes(self):
+        source = (BOT_LIB / "doctor.ts").read_text(encoding="utf-8")
+        engine = (ENGINE / "exitcodes.py").read_text(encoding="utf-8")
+        for name in ("EXIT_ERROR", "EXIT_REFUSED"):
+            ts = re.search(r"export const %s = (\d+);" % name, source)
+            py = re.search(r"^%s = (\d+)" % name, engine, re.M)
+            self.assertIsNotNone(ts, "%s not found in doctor.ts" % name)
+            self.assertIsNotNone(py, "%s not found in exitcodes.py" % name)
+            self.assertEqual(ts.group(1), py.group(1), name)
+
     def test_bot_reads_the_summary_line_doctor_prints(self):
         source = (BOT_LIB / "doctor.ts").read_text(encoding="utf-8")
         literal = re.search(r"const SUMMARY_RE =\s*/(.+)/;", source)
@@ -129,6 +138,63 @@ class BotEngineParity(KitEnvCase):
         self.assertEqual(match.groups(), ("2", "1", "1"))
         for prefix in re.findall(r'startsWith\("(\[[A-Z]+\])"\)', source):
             self.assertIn("\n  " + prefix, run.stdout, prefix)
+
+
+DOC_FILES = (
+    "README.md", "README.pt-BR.md", "rules/AGENTS.md", "steward-bot/AGENTS.md",
+    "steward-bot/bot/instructions.md", "steward-bot/bot/tools/run_stocktake_audit.ts",
+)
+
+
+def _doc_texts():
+    for rel in DOC_FILES:
+        yield rel, (KIT_ROOT / rel).read_text(encoding="utf-8")
+    for path in sorted((KIT_ROOT / "skills").glob("*/SKILL.md")):
+        yield str(path.relative_to(KIT_ROOT)), path.read_text(encoding="utf-8")
+
+
+class RuleParity(unittest.TestCase):
+    """A rule the doctor enforces is quoted in many places; every quote must be the rule."""
+
+    def _doctor_number(self, pattern: str) -> str:
+        found = re.search(pattern, (ENGINE / "skills_doctor.py").read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(found, pattern)
+        return found.group(1)
+
+    def test_the_line_limit_is_one_number_everywhere(self):
+        limit = self._doctor_number(r"^MAX_RECOMMENDED_LINES = (\d+)")
+        ts = re.search(r"const MAX_RECOMMENDED_LINES = (\d+);",
+                       (KIT_ROOT / "steward-bot/bot/tools/run_stocktake_audit.ts").read_text(encoding="utf-8"))
+        self.assertEqual(ts.group(1) if ts else None, limit, "run_stocktake_audit.ts")
+        quoted = []
+        for rel, text in _doc_texts():
+            for n in re.findall(r"\b(\d{3})`?\s*(?:lines|linhas)\b", text):
+                quoted.append((rel, n))
+        self.assertTrue(quoted, "no document quotes the line limit")
+        self.assertEqual([q for q in quoted if q[1] != limit], [], "limit is %s" % limit)
+
+    def test_the_description_minimum_is_one_number_everywhere(self):
+        minimum = self._doctor_number(r"if len\(desc\) < (\d+):")
+        quoted = [(rel, n) for rel, text in _doc_texts() for n in re.findall(r"description`?\s*\(?`?>=\s*(\d+)", text)]
+        self.assertTrue(quoted, "no document quotes the description minimum")
+        self.assertEqual([q for q in quoted if q[1] != minimum], [], "minimum is %s" % minimum)
+
+    def test_the_readmes_publish_the_schedule_the_bot_runs(self):
+        cron = re.search(r'cron: "([^"]+)"', (KIT_ROOT / "steward-bot/bot/schedules/weekly-stocktake.ts").read_text(encoding="utf-8"))
+        self.assertIsNotNone(cron)
+        for readme in ("README.md", "README.pt-BR.md"):
+            self.assertIn("(`%s`)" % cron.group(1), (KIT_ROOT / readme).read_text(encoding="utf-8"), readme)
+
+
+class ReadmeParity(unittest.TestCase):
+    def test_both_readmes_publish_the_exit_codes_the_engine_defines(self):
+        engine = (ENGINE / "exitcodes.py").read_text(encoding="utf-8")
+        codes = sorted(set(re.findall(r"^EXIT_[A-Z]+ = (\d+)", engine, re.M)))
+        self.assertEqual(codes, ["0", "1", "2"])
+        for readme in ("README.md", "README.pt-BR.md"):
+            text = (KIT_ROOT / readme).read_text(encoding="utf-8")
+            published = re.findall(r"^\| `(\d+)` \|", text, re.M)
+            self.assertEqual(published, codes, readme)
 
 
 class LockfileGuard(unittest.TestCase):

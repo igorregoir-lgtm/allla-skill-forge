@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fast (< 0.1s) skill stocktake engine: scan, quick-diff, and atomic save-results."""
+"""Skill stocktake engine: scan, quick-diff, and atomic save-results."""
 from __future__ import annotations
 
 import argparse
@@ -290,13 +290,11 @@ def cmd_save_results(args: argparse.Namespace) -> int:
         return 1
     raw = raw.strip()
     if not raw:
-        print("save-results: empty input", file=sys.stderr)
-        return 1
+        return _refuse(["the input is empty"])
     try:
         incoming = json.loads(raw)
     except ValueError as exc:
-        print("save-results: invalid JSON input: %s" % exc, file=sys.stderr)
-        return 1
+        return _refuse(["the input is not valid JSON: %s" % exc])
     if isinstance(incoming, list):
         listed: Dict[str, Any] = {}
         for pos, item in enumerate(incoming):
@@ -309,8 +307,7 @@ def cmd_save_results(args: argparse.Namespace) -> int:
             listed[item_name] = item
         incoming = listed
     if not isinstance(incoming, dict):
-        print("save-results: expected object or list", file=sys.stderr)
-        return 1
+        return _refuse(["expected a JSON object keyed by skill name, or a list of entries"])
 
     inv = _index_inventory(scan_store(paths.store_dir(args.store)))
     if inv is None:

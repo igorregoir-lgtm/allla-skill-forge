@@ -67,7 +67,12 @@ test("ISO weeks at the edges of the year", () => {
 test("doctor output has three readings, and silence is not health", () => {
   const run = (exitCode: number, stdout: string) => readDoctorRun({ exitCode, stdout, stderr: "" });
   assert.equal(run(0, "skills_doctor: 4 skills (0 errors, 2 warnings)\n  [WARN]  a: b").state, "ok");
+  assert.equal(run(2, "skills_doctor: 4 skills (1 errors, 0 warnings)\n  [ERROR] a: b").state, "failed");
+  // An engine older than 1.3.0 exits 1 on errors; the errors it lists still fail.
   assert.equal(run(1, "skills_doctor: 4 skills (1 errors, 0 warnings)\n  [ERROR] a: b").state, "failed");
+  assert.equal(run(2, "skills_doctor: 4 skills (0 errors, 0 warnings)").state, "failed");
+  assert.equal(run(1, "skills_doctor: 4 skills (0 errors, 0 warnings)").state, "no_data");
+  assert.equal(run(3, "skills_doctor: 4 skills (0 errors, 0 warnings)").state, "no_data");
   assert.equal(run(0, "skills_doctor: 4 skills (1 errors, 0 warnings)").state, "failed");
   assert.equal(run(1, "skills_doctor: 0 skills (1 errors, 0 warnings)\n  [ERROR] store has no skills").state, "no_data");
   assert.equal(run(0, "").state, "no_data");
