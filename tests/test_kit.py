@@ -123,7 +123,9 @@ class SkillForgeKitTests(KitEnvCase):
         self.assertEqual(live.returncode, 2, live.stdout + live.stderr)
         self.assertIn("collisions remain", live.stderr)
         self.assertTrue((self.data / "SKILL-LOG.md").is_file())
-        self.assertEqual((self.data / "root").read_text(encoding="utf-8").strip(), str(KIT_ROOT))
+        recorded = (self.data / "root").read_text(encoding="utf-8").strip()
+        # The same folder, in a form the platform's own programs open (not Git Bash's /d/... on Windows).
+        self.assertTrue(os.path.samefile(recorded, str(KIT_ROOT)), recorded)
         self.assertFalse(local_collision.is_symlink())
         self.assertTrue((self.home / ".gemini/config/skills/skill-stocktake").is_symlink())
 
