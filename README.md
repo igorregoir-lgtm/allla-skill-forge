@@ -24,7 +24,7 @@
 
 **Your agent looks for ways to improve its work, even when everything goes right.**
 
-With **allla Skill-Forge**, your agent reviews the *skills* it uses on each task. These are the instructions that guide its work. When it spots a way to get better results, **it proposes the change without waiting for you to ask**.
+[Enable automatic reviews](#quick-install) with **allla Skill-Forge** once per project. From then on, your agent reviews the *skills* it uses on each task. These are the instructions that guide its work. When it spots a way to get better results, **it proposes the change without waiting for you to ask**.
 
 Imagine every test for your online store has passed. As your agent reviews the skill it used, it spots a gap. What happens if the connection drops and the store receives the same order twice?
 
@@ -54,6 +54,10 @@ What if the idea were to block orders with identical items? The recommendation w
 
 ## Quick Install
 
+Choose one of the three options. Replace `/path/to/project` with your project folder. After setup, start a new session in that folder so your agent loads the rules.
+
+**Reviews happen during the task.** Even when everything goes right, your agent checks the skills it used. If it finds a useful improvement, it proposes the change without waiting for a correction or the `/skill-end` command. Applying the change requires your approval.
+
 ### Option A — Antigravity Native Plugin
 
 ```bash
@@ -61,42 +65,68 @@ git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 agy plugin install ./allla-skill-forge
 ```
 
-Hooks (`PreInvocation`, `PostToolUse`, `Stop`), rules (`rules/AGENTS.md`), and all 4 skills load automatically on the next turn. The hooks record skill use and alert your agent to possible corrections during the task.
+**Enable automatic reviews in your project.** The plugin includes all four skills and the review rules. If your agent already loads those rules, one copy is enough. Otherwise, add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to your project’s `AGENTS.md` or the instruction file your agent loads. With the rules active, your agent reviews skills during each task without a separate command.
+
+To add the rules from the terminal, run the following command. It also records where the kit is installed.
+
+```bash
+./allla-skill-forge/install.sh --rules-only "/path/to/project/AGENTS.md"
+```
 
 ### Option B — Claude Code Native Plugin
 
-Install directly from this repository's marketplace manifest (Claude Code 2.1.275+):
+In Claude Code 2.1.275 or later, install from the marketplace.
 
 ```bash
 /plugin install allla-skill-forge --marketplace igorregoir-lgtm/allla-skill-forge
 ```
 
-Or load directly from a local clone:
+Or load a local copy of the kit from your project folder.
 
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 claude --plugin-dir ./allla-skill-forge
 ```
 
-The plugin activates the `SessionStart`, `UserPromptSubmit`, `PostToolUse(Skill)`, and `SessionEnd` hooks automatically. They record skill use and alert your agent to possible corrections during the task. Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to your project’s `CLAUDE.md` for the full review and approval workflow.
+**Enable automatic reviews in your project.** For either installation, add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the `CLAUDE.md` that Claude Code loads for your project. It then reviews skills during the task without an extra command, even when it reads a skill directly from a file.
+
+You can also run the following command from the installed kit folder. For a marketplace install, locate the plugin folder in Claude Code. For a local copy, open `allla-skill-forge`.
+
+```bash
+./install.sh --rules-only "/path/to/project/CLAUDE.md"
+```
 
 ### Option C — Universal Multi-Agent Setup (Codex, Cursor, Grok CLI, Hermes, or Mixed)
+
+**Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
 
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 cd allla-skill-forge
-./install.sh --dry-run
-./install.sh
+./install.sh --dry-run --project-rules "/path/to/project/AGENTS.md"
+./install.sh --project-rules "/path/to/project/AGENTS.md"
 ```
 
-**Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills as you work, without a separate command. The installer leaves project files untouched and doesn’t install hooks to track skill use.
+Without `--project-rules`, the installer links skills and records the kit location. Your project files stay unchanged. The universal setup does not install hooks to track skill use.
 
-`install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`. It exits with code `2` while a collision remains, after finishing every other step. When the kit folder moves, run it again from the new place: it relinks the links it left at the old one. On Windows, run it from Git Bash, with Developer Mode on or as an administrator, because Windows lets only those create symlinks.
+If a skill conflicts with a local copy, the installer preserves that copy, finishes the other steps, and exits with code `2`. Run the installer again if you move the kit. On Windows, use Git Bash with Developer Mode enabled or run it as administrator to allow symbolic links.
 
-To cleanly remove only the symlinks created by this kit:
+### Check or remove automatic reviews
+
+For any installation, use `--rules-only` to set up another project without changing skill links. The installer preserves other instructions, avoids duplicates, and records the kit location in your data folder, at `~/.skillforge/root` by default. If you copy the rules manually, make sure the agent can find the kit through that file or the `SKILLFORGE_ROOT`, `PLUGIN_ROOT`, or `CLAUDE_PLUGIN_ROOT` environment variable.
+
+**Already using the kit?** Run `--rules-only` again to update rules added by the installer. If you pasted an earlier version or edited the block, compare it with [the current rules](rules/AGENTS.md) and keep your customizations. If several agents share a project, add the rules once to each instruction file they use.
+
+**Your agent performs the review.** It must load the rules and have permission to run the engine and save proposals. Plugin hooks provide reminders and record usage. If saving fails, the rules tell your agent to share the suggestion in the conversation and say it was not saved. A task with no useful improvement can end without a proposal.
+
+From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
+
+In our [workshop registration test](docs/automatic-review.md), Antigravity, Claude Code, Codex and Grok CLI returned the right answer and suggested an improvement on their own. We couldn't verify this behavior in Cursor or Hermes because we lacked access.
+
+To remove only the rules added by the installer, use the same path as during setup. To remove only the links created by option C, run `./install.sh --remove`.
 
 ```bash
-./install.sh --remove
+./install.sh --rules-only "/path/to/project/AGENTS.md" --remove
 ```
 
 ## Your weekly skill report
@@ -152,6 +182,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
+| Python 3.9+ engine | `engine/project_rules.py` | Adds, updates or removes review rules in the instruction file you choose |
 | Python 3.9+ engine | `engine/stocktake.py` | Sub-second `scan`, `quick-diff`, and atomic `save-results` |
 | Python 3.9+ engine | `engine/separar.py` | Locked line-selective `--append --prepare` git staging for shared `SKILL-LOG.md` files |
 | Core skills | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Four portable workflows following Progressive Disclosure (`< 450` lines) |
@@ -163,10 +194,10 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Capability | Antigravity | Claude Code | Cursor | Codex, Grok CLI, Hermes |
 |---|---|---|---|---|
 | 4 core skills | Automatic (plugin) | Automatic (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
-| `rules/AGENTS.md` | Automatic (plugin) | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
+| `rules/AGENTS.md` | Plugin or `AGENTS.md` | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
 | Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
 | Automatic usage and correction tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | No native hooks | No native hooks |
-| Skill assessment during each task | Native plugin | Native plugin | Project rules | Project rules |
+| Skill assessment during each task | Rules and plugin reminders | Rules and plugin reminders | Project rules | Project rules |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 

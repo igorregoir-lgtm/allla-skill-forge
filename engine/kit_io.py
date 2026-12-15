@@ -92,15 +92,18 @@ def read_link(link: Path) -> str:
     return target
 
 
-def atomic_write_text(target: Path, text: str) -> None:
+def atomic_write_text(target: Path, text: str, *, newline: Optional[str] = None,
+                      mode: Optional[int] = None) -> None:
     """Writes `text` to a temporary file next to `target`, forces it to disk, then renames it over
     `target`. A reader sees the old file or the new one, never half of one."""
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-", suffix=target.suffix or ".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as fh:
             fh.write(text)
             fh.flush()
+            if mode is not None:
+                os.chmod(tmp_name, mode & 0o777)
             os.fsync(fh.fileno())
         os.replace(tmp_name, target)
     except BaseException:

@@ -6,19 +6,33 @@
 #   ./install.sh --dry-run        Preview actions without modifying files
 #   ./install.sh --remove         Remove symlinks created by this kit (user skills untouched)
 #   ./install.sh --store <dir>    Link skills from a custom store directory instead of ./skills
+#   ./install.sh --project-rules FILE    Also add automatic review to a project's instruction file
+#   ./install.sh --rules-only FILE       Set up review for a native plugin or an existing install
+#   ./install.sh --rules-only FILE --remove   Remove only the managed rules from FILE
 set -euo pipefail
 
 KIT_ROOT="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 STORE="$KIT_ROOT/skills"
-DATA_DIR="${SKILLFORGE_DATA:-$HOME/.skillforge}"
+DATA_DIR="${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}"
 DRY=0
 REMOVE=0
 STORE_GIVEN=0
+RULES_FILE=""
+RULES_ONLY=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --remove) REMOVE=1 ;;
+    --project-rules|--rules-only)
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]] || [ -n "$RULES_FILE" ]; then
+        echo "Specify one project instruction file, e.g. --project-rules ../my-project/AGENTS.md" >&2
+        exit 2
+      fi
+      if [ "$1" = "--rules-only" ]; then RULES_ONLY=1; fi
+      RULES_FILE="$2"
+      shift
+      ;;
     --store)
       if [ "$#" -lt 2 ] || [[ "$2" == -* ]]; then
         echo "missing directory argument for --store" >&2
@@ -28,7 +42,7 @@ while [ "$#" -gt 0 ]; do
       STORE_GIVEN=1
       shift
       ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -37,6 +51,29 @@ done
 export SKILLFORGE_ROOT="$KIT_ROOT"
 export SKILLFORGE_DATA="$DATA_DIR"
 export SKILLFORGE_STORE="$STORE"
+
+if [ "$RULES_ONLY" -eq 1 ] && [ "$STORE_GIVEN" -eq 1 ]; then
+  echo "--rules-only does not link a store. Use --project-rules with --store." >&2
+  exit 2
+fi
+if [ "$REMOVE" -eq 1 ] && [ -n "$RULES_FILE" ] && [ "$RULES_ONLY" -eq 0 ]; then
+  echo "Use --rules-only FILE --remove to remove project rules separately from skill links." >&2
+  exit 2
+fi
+if [ "$REMOVE" -eq 0 ]; then
+  if [[ -L "$DATA_DIR/root" || ( -e "$DATA_DIR/root" && ! -f "$DATA_DIR/root" ) ]]; then
+    echo "Cannot record the kit location. Expected a regular file at $DATA_DIR/root." >&2
+    exit 2
+  fi
+fi
+
+if [ -n "$RULES_FILE" ]; then
+  set -- "$KIT_ROOT/engine/project_rules.py"
+  if [ "$DRY" -eq 1 ]; then set -- "$@" --dry-run; fi
+  if [ "$REMOVE" -eq 1 ]; then set -- "$@" --remove; fi
+  python3 "$@" "$RULES_FILE"
+  if [ "$REMOVE" -eq 1 ]; then exit 0; fi
+fi
 
 if [ "$REMOVE" -eq 1 ]; then
   # Without --store, take back the links of every store this machine linked from, wherever they live.
@@ -53,12 +90,23 @@ echo "    store: $STORE"
 echo "    data : $DATA_DIR"
 
 if [ "$DRY" -eq 0 ]; then
-  mkdir -p "$DATA_DIR/state/proposals"
+  mkdir -p "$DATA_DIR"
   # Git Bash on Windows names this folder /d/...; native Windows programs read the file too, so it
   # gets the form both understand (D:/...). Without cygpath (macOS, Linux) the path is already native.
   ROOT_RECORD="$KIT_ROOT"
   if command -v cygpath >/dev/null 2>&1; then ROOT_RECORD="$(cygpath -m "$KIT_ROOT")"; fi
   printf '%s\n' "$ROOT_RECORD" > "$DATA_DIR/root"
+fi
+
+if [ "$RULES_ONLY" -eq 1 ]; then
+  if [ "$DRY" -eq 0 ]; then
+    echo "Automatic review rules ready. Start a new session in the project to load them."
+  fi
+  exit 0
+fi
+
+if [ "$DRY" -eq 0 ]; then
+  mkdir -p "$DATA_DIR/state/proposals"
   if [ ! -f "$DATA_DIR/SKILL-LOG.md" ]; then
     cat > "$DATA_DIR/SKILL-LOG.md" <<'LOGEOF'
 # SKILL-LOG
@@ -95,8 +143,17 @@ if [ "$LINK_STATUS" -ne 0 ]; then
 fi
 
 echo
+if [ "$DRY" -eq 1 ]; then
+  echo "Preview only. No installation or project changes were made."
+  exit 0
+fi
 echo "Done. Kit root persisted at $DATA_DIR/root."
-echo "For automatic skill review during tasks, include the contents of $KIT_ROOT/rules/AGENTS.md"
-echo "in your agent's project instructions (AGENTS.md, CLAUDE.md or equivalent) unless already loaded."
+if [ -n "$RULES_FILE" ]; then
+  echo "Automatic review rules ready. Start a new session in the project to load them."
+else
+  echo "Project instructions unchanged. Enable automatic review once per project:"
+  echo "  \"$KIT_ROOT/install.sh\" --rules-only /path/to/project/AGENTS.md"
+  echo "Use CLAUDE.md for Claude Code, or copy $KIT_ROOT/rules/AGENTS.md into the instructions your agent loads."
+fi
 echo "For Antigravity native plugin mode: agy plugin install \"$KIT_ROOT\""
 echo "For Claude Code local plugin mode : claude --plugin-dir \"$KIT_ROOT\""
