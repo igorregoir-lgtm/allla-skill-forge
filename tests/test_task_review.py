@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from pathlib import Path
 
 from kit_env import BASH, KIT_ROOT, KitEnvCase
 
@@ -43,6 +44,18 @@ class TaskReview(KitEnvCase):
         self.assertEqual(self.antigravity(prompt, 1), "")
         self.assertEqual(self.antigravity("<system-reminder>wrong</system-reminder>"), "")
 
+    def test_identical_tasks_get_a_fresh_review_even_when_telemetry_is_deduplicated(self):
+        self.assert_review(self.antigravity("Run the weekly report"))
+        self.assert_review(self.antigravity("Check the import"))
+        self.assert_review(self.antigravity("Run the weekly report"))
+        self.assertEqual(self.antigravity("Run the weekly report", 1), "")
+        records = (self.data / "state/prompts.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(len(records.splitlines()), 2)
+
+    def test_claude_starts_with_review_instructions_even_before_any_skill_event(self):
+        self.assert_review(self.hook("--cc-start", session_id="new"))
+        self.assertFalse((self.data / "state/ledger.jsonl").exists())
+
     def test_corrections_prompt_review_in_the_current_turn_and_never_prove_a_defect(self):
         self.hook("--cc-skill", session_id="c", tool_input={"skill": "run-tests"})
         self.hook("--agy-tool", conversationId="a", toolCall={"args": {"Path": "skills/run-tests/SKILL.md"}})
@@ -72,12 +85,69 @@ class TaskReview(KitEnvCase):
 
 
 class ProjectRules(KitEnvCase):
+    def test_all_installation_paths_explain_automatic_review_in_both_languages(self):
+        for name, activation in (("README.md", "Enable automatic reviews in your project"),
+                                 ("README.pt-BR.md", "Ative a avaliação automática no projeto")):
+            sections = re.split(r"^### (?:Option|Opção) [ABC] ", (KIT_ROOT / name).read_text(
+                encoding="utf-8"), flags=re.M)
+            self.assertEqual(len(sections), 4)
+            for section, dest in zip(sections[1:], ("AGENTS.md", "CLAUDE.md", "AGENTS.md")):
+                setup = section.split("\n## ", 1)[0]
+                self.assertIn(activation, setup)
+                self.assertIn("(rules/AGENTS.md)", setup)
+                self.assertIn("`%s`" % dest, setup)
+
+    def test_native_activation_installs_only_rules_and_root_and_can_remove_only_rules(self):
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            target = self.invoice_repository() / name
+            target.write_bytes(b"Keep my rules.\n")
+            args = ("--rules-only", str(target))
+            result = self.run_install(*args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(Path((self.data / "root").read_text(encoding="utf-8").strip()), KIT_ROOT)
+            self.assertIn("--propose", target.read_text(encoding="utf-8"))
+            self.assertFalse((self.home / ".codex/skills/skill-match").is_symlink())
+            self.assertFalse((self.data / "skill-match-index.json").exists())
+            self.assertEqual(self.run_install("--remove", *args).returncode, 0)
+            self.assertEqual(target.read_bytes(), b"Keep my rules.\n")
+
+    def test_preview_and_plain_install_do_not_edit_a_project_or_claim_activation(self):
+        project = self.invoice_repository()
+        target = project / "AGENTS.md"
+        preview = self.run_install("--dry-run", "--project-rules", str(target))
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.data / "root").exists())
+        self.assertNotIn("persisted", preview.stdout)
+        plain = subprocess.run([BASH, str(KIT_ROOT / "install.sh")], env=self.env,
+                               cwd=project, capture_output=True, text=True)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertFalse(target.exists())
+        self.assertIn("--rules-only", plain.stdout)
+
+    def test_native_activation_uses_the_same_data_folder_as_the_plugin(self):
+        self.env.pop("SKILLFORGE_DATA")
+        target = self.invoice_repository() / "AGENTS.md"
+        result = self.run_install("--rules-only", str(target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path((self.data / "root").read_text(encoding="utf-8").strip()), KIT_ROOT)
+        self.assertFalse((self.home / ".skillforge" / "root").exists())
+
+    def test_indirect_root_record_cannot_overwrite_project_instructions(self):
+        target = self.invoice_repository() / "CLAUDE.md"
+        target.write_bytes(b"Existing instructions")
+        (self.data / "root").symlink_to(target)
+        result = self.run_install("--rules-only", str(target))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(target.read_bytes(), b"Existing instructions")
+
     def test_installed_workflow_can_propose_outside_the_kit_without_a_wrap_up(self):
-        install = self.run_install()
+        target = self.invoice_repository() / "AGENTS.md"
+        install = self.run_install("--project-rules", str(target))
         self.assertEqual(install.returncode, 0, install.stderr)
         for var in ("SKILLFORGE_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "PLUGIN_DATA"):
             self.env.pop(var, None)
-        rules = (KIT_ROOT / "rules/AGENTS.md").read_text(encoding="utf-8")
+        rules = target.read_text(encoding="utf-8")
         self.assertIn("before finishing", rules.lower())
         self.assertIn("even without", rules.lower())
         self.assertNotIn("/skill-end", rules)

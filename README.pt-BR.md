@@ -24,7 +24,7 @@
 
 **Seu agente procura maneiras de melhorar o próprio trabalho, mesmo quando tudo dá certo.**
 
-Com o **allla Skill-Forge**, o agente revisa por conta própria as *skills* que usa em cada tarefa. São as instruções que orientam o trabalho dele. Quando encontra uma forma de melhorar o resultado, **ele propõe a mudança sem que você precise pedir**.
+[Ative a avaliação automática](#instalação-rápida) do **allla Skill-Forge** uma vez no projeto. A partir daí, o agente revisa por conta própria as *skills* que usa em cada tarefa. São as instruções que orientam o trabalho dele. Quando encontra uma forma de melhorar o resultado, **ele propõe a mudança sem que você precise pedir**.
 
 Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que usou, o agente percebe que uma situação ficou de fora. E se a conexão cair e a loja receber o mesmo pedido duas vezes?
 
@@ -54,6 +54,10 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 ## Instalação Rápida
 
+Escolha uma das três opções. Substitua `/path/to/project` pela pasta do seu projeto. Depois da configuração, abra uma nova sessão nessa pasta para o agente carregar as regras.
+
+**A avaliação faz parte da tarefa.** Mesmo quando tudo dá certo, o agente confere as skills que usou. Se encontrar uma melhoria útil, ele propõe a mudança sem esperar uma correção sua ou o comando `/skill-end`. Só a aplicação depende da sua aprovação.
+
 ### Opção A — Plugin Nativo no Antigravity
 
 ```bash
@@ -61,42 +65,68 @@ git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 agy plugin install ./allla-skill-forge
 ```
 
-Os hooks (`PreInvocation`, `PostToolUse` e `Stop`), as regras (`rules/AGENTS.md`) e as 4 skills entram em vigor automaticamente no turno seguinte. Os hooks registram o uso das skills e avisam o agente quando detectam uma possível correção durante a tarefa.
+**Ative a avaliação automática no projeto.** O plugin inclui as quatro skills e as regras de avaliação. Se o agente já carrega essas regras, basta uma cópia. Caso contrário, inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no `AGENTS.md` do projeto ou no arquivo de instruções que o agente carrega. Com as regras ativas, ele avalia as skills durante a tarefa, sem precisar de um comando extra.
+
+Para incluir as regras pelo terminal, use o comando abaixo. Ele também registra onde o kit está instalado.
+
+```bash
+./allla-skill-forge/install.sh --rules-only "/path/to/project/AGENTS.md"
+```
 
 ### Opção B — Plugin Nativo no Claude Code
 
-Instalação direta em um passo pelo manifesto de marketplace deste repositório (Claude Code 2.1.275 ou superior):
+No Claude Code 2.1.275 ou superior, instale pelo marketplace.
 
 ```bash
 /plugin install allla-skill-forge --marketplace igorregoir-lgtm/allla-skill-forge
 ```
 
-Ou carregamento direto a partir de um clone local:
+Ou carregue uma cópia local do kit a partir da pasta do seu projeto.
 
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 claude --plugin-dir ./allla-skill-forge
 ```
 
-O plugin ativa automaticamente os hooks `SessionStart`, `UserPromptSubmit`, `PostToolUse(Skill)` e `SessionEnd`. Eles registram o uso das skills e avisam o agente quando detectam uma possível correção durante a tarefa. Para adotar o fluxo completo de revisão e aprovação, inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no `CLAUDE.md` do projeto.
+**Ative a avaliação automática no projeto.** Nas duas formas de instalação, inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no `CLAUDE.md` que o Claude Code carrega no projeto. Assim, ele avalia as skills durante a tarefa sem um comando extra, inclusive quando lê uma skill diretamente de um arquivo.
+
+Se preferir, execute o comando abaixo na pasta do kit instalado. Se usou o marketplace, localize a pasta do plugin no Claude Code. Se usou uma cópia local, entre em `allla-skill-forge`.
+
+```bash
+./install.sh --rules-only "/path/to/project/CLAUDE.md"
+```
 
 ### Opção C — Instalação Universal Multiagente (Codex, Cursor, Grok CLI, Hermes ou Ambiente Misto)
+
+**Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. A opção `--project-rules` faz essa inclusão por você.
 
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 cd allla-skill-forge
-./install.sh --dry-run
-./install.sh
+./install.sh --dry-run --project-rules "/path/to/project/AGENTS.md"
+./install.sh --project-rules "/path/to/project/AGENTS.md"
 ```
 
-**Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. O instalador preserva os arquivos do projeto e não instala hooks para registrar o uso das skills.
+Sem `--project-rules`, o instalador cria os atalhos das skills e registra a pasta do kit. Os arquivos do projeto permanecem como estão. A instalação universal não instala hooks para registrar o uso das skills.
 
-O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório. Ele sai com código `2` enquanto houver colisão, depois de concluir todos os outros passos. Quando a pasta do kit mudar de lugar, rode-o de novo a partir do lugar novo: ele religa os atalhos que deixou no antigo. No Windows, rode-o pelo Git Bash, com o Modo de Desenvolvedor ligado ou como administrador, porque só assim o Windows deixa criar atalhos simbólicos.
+Se houver conflito com uma skill local, o instalador preserva a cópia existente, conclui os demais passos e retorna o código `2`. Se mover o kit, rode o instalador novamente. No Windows, use o Git Bash com o Modo de Desenvolvedor ativo ou como administrador para permitir atalhos simbólicos.
 
-Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoais intactas:
+### Como conferir ou remover a avaliação automática
+
+Nas três opções, use `--rules-only` para configurar outro projeto sem mexer nos atalhos. O instalador preserva as demais instruções, evita duplicatas e registra o caminho do kit na pasta de dados, por padrão em `~/.skillforge/root`. Se copiar as regras manualmente, confira se o agente encontra a pasta do kit por esse arquivo ou pela variável `SKILLFORGE_ROOT`, `PLUGIN_ROOT` ou `CLAUDE_PLUGIN_ROOT`.
+
+**Já usa o kit?** Repita o comando `--rules-only` para atualizar as regras que o instalador incluiu. Se você colou uma versão antiga ou editou o trecho, compare-o com [as regras atuais](rules/AGENTS.md) e preserve suas adaptações. Em um projeto com vários agentes, inclua as regras uma vez em cada arquivo de instruções que eles usam.
+
+**Quem faz a avaliação é o agente.** Ele precisa carregar as regras e ter permissão para executar o motor e salvar propostas. Os hooks dos plugins enviam lembretes e registram o uso. Se a gravação falhar, as regras orientam o agente a apresentar a sugestão na conversa e avisar que ela não foi salva. Uma tarefa sem melhoria útil pode terminar sem proposta.
+
+Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
+
+No [teste com um relatório de inscrições](docs/automatic-review.md), Antigravity, Claude Code, Codex e Grok CLI deram a resposta certa e propuseram uma melhoria por conta própria. A validação no Cursor e no Hermes ficou pendente por falta de acesso.
+
+Para remover somente as regras que o instalador incluiu, use o mesmo caminho da instalação. Para remover somente os atalhos da opção C, use `./install.sh --remove`.
 
 ```bash
-./install.sh --remove
+./install.sh --rules-only "/path/to/project/AGENTS.md" --remove
 ```
 
 ## Seu relatório semanal de skills
@@ -152,6 +182,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
+| Motor Python 3.9+ | `engine/project_rules.py` | Inclui, atualiza ou remove as regras de avaliação no arquivo de instruções escolhido |
 | Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
 | Motor Python 3.9+ | `engine/separar.py` | Inclusão seletiva por linha (`--append --prepare`) no índice do Git para arquivos `SKILL-LOG.md` compartilhados |
 | Skills centrais | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Quatro fluxos portáveis abaixo de 450 linhas seguindo Divulgação Progressiva |
@@ -163,10 +194,10 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Capacidade | Antigravity | Claude Code | Cursor | Codex, Grok CLI e Hermes |
 |---|---|---|---|---|
 | 4 skills centrais | Automático (plugin) | Automático (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
-| `rules/AGENTS.md` | Automático (plugin) | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
+| `rules/AGENTS.md` | Plugin ou `AGENTS.md` | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
 | Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
 | Registro automático de uso e correções | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Sem hooks nativos | Sem hooks nativos |
-| Avaliação das skills durante a tarefa | Plugin nativo | Plugin nativo | Regras do projeto | Regras do projeto |
+| Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras do projeto | Regras do projeto |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 

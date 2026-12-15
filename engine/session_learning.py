@@ -53,8 +53,10 @@ SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # A hook can observe a read or a possible correction. Only the working agent
 # has both the skill instructions and the outcome needed to justify a proposal.
 TASK_REVIEW = (
-    "Before finishing this task, check each skill actually used against retries, corrections and verified results. "
-    "Ignore incidental reads. For a reusable fix, check --pending --json with Skill-Forge's engine/session_learning.py. "
+    "Before finishing each task, review every skill actually used, even when the task succeeded without feedback. "
+    "Compare its instructions with project requirements and verified results. Ignore incidental reads. "
+    "If you find a useful, repeatable improvement, propose it now without waiting for a request. "
+    "Check --pending --json with Skill-Forge's engine/session_learning.py to avoid duplicates. "
     "Consult --work-context for the project graph, repository and relevant sessions. Explain the change in "
     "plain language and what a real task gains. Challenge the idea, using a second agent when available. "
     "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
@@ -912,7 +914,9 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
         return notices
     prompt_sha = hashlib.sha256(prompt_text.encode("utf-8", "replace")).hexdigest()[:16]
     if _already_recorded_prompt(session_id, prompt_sha):
-        return notices
+        # A later task can have exactly the same wording. Deduplicate telemetry,
+        # not the first review notice of a new Antigravity turn.
+        return ["[skill-forge] " + TASK_REVIEW] if first_invocation else notices
     _append_jsonl("prompts.jsonl", {
         "ts": _now_iso(),
         "harness": harness,
@@ -1029,6 +1033,8 @@ def cmd_agy_stop() -> int:
 
 
 def cmd_cc_start() -> int:
+    # Skills can also be read as files, without a PostToolUse(Skill) event.
+    print("[skill-forge] " + TASK_REVIEW)
     pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
     if pending_n:
         print(f"[skill-forge] {pending_n} pending skill proposal(s). Run `session_learning.py --pending`.")
