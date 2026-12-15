@@ -25,6 +25,8 @@ class KitEnvCase(unittest.TestCase):
             (self.home / rel).mkdir(parents=True, exist_ok=True)
         self.env = dict(os.environ)
         self.env["HOME"] = str(self.home)
+        # Python reads the home folder from USERPROFILE on Windows and ignores HOME there.
+        self.env["USERPROFILE"] = str(self.home)
         self.env["SKILLFORGE_ROOT"] = str(KIT_ROOT)
         self.env["SKILLFORGE_DATA"] = str(self.data)
         self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")

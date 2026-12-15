@@ -71,14 +71,18 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
             if cached:
                 raise Refused("index is not empty (%s); aborting" % ", ".join(cached[:5]))
 
+        git_path = Path(relpath).as_posix()  # git names paths with "/", Windows callers may not
         head_oid = _git(repo, "rev-parse", "HEAD").decode("utf-8").strip()
-        head_blob = _git(repo, "rev-parse", "HEAD:" + relpath).decode("utf-8").strip()
+        head_blob = _git(repo, "rev-parse", "HEAD:" + git_path).decode("utf-8").strip()
         try:
             wt_bytes = (repo / relpath).read_bytes()
         except OSError as exc:
             raise CouldNotRun("cannot read %s (%s)" % (relpath, exc.__class__.__name__))
         try:
-            head_text = _git(repo, "show", head_blob).decode("utf-8")
+            # HEAD as a checkout writes it to disk (core.autocrlf, eol and text attributes). The raw
+            # blob differs from the working tree wherever git converts line endings, as on Windows,
+            # and every append would be refused there.
+            head_text = _git(repo, "cat-file", "--filters", "HEAD:" + git_path).decode("utf-8")
             wt_text = wt_bytes.decode("utf-8")
         except UnicodeDecodeError:
             raise Refused("%s is not UTF-8 text" % relpath)
@@ -121,7 +125,7 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
         ))
 
         if prepare:
-            meta = _git(repo, "ls-files", "-s", "--", relpath).decode("utf-8").split()
+            meta = _git(repo, "ls-files", "-s", "--", git_path).decode("utf-8").split()
             if len(meta) < 2:
                 raise Refused("%s is not tracked in git" % relpath)
             if meta[0] not in ("100644", "100755"):
@@ -133,10 +137,13 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
                 )
             if _git(repo, "rev-parse", "HEAD").decode("utf-8").strip() != head_oid:
                 raise Refused("HEAD moved during preparation; retry safely")
+            # --path applies what `git add` would (the reverse of --filters above), so the staged
+            # blob keeps the line endings the repository stores.
             sha = _git(
-                repo, "hash-object", "-w", "--stdin", stdin_bytes=staged_text.encode("utf-8")
+                repo, "hash-object", "-w", "--stdin", "--path=" + git_path,
+                stdin_bytes=staged_text.encode("utf-8"),
             ).decode("utf-8").strip()
-            _git(repo, "update-index", "--cacheinfo", "%s,%s,%s" % (meta[0], sha, relpath))
+            _git(repo, "update-index", "--cacheinfo", "%s,%s,%s" % (meta[0], sha, git_path))
             print("  staged in git index (commit WITHOUT pathspecs!)")
         else:
             print("  (dry run: index untouched)")

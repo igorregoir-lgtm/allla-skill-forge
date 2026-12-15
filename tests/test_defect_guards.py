@@ -576,6 +576,16 @@ class SepararGuards(KitEnvCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual(self.git("show", ":SKILL-LOG.md"), "# Log\n| base |\n| session-a |\n| session-b |\n")
 
+    def test_a_checkout_that_converts_line_endings_can_still_stage(self):
+        # Git for Windows sets core.autocrlf=true: the blob keeps LF and the working tree gets CRLF.
+        # Comparing the two byte for byte refused every append there (found by the Windows CI job).
+        self.git("config", "core.autocrlf", "true")
+        self.log.write_bytes(b"# Log\r\n| base |\r\n| other-session |\r\n| mine |\r\n")
+        res = self.stage("| mine |")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        staged = subprocess.check_output(["git", "-C", str(self.repo), "show", ":SKILL-LOG.md"])
+        self.assertEqual(staged, b"# Log\n| base |\n| mine |\n", "the blob keeps the LF the repository stores")
+
     def test_committed_line_that_was_removed_is_still_refused(self):
         self.log.write_text("# Log\n| session-a |\n", encoding="utf-8")
         res = self.stage("| session-a |")

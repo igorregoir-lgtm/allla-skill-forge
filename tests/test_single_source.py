@@ -94,6 +94,23 @@ class ExclusiveLock(unittest.TestCase):
             self.assertEqual(child.wait(timeout=20), 0)
             self.assertEqual(marker.read_text(), "in")
 
+    @unittest.skipUnless(sys.platform == "win32", "only msvcrt gives up: LK_LOCK stops after ten 1 s retries")
+    def test_on_windows_the_wait_outlasts_the_ten_second_retry_limit(self):
+        with tempfile.TemporaryDirectory(prefix="skill-forge-lock-") as tmp:
+            lock = Path(tmp) / ".lock"
+            marker = Path(tmp) / "marker"
+            probe = (
+                "import sys; sys.path.insert(0, %r); import kit_io, pathlib; "
+                "lock = pathlib.Path(%r); marker = pathlib.Path(%r)\n"
+                "with kit_io.exclusive_lock(lock):\n    marker.write_text('in')\n"
+            ) % (str(ENGINE), str(lock), str(marker))
+            with kit_io.exclusive_lock(lock):
+                child = subprocess.Popen([sys.executable, "-c", probe])
+                time.sleep(12.0)
+                self.assertFalse(marker.exists(), "the second process entered a held lock")
+            self.assertEqual(child.wait(timeout=30), 0, "the waiting process gave up instead of waiting")
+            self.assertEqual(marker.read_text(), "in")
+
 
 class Frontmatter(unittest.TestCase):
     def test_no_frontmatter_is_none(self):

@@ -334,6 +334,9 @@ class SkillForgeKitTests(KitEnvCase):
         subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+        # The blob itself holds CRLF here; Git for Windows converts by default (core.autocrlf=true),
+        # which test_defect_guards.SepararGuards covers.
+        subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], check=True)
         log = repo / "SKILL-LOG.md"
         log.write_bytes(b"# Log\r\n| base |\r\n")
         subprocess.run(["git", "-C", str(repo), "add", "SKILL-LOG.md"], check=True)

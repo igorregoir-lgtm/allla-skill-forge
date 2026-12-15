@@ -28,13 +28,13 @@ CORE_SKILLS = ("skill-creator", "skill-end", "skill-match", "skill-stocktake")
 def _published_texts():
     """(relative path, text) of everything a reader of the kit sees."""
     files = ["README.md", "README.pt-BR.md", "rules/AGENTS.md", "steward-bot/AGENTS.md", "steward-bot/bot/instructions.md"]
-    files += sorted(str(p.relative_to(KIT_ROOT)) for p in (KIT_ROOT / "skills").glob("*/SKILL.md"))
+    files += sorted(p.relative_to(KIT_ROOT).as_posix() for p in (KIT_ROOT / "skills").glob("*/SKILL.md"))
     for rel in files:
         yield rel, (KIT_ROOT / rel).read_text(encoding="utf-8")
     for path in sorted((KIT_ROOT / "engine").glob("*.py")):
         doc = re.search(r'^(?:#![^\n]*\n)?"""(.*?)"""', path.read_text(encoding="utf-8"), re.S)
         if doc:
-            yield str(path.relative_to(KIT_ROOT)), doc.group(1)
+            yield path.relative_to(KIT_ROOT).as_posix(), doc.group(1)
 
 
 def _claims_table():
