@@ -23,7 +23,7 @@ python3 "$SF_ROOT/engine/session_learning.py" --pending --json
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --work-context --skill "<skill>"
-python3 "$SF_ROOT/engine/session_learning.py" --propose --kind improve --skill "<skill>" --title "<title>" --text "<cause and exact change>" --benefit "<what this task gains>" --recommendation "<approve or reject>" --reason "<why>"
+python3 "$SF_ROOT/engine/session_learning.py" --propose --kind improve --skill "<skill>" --title "<title>" --text "<cause and exact change>" --instruction "<exact new instruction>" --benefit "<what this task gains>" --recommendation "<approve or reject>" --reason "<why>"
 ```
 
 Show the recommendation and the reason even if unfavorable. Keep it short enough to say aloud. The [review guide](../../docs/proposal-review.md) describes the optional independent review.
@@ -34,7 +34,8 @@ Show the recommendation and the reason even if unfavorable. Keep it short enough
 python3 "$SF_ROOT/engine/session_learning.py" --decide "<slug>" --decision accepted --by "<full name>" --reason "<why, in their words>"
 ```
 
-5. **Apply accepted proposals via `skill-creator`**, which logs the change in `SKILL-LOG.md` under the proposal slug, then close the loop (requires `status == accepted` and that log row):
+5. **Check the result immediately.** An accepted instruction or file plan runs automatically. Inspect the receipt with `--show` and `--verify-chain`. If an attempt failed, resolve the cause before `--retry`. Do not apply or log a completed edit again.
+6. **Apply accepted text-only proposals immediately via `skill-creator`**, which logs the change in `SKILL-LOG.md` under the proposal slug, then close the loop (requires `status == accepted` and that log row):
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<what changed>"

@@ -162,6 +162,12 @@ class ProjectRules(KitEnvCase):
         self.assertLess(commands.index("--work-context"), commands.index("--propose"))
         benefit = "The invoice import tests can detect duplicates before a release."
         reason = "The new command ran the project checks successfully."
+        store = self.data / "skills"
+        skill = store / "run-tests" / "SKILL.md"
+        skill.parent.mkdir(parents=True, exist_ok=True)
+        skill.write_text("---\nname: run-tests\ndescription: Run the test suite when checking invoices before release.\n---\n# Tests\n")
+        self.env["SKILLFORGE_STORE"] = str(store)
+        commands = commands.replace("<exact new instruction>", "Use pnpm test for the invoice project.")
         commands = commands.replace("<skill>", "run-tests").replace("<title>", "Update test command")
         commands = commands.replace("<cause and exact change>", "Project moved to pnpm. Use pnpm test.")
         commands = commands.replace("<benefit>", benefit).replace("<approve or reject>", "approve")
@@ -178,4 +184,10 @@ class ProjectRules(KitEnvCase):
         self.assertEqual((item["skill"], item["status"]), ("run-tests", "pending"))
         refused = self.run_py("session_learning.py", "--applied", item["slug"], "--reason", "premature")
         self.assertEqual(refused.returncode, 2)
+        self.assertTrue(item["automatic"])
+        self.assertNotIn("pnpm test", skill.read_text())
+        accepted = self.decide(item["slug"], "accepted")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(skill.read_text().count("pnpm test"), 1)
+        self.assertEqual((self.data / "SKILL-LOG.md").read_text().count(item["slug"]), 1)
         self.assertEqual(self.run_py("session_learning.py", "--verify-chain").returncode, 0)

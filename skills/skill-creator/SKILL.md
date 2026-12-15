@@ -10,6 +10,8 @@ Creates or modifies skills with repeatable quality gates so skills stay sharp, d
 
 Before writing, check the full identifier with `engine/session_learning.py --show "<slug>" --json`. Proceed only with an explicit human acceptance (`status == "accepted"`) and `applied == false`. A recommendation leaves the proposal pending, whether favorable or unfavorable. If the proposed change itself has evolved, explain the new change, its benefit to the project and your recommendation before asking for a decision.
 
+A decision on a prepared edit triggers checks, installation and logging in the engine. If already applied, confirm the receipt, run relevant trusted behavioral tests and report the result. Do not repeat the edit, log or completion command. For a failed prepared change, inspect the cause and retry only the unchanged plan after resolving it. A changed plan needs a new review. Use the workflow below immediately for an accepted text-only proposal without requesting another decision.
+
 ## Workflow
 
 1. **Verify overlap first:** Run `skill-match` before creating a new skill. Prefer extending an existing skill over adding a duplicate trigger.

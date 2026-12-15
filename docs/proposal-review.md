@@ -122,6 +122,6 @@ python3 engine/session_learning.py --show SLUG
 
 **The person can disagree with any recommendation.** Wait for an explicit decision before recording `--decide SLUG` with `--decision accepted` or `--decision rejected`. Include the person's full name in `--by` and their reason in `--reason` (at least 10 characters). Proposals from 1.x can still be decided without resubmission.
 
-For an accepted change, follow [skill-creator](../skills/skill-creator/SKILL.md) to update and verify the skill, include the proposal identifier in the log and record `--applied SLUG`.
+For [automatic application](automatic-application.md), include the same `--instruction` or `--change-from` when preparing the review packet and saving the proposal. This binds the review to the edit. Check the receipt after acceptance. For a text-only proposal, proceed immediately with [skill-creator](../skills/skill-creator/SKILL.md), test, include the proposal identifier in the log and record `--applied SLUG`.
 
 **Privacy.** Your coding environment controls where its models run. Keep local hints private. Leave names, private paths, secrets, prompts and transcripts out of the packet. The saved proposal can include the selected facts and the review. Keep these files outside Git and directories the team bot can read. Its proposal tool returns counts only.

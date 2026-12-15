@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  It explains what would change, how it would help your project, and why it recommends approving or rejecting the proposal. You decide.<br />
+  It explains what would change, how it would help your project, and why it recommends approving or rejecting the proposal. Approve once and Skill-Forge checks, applies and records the prepared update.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine every test for your online store has passed. As your agent reviews the s
 
 What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-**You decide what changes.** Your agent updates the skill only with your approval. The history shows what changed, who decided, and why.
+**One approval is enough.** Your agent shows the exact instruction it wants to add. Approve it and Skill-Forge checks the update, saves it and records the result. Reject it and your skill stays as it was. If another person has edited the same file, you keep their work and see why the update stopped.
 
 ### What else can Skill-Forge do for you?
 
@@ -48,7 +48,7 @@ What if the idea were to block orders with identical items? The recommendation w
 
 **Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your computer using only the Python 3.9+ standard library.
 
-**New in 2.2 · Your week in skills, in one place.** [Get a private report](#your-weekly-skill-report) on macOS, Windows or Linux. See what changed and open the proposals that need your decision. No Slack, Cursor, API key or model required.
+**Your week in skills, in one place.** [Get a private report](#your-weekly-skill-report) on macOS, Windows or Linux. See what changed and open the proposals that need your decision. No Slack, Cursor, API key or model required.
 
 **Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills.
 
@@ -210,6 +210,22 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 **Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
 
 **Upgrading from 1.x?** Your existing commands still work. You can decide on pending proposals without resubmitting them and apply changes you already approved.
+
+## New in 2.3.0 · Approve once
+
+The current [project rules](rules/AGENTS.md) ask your agent to attach the exact edit to each suggestion. Refresh installed rules with `--rules-only` as described above. The agent uses `--instruction` for a new paragraph or `--change-from` for a [set of files](docs/automatic-application.md). Review the actual contents before accepting. Use the same skills folder and queue throughout.
+
+You can decide in a conversation with an agent following those rules. If you prefer the terminal, replace the placeholders and run the decision line only for an edit you approve.
+
+```bash
+python3 engine/session_learning.py --show "<slug>"
+python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --verify-chain
+```
+
+Skill-Forge checks the original version, the skill header, script references, Python syntax and JSON in the changed files. It reads the saved files back before logging success in `SKILL-LOG.md` and the proposal history. It never runs code supplied in a proposal. The agent runs relevant trusted behavior tests separately.
+
+**If a check fails**, `--pending` shows the accepted change and the problem. After fixing the cause, `--retry "<slug>"` tries the same edit without another vote. If the edit itself needs to change, review a new proposal. For older text-only suggestions, the active agent carries out your decision, tests the change and records it. The standalone command cannot turn a description into file contents. The weekly report reads the queue and never approves or applies anything.
 
 ## The Approval Gate, and Its Limit
 

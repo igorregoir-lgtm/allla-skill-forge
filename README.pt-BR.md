@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Ele explica o que mudaria, como isso ajudaria no seu projeto e por que recomenda aprovar ou rejeitar a proposta. Você decide.<br />
+  Ele explica o que mudaria, como isso ajudaria no seu projeto e por que recomenda aprovar ou rejeitar a proposta. Você aprova uma vez e o Skill-Forge verifica, aplica e registra a atualização preparada.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Você decide o que muda.** O agente só atualiza a skill com a sua aprovação. O histórico mostra o que mudou, quem decidiu e por quê.
+**Basta aprovar uma vez.** O agente mostra a instrução exata que deseja incluir. Ao receber sua aprovação, o Skill-Forge verifica a mudança, salva a nova versão e registra o resultado. Se você rejeitar, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que parou.
 
 ### O que mais o kit faz por você
 
@@ -48,7 +48,7 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 **Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor funciona no seu computador, sem internet, e usa apenas a biblioteca padrão do Python 3.9 ou superior.
 
-**Novidade da versão 2.2 · Sua semana de skills em um só lugar.** [O relatório local](#seu-relatório-semanal-de-skills) chega no macOS, Windows e Linux. Veja o que mudou e abra as propostas que aguardam sua decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
+**Sua semana de skills em um só lugar.** [O relatório local](#seu-relatório-semanal-de-skills) chega no macOS, Windows e Linux. Veja o que mudou e abra as propostas que aguardam sua decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
 
 **Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes.
 
@@ -210,6 +210,22 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 **Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
 
 **Já usa a versão 1.x?** Seus comandos continuam funcionando. Você pode decidir sobre as propostas pendentes sem reapresentá-las e aplicar as mudanças já aprovadas.
+
+## Novidade da versão 2.3.0 · Aprove uma vez
+
+As [regras do projeto](rules/AGENTS.md) agora orientam o agente a incluir a edição exata na sugestão. Atualize as regras instaladas com `--rules-only`, conforme explicado acima. O agente usa `--instruction` para acrescentar um parágrafo ou `--change-from` para preparar um [conjunto de arquivos](docs/automatic-application.md). Confira o conteúdo antes de aceitar. Use a mesma pasta de skills e a mesma fila em todas as etapas.
+
+Você pode decidir na conversa com um agente que segue essas regras. Se preferir o terminal, substitua os campos entre sinais de menor e maior e execute a linha de decisão apenas para uma mudança que você aprova.
+
+```bash
+python3 engine/session_learning.py --show "<slug>"
+python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --verify-chain
+```
+
+O Skill-Forge confere a versão original, o cabeçalho da skill, as referências a scripts, a sintaxe do Python e o conteúdo JSON dos arquivos alterados. Relê o que salvou antes de registrar o sucesso em `SKILL-LOG.md` e no histórico da proposta. O motor nunca executa código recebido na proposta. O agente roda à parte os testes de comportamento em que confia.
+
+**Se uma verificação falhar**, `--pending` mostra a mudança aprovada e o problema. Resolvida a causa, `--retry "<slug>"` repete a mesma edição sem pedir outro voto. Se a edição precisar mudar, revise uma nova proposta. Para sugestões antigas que trazem só a descrição, o agente ativo executa sua decisão, testa e registra o resultado. O comando isolado precisa do conteúdo exato para editar os arquivos. O relatório semanal apenas consulta a fila.
 
 ## A Trava de Aprovação e o Limite Dela
 
