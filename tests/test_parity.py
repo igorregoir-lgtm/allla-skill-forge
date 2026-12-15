@@ -70,6 +70,23 @@ class ManifestParity(unittest.TestCase):
 NEVER_BLOCK_RE = re.compile(r'f="([^"]+)"; \[ -f "\$f" \] && exec python3 "\$f" ((?:--[a-z-]+ ?)+)\|\| exit 0')
 
 
+class StorefrontParity(unittest.TestCase):
+    """What a plugin store shows and what the README leads with say the same thing."""
+
+    def test_every_description_leads_with_the_readme_headline(self):
+        readme = (KIT_ROOT / "README.md").read_text(encoding="utf-8")
+        headline = re.search(r"<strong>([^<]+)</strong><br />", readme).group(1)
+        market = _json(".claude-plugin/marketplace.json")
+        descriptions = [
+            _json("plugin.json")["description"],
+            _json(".claude-plugin/plugin.json")["description"],
+            market["plugins"][0]["description"],
+        ]
+        self.assertEqual(len(set(descriptions)), 1, "the three plugin descriptions differ")
+        self.assertTrue(descriptions[0].startswith(headline), descriptions[0])
+        self.assertIn(headline[0].lower() + headline[1:], market["description"])
+
+
 class ClaudeHooksNeverBlock(unittest.TestCase):
     """RF-36: with the plugin root gone mid-session, every Claude Code hook exits 0."""
 
