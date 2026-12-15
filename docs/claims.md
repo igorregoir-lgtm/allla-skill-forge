@@ -8,19 +8,19 @@ without a row here, when a row is over its bound, or when a row no longer matche
 - Machine: Darwin, arm64, Python 3.9.6
 - Store: 300 synthetic skills (SKILL.md, one script, one reference each), 7 timed runs per command
 - Time: wall clock of a fresh process, interpreter startup included
-- Engine fingerprint: `c1add6b56cbfb93c` (exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, skills_link.py, stocktake.py, usage.py)
+- Engine fingerprint: `ee80bcff3ccadfea` (exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py)
 
 ## Commands
 
 | Command | Median (s) | Slowest (s) |
 |---|---|---|
-| `doctor` | 0.149 | 0.161 |
-| `quick-diff` | 0.169 | 0.201 |
-| `save-results` | 0.159 | 0.221 |
-| `scan` | 0.171 | 0.192 |
+| `doctor` | 0.140 | 0.140 |
+| `quick-diff` | 0.147 | 0.152 |
+| `save-results` | 0.148 | 0.151 |
+| `scan` | 0.148 | 0.154 |
 
 ## Claims
 
 | Claim | Bound (s) | Slowest covered run (s) | Holds | Published in |
 |---|---|---|---|---|
-| `audit-sub-second` | 1.0 | 0.201 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |
+| `audit-sub-second` | 1.0 | 0.154 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |

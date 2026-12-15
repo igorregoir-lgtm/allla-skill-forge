@@ -72,6 +72,11 @@ def results_path(explicit: Optional[str] = None) -> Path:
     return data_dir() / "stocktake-results.json"
 
 
+def linked_stores_path() -> Path:
+    """The stores skills_link.py has linked from on this machine, so a moved kit can be relinked (RF-34)."""
+    return data_dir() / "linked-stores.json"
+
+
 def match_index_path() -> Path:
     return data_dir() / "skill-match-index.json"
 

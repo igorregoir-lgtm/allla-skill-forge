@@ -29,7 +29,7 @@ O **allla Skill-Forge** transforma a curadoria de skills em um ciclo fechado, au
 1. **Roteamento pré-passo (`skill-match`):** busca offline por TF-IDF com ponte lexical entre português e inglês e invalidação automática de cache quando qualquer skill muda.
 2. **Telemetria em tempo real e detecção de correções (`session_learning.py`):** registra quais skills foram usadas, detecta correções do usuário logo após uma skill atuar e anota lacunas de roteamento em arquivos JSONL com trava de concorrência.
 3. **Encerramento governado de sessão (`skill-end` e `skill-creator`):** transforma atritos reais em propostas formais (`--propose` → `--decide` → `--applied`), garantindo que nenhum agente reescreva suas skills em silêncio sem sua aprovação.
-4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em qualquer arquivo de uma skill via `quick-diff` ([medido em 300 skills](docs/claims.md)), valida cabeçalhos YAML, scripts embutidos e binários do host, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
+4. **Auditorias periódicas em menos de 1 segundo (`skill-stocktake` e `skills_doctor.py`):** acompanha alterações em qualquer arquivo de uma skill via `quick-diff` ([medido em 300 skills](docs/claims.md)), valida cabeçalhos YAML, scripts embutidos e atalhos, avisa quando um comando que a skill chama muitas vezes não está no `PATH`, e mantém atalhos simbólicos sem sobrescrever suas skills locais.
 5. **Robô de equipe opcional (`steward-bot/`, `@grok/agent-sdk`):** roda agenda semanal de inventário, revisa pull requests que tocam em `skills/`, publica resumos no Slack e prepara pull requests de consolidação condicionados à aprovação humana.
 
 ## Instalação Rápida
@@ -69,7 +69,7 @@ cd allla-skill-forge
 ./install.sh
 ```
 
-O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório.
+O script `install.sh` cria atalhos simbólicos seguros por skill (nunca apaga pastas inteiras, nunca sobrescreve skills locais suas e exibe colisões de nome de forma explícita) e grava o caminho instalado em `~/.skillforge/root` para que as skills funcionem a partir de qualquer repositório. Ele sai com código `2` enquanto houver colisão, depois de concluir todos os outros passos. Quando a pasta do kit mudar de lugar, rode-o de novo a partir do lugar novo: ele religa os atalhos que deixou no antigo.
 
 Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoais intactas:
 
@@ -85,7 +85,7 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 | Manifestos duplos | `.claude-plugin/plugin.json`, `hooks.json` e `marketplace.json` | Plugin nativo do Claude Code e instalação direta por marketplace (`${CLAUDE_PLUGIN_ROOT}`) |
 | Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês e invalidação automática por impressão digital |
 | Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
-| Motor Python 3.9+ | `engine/skills_doctor.py` | Auditor de cabeçalho YAML, scripts locais, binários do host e atalhos quebrados |
+| Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
 | Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
 | Motor Python 3.9+ | `engine/separar.py` | Inclusão seletiva por linha (`--append --prepare`) no índice do Git para arquivos `SKILL-LOG.md` compartilhados |
@@ -136,6 +136,19 @@ python3 engine/session_learning.py --purge-prompts
 
 As notas de agente gravadas com `--observe` não são texto de pedido e ficam. Um arquivo de telemetria é trocado por um novo quando passa de um limite de tamanho; ficam algumas gerações anteriores (`ROTATED_GENERATIONS` em `engine/paths.py`) e as mais antigas são apagadas. Cada pedido lê só o fim de cada arquivo.
 
+## Dados e provedores
+
+O motor não envia nada pela rede. Telemetria, propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina, e um teste falha se algum arquivo do motor importar um módulo de rede. Só o robô de equipe, que é opcional, fala com serviços de fora:
+
+| O que sai da máquina | Para onde vai | Quando |
+|---|---|---|
+| Texto dos fios do Slack, diffs e comentários de pull requests, os arquivos que o robô lê nas pastas permitidas e os relatórios do motor | Cursor, que roda o ciclo do agente e chama o modelo de `SKILLFORGE_MODEL` (padrão `grok-4.7`; o identificador do modelo também escolhe o fornecedor dele) | A cada turno do robô |
+| O repositório do robô e os dados dele | Cursor, na hospedagem gerenciada (`agent-sdk deploy`); o modo de privacidade da Cursor passa a valer para as chamadas ao modelo | Enquanto o robô estiver publicado |
+| Resumos e respostas em fio | O canal do Slack em `SKILLFORGE_SLACK_CHANNEL` | Toda semana, ou quando alguém pede |
+| Revisões, comentários, o ramo do relatório semanal e o pull request dele | O pull request em revisão e o repositório em `SKILLFORGE_GITHUB_REPO` | Na revisão e toda semana |
+
+Na execução própria (`agent-sdk serve`), o repositório fica no seu servidor; as chamadas ao modelo continuam indo para a Cursor, que roda o ciclo. O SDK não tem uma opção separada de provedor: escolher o modelo é escolher quem recebe os pedidos.
+
 ## Roteamento e Uso
 
 O `skill_match.py` dá a cada skill o cosseno entre o pedido e o nome e a descrição da skill, de 0 a 1. Palavras do pedido que nenhuma skill usa ficam de fora, palavras funcionais ("to", "what", "de") são ignoradas, e uma palavra com hífen conta também pelas partes. Uma skill abaixo de `0.10` não aparece; o gancho do pedido sugere skills a partir de `0.20`. Os dois cortes foram fixados sobre os pedidos rotulados de `tests/test_router_ranking.py`, que falham quando uma mudança faz um pedido cruzar a linha. O índice salvo leva versão e é refeito quando a do motor muda. O roteador não reduz palavras à raiz: "create" não casa com uma descrição que diz "creating".
@@ -151,6 +164,16 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
+| `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
+| `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |
+| `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` | definidas pelo ambiente | Raiz do kit quando ele roda como plugin do Antigravity ou do Claude Code; `SKILLFORGE_ROOT` prevalece |
+| `SKILLFORGE_MODEL` | `grok-4.7` | Robô: o modelo em que ele roda, que também escolhe o fornecedor do modelo; veja Dados e provedores |
+| `SKILLFORGE_MODEL_PARAMS` | os do modelo padrão | Robô: parâmetros do modelo em pares `chave=valor` separados por vírgula; uma lista malformada impede o robô de subir |
+| `SKILLFORGE_PYTHON` | `python3` | Robô: o Python que roda o motor |
+| `SKILLFORGE_ENGINE_DIR` | `<root>/engine` | Robô: onde estão os scripts do motor |
+| `SKILLFORGE_ALLOWED_ROOTS` | não definida | Robô: pastas extras que ele pode ler, separadas como no `PATH` |
+| `SKILLFORGE_SLACK_CHANNEL` | não definida | Robô: o único canal do Slack em que ele publica |
+| `SKILLFORGE_GITHUB_REPO` | não definida | Robô: o único repositório em que ele abre pull requests (`dono/repo`) |
 
 ## Códigos de Saída
 
@@ -173,7 +196,7 @@ python3 tools/mutants.py      # planta defeitos conhecidos numa cópia; todos pr
 python3 tools/bench.py        # mede as velocidades que a documentação publica (veja docs/claims.md)
 ```
 
-As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
+As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 

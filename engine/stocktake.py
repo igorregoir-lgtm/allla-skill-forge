@@ -3,29 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
-import os
 import re
 import sys
-import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Set
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:
-    msvcrt = None  # type: ignore[assignment]
+from typing import Any, ContextManager, Dict, Iterator, List, Optional, Set
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 import paths  # noqa: E402
 import skill_match  # noqa: E402
 import usage  # noqa: E402
@@ -37,27 +25,8 @@ MERGE_VERDICT_RE = re.compile(r"^Merge into (\S+)$")
 _SKIPPED_TREE_PARTS = frozenset({"__pycache__", "node_modules"})
 
 
-@contextlib.contextmanager
-def _results_lock(res_path: Path) -> Iterator[None]:
-    res_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_file = res_path.parent / ".stocktake.lock"
-    with open(lock_file, "a+b") as lf:
-        if fcntl is not None:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            lf.seek(0)
-            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                lf.seek(0)
-                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            yield
+def _results_lock(res_path: Path) -> ContextManager[None]:
+    return kit_io.exclusive_lock(res_path.parent / ".stocktake.lock")
 
 
 def _skill_files(skill_dir: Path) -> Iterator[Path]:
@@ -333,19 +302,7 @@ def cmd_save_results(args: argparse.Namespace) -> int:
             },
             "skills": dict(sorted(skills.items())),
         }
-        fd, tmp_name = tempfile.mkstemp(dir=str(res_p.parent), prefix=".tmp-res-", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_name, res_p)
-        except BaseException:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+        kit_io.atomic_write_text(res_p, json.dumps(out, ensure_ascii=False, indent=2) + "\n")
 
     print("%s: %d verdict(s) saved, %d removed skill(s) closed, %d/%d skills (%s)" % (
         res_p, saved_count, cleared_count, fresh_evals, total, args.mode

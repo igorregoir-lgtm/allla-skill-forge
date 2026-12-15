@@ -13,6 +13,7 @@ STORE="$KIT_ROOT/skills"
 DATA_DIR="${SKILLFORGE_DATA:-$HOME/.skillforge}"
 DRY=0
 REMOVE=0
+STORE_GIVEN=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -24,6 +25,7 @@ while [ "$#" -gt 0 ]; do
         exit 2
       fi
       STORE="$2"
+      STORE_GIVEN=1
       shift
       ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
@@ -37,11 +39,11 @@ export SKILLFORGE_DATA="$DATA_DIR"
 export SKILLFORGE_STORE="$STORE"
 
 if [ "$REMOVE" -eq 1 ]; then
-  if [ "$DRY" -eq 1 ]; then
-    python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --remove --dry-run
-  else
-    python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --remove
-  fi
+  # Without --store, take back the links of every store this machine linked from, wherever they live.
+  set -- --store "$STORE" --remove
+  if [ "$STORE_GIVEN" -eq 0 ]; then set -- "$@" --all; fi
+  if [ "$DRY" -eq 1 ]; then set -- "$@" --dry-run; fi
+  python3 "$KIT_ROOT/engine/skills_link.py" "$@"
   exit 0
 fi
 
@@ -67,10 +69,12 @@ fi
 
 echo
 echo "==> Linking skills to detected coding agents"
+# A collision does not stop the rest of the install, but the install exits with its code (RF-34).
+LINK_STATUS=0
 if [ "$DRY" -eq 1 ]; then
   python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" --dry-run
 else
-  python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE"
+  python3 "$KIT_ROOT/engine/skills_link.py" --store "$STORE" || LINK_STATUS=$?
 fi
 
 echo
@@ -79,6 +83,12 @@ if [ "$DRY" -eq 0 ]; then
   python3 "$KIT_ROOT/engine/skill_match.py" --store "$STORE" --rebuild
 fi
 python3 "$KIT_ROOT/engine/skills_doctor.py" --store "$STORE"
+
+if [ "$LINK_STATUS" -ne 0 ]; then
+  echo >&2
+  echo "Install finished, but collisions remain: the skills listed under COLLISIONS were not linked. Move or rename those local copies and run install.sh again." >&2
+  exit "$LINK_STATUS"
+fi
 
 echo
 echo "Done. Kit root persisted at $DATA_DIR/root."

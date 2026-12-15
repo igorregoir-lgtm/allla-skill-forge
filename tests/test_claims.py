@@ -6,6 +6,7 @@ tools/bench.py and the recorded measurement agree, and that the measurement is o
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -120,3 +121,66 @@ class PublishedNumbers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ENV_READ_PY = re.compile(r'os\.environ(?:\.get)?\(?\[?"([A-Z][A-Z0-9_]+)"')
+ENV_READ_TS = re.compile(r'(?:process\.env|\benv)(?:\.([A-Z][A-Z0-9_]+)|\["([A-Z][A-Z0-9_]+)"\])')
+NETWORK_IMPORT = re.compile(r"^\s*(?:import|from)\s+(urllib|http|socket|ssl|requests|ftplib|smtplib|xmlrpc)\b", re.M)
+READMES = ("README.md", "README.pt-BR.md")
+
+
+def _code_commands(text: str) -> list:
+    """The command lines of every fenced block, without comments: they must match across languages."""
+    out = []
+    for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.S):
+        for line in block.splitlines():
+            line = line.split(" #", 1)[0].strip()
+            if line and not line.startswith("#"):
+                out.append(line)
+    return out
+
+
+class Documentation(unittest.TestCase):
+    """T-38: what the READMEs say about variables, versions and data matches the code."""
+
+    def readme(self, name: str) -> str:
+        return (KIT_ROOT / name).read_text(encoding="utf-8")
+
+    def test_every_variable_the_code_reads_is_documented_in_both_readmes(self):
+        names = set()
+        for p in (KIT_ROOT / "engine").glob("*.py"):
+            names |= set(ENV_READ_PY.findall(p.read_text(encoding="utf-8")))
+        for p in (KIT_ROOT / "steward-bot" / "bot").rglob("*.ts"):
+            names |= {a or b for a, b in ENV_READ_TS.findall(p.read_text(encoding="utf-8"))}
+        self.assertGreater(len(names), 10, "the scan found too few variables to be trusted")
+        for readme in READMES:
+            text = self.readme(readme)
+            missing = sorted(n for n in names if "`%s`" % n not in text)
+            self.assertEqual(missing, [], "%s does not document these variables" % readme)
+
+    def test_the_minimum_node_is_the_one_the_sdk_requires(self):
+        lock = json.loads((KIT_ROOT / "steward-bot" / "package-lock.json").read_text(encoding="utf-8"))
+        sdk = lock["packages"]["node_modules/@grok/agent-sdk"]["engines"]["node"]
+        declared = json.loads((KIT_ROOT / "steward-bot" / "package.json").read_text(encoding="utf-8"))["engines"]["node"]
+        self.assertEqual(declared, sdk)
+        version = sdk.lstrip(">=~^ ")
+        for readme in READMES:
+            self.assertIn("Node %s" % version, self.readme(readme), readme)
+
+    def test_the_two_readmes_have_the_same_shape(self):
+        en, pt = (self.readme(r) for r in READMES)
+        for level in ("## ", "### "):
+            self.assertEqual(
+                len(re.findall(r"^%s" % re.escape(level), en, re.M)),
+                len(re.findall(r"^%s" % re.escape(level), pt, re.M)), level)
+        self.assertEqual(_code_commands(en), _code_commands(pt))
+
+    def test_the_engine_sends_nothing_over_the_network(self):
+        # README, "Data and providers", says the engine keeps everything on the machine.
+        talking = sorted(p.name for p in (KIT_ROOT / "engine").glob("*.py")
+                         if NETWORK_IMPORT.search(p.read_text(encoding="utf-8")))
+        self.assertEqual(talking, [])
+
+    def test_the_readmes_say_what_leaves_the_machine(self):
+        self.assertIn("\n## Data and providers\n", self.readme("README.md"))
+        self.assertIn("\n## Dados e provedores\n", self.readme("README.pt-BR.md"))

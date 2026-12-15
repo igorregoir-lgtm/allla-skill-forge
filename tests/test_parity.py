@@ -7,6 +7,7 @@ fails the suite until the other side follows.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -66,6 +67,23 @@ class ManifestParity(unittest.TestCase):
         self.assertEqual(_author(agy), _author(cc))
 
 
+NEVER_BLOCK_RE = re.compile(r'f="([^"]+)"; \[ -f "\$f" \] && exec python3 "\$f" ((?:--[a-z-]+ ?)+)\|\| exit 0')
+
+
+class ClaudeHooksNeverBlock(unittest.TestCase):
+    """RF-36: with the plugin root gone mid-session, every Claude Code hook exits 0."""
+
+    # The live hooks file is the maintainer's to change (T-36). Until the change is applied this test
+    # fails as expected; once applied it passes, the run reports an unexpected success, and the marker
+    # below goes in the same commit.
+    @unittest.expectedFailure
+    def test_every_claude_hook_exits_0_when_the_plugin_root_is_gone(self):
+        env = dict(os.environ, CLAUDE_PLUGIN_ROOT="/nonexistent/skill-forge-root")
+        for command in _hook_commands(_json(".claude-plugin/hooks.json")):
+            res = subprocess.run(["sh", "-c", command], input="{}", env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, command)
+
+
 class HookParity(unittest.TestCase):
     def setUp(self):
         self.files = {
@@ -75,6 +93,11 @@ class HookParity(unittest.TestCase):
 
     def _parse(self, command: str):
         argv = shlex.split(command)
+        if argv[:2] == ["sh", "-c"] and len(argv) == 3:
+            # The form that exits 0 when the plugin root is gone (RF-36, T-36).
+            m = NEVER_BLOCK_RE.fullmatch(argv[2])
+            self.assertIsNotNone(m, command)
+            argv = ["python3", m.group(1)] + m.group(2).split()
         self.assertEqual(argv[0], "python3", command)
         script = re.sub(r"^(?:\./|\$\{CLAUDE_PLUGIN_ROOT\}/)", "", argv[1])
         return script, argv[2:]
@@ -217,8 +240,8 @@ class SingleSource(unittest.TestCase):
         self.assertEqual(self._engine_files_matching(r"^EXIT_[A-Z]+\s*="), ["exitcodes.py"])
 
     def test_the_frontmatter_pattern_is_defined_once(self):
-        self.assertEqual(self._engine_files_matching(r"^FM_RE\s*="), ["skill_match.py"])
-        self.assertEqual(self._engine_files_matching(r're\.compile\(r"\\A---'), ["skill_match.py"])
+        self.assertEqual(self._engine_files_matching(r"^FM_RE\s*="), ["kit_io.py"])
+        self.assertEqual(self._engine_files_matching(r're\.compile\(r"\\A---'), ["kit_io.py"])
 
 
 if __name__ == "__main__":
