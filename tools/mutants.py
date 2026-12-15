@@ -284,6 +284,9 @@ MUTANTS: List[Mutant] = [
     Mutant("R8", "the README quotes another floor", "README.md",
            "A skill under `0.10` is not shown", "A skill under `0.15` is not shown",
            ["test_router_ranking.Documented"]),
+    Mutant("R9", "words are no longer reduced to their root", "engine/skill_match.py",
+           "            return token[: -len(suffix)]", "            return token",
+           ["test_router_ranking.Roots", "test_router_ranking.Scale"]),
     # Host blocks before routing and correction detection (wave 4, T-32).
     Mutant("H1", "host blocks are routed", "engine/session_learning.py",
            'routed = COMMAND_ARGS_TAG_RE.sub("", _strip_blocks(prompt, _HOST_BLOCK_RULES)).strip()',

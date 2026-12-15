@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline TF-IDF skill router with lightweight EN/PT bridge.
+"""Offline TF-IDF skill router with lightweight EN/PT bridge and word roots.
 
 A score is the cosine between the prompt and the skill, from 0 to 1. Prompt words that no skill
 uses are left out, so a long prompt is not penalised for its chatter."""
@@ -25,7 +25,7 @@ PART_SPLIT_RE = re.compile(r"[-_]+")
 
 # A change in how text becomes tokens or weights makes a saved index wrong even when no skill
 # changed: the index records this number and is rebuilt when it differs (RF-32).
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 # Below MIN_SCORE a skill shares too little with the prompt to be named; the prompt hook names
 # skills from SUGGEST_SCORE up. Both were chosen on the labelled prompts in
 # tests/test_router_ranking.py, which fail when a change moves a prompt across them.
@@ -58,10 +58,45 @@ PT_EN_BRIDGE = {
     "fundir": ["merge", "consolidate"],
     "teste": ["test", "tdd", "verify"],
     "erro": ["error", "debug", "fix"],
-    "skill": ["skill", "skills"],
-    "skills": ["skill", "skills"],
     "rotear": ["match", "route", "router"],
 }
+
+
+# Words that share a root count as one, in English and Portuguese: "create", "creating" and
+# "created" all become "creat", "auditar" becomes "audit". One suffix goes, the first in this list
+# that leaves at least ROOT_MIN letters; a hyphenated name ("quick-diff") stays whole and its parts
+# are reduced. A three-letter root is left alone on purpose: at ROOT_MIN 3, "creating" becomes
+# "cre" while "create" stays "creat", so "criando" does not reach "criar" either.
+ROOT_MIN = 4
+SUFFIXES = (
+    "amentos", "imentos", "amento", "imento", "mente", "acoes", "icoes", "acao", "icao",
+    "ations", "ation", "ating", "ated", "ates", "ingly", "ings", "ing", "edly",
+    "ando", "endo", "indo", "ados", "idos", "adas", "idas", "ado", "ido", "ada", "ida",
+    "ed", "ar", "er", "ir", "oes", "aes", "ies", "es", "s", "a", "e", "o",
+)
+
+
+def root(token: str) -> str:
+    if "-" in token or "_" in token or token.isdigit():
+        return token
+    for suffix in SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= ROOT_MIN:
+            return token[: -len(suffix)]
+    return token
+
+
+def _bridge_by_root() -> Dict[str, List[str]]:
+    """PT_EN_BRIDGE keyed by root, so "revisando" finds what "revisar" does."""
+    out: Dict[str, List[str]] = {}
+    for word, targets in PT_EN_BRIDGE.items():
+        merged = out.setdefault(root(word), [])
+        for target in targets:
+            if root(target) not in merged:
+                merged.append(root(target))
+    return out
+
+
+_BRIDGE_BY_ROOT = _bridge_by_root()
 
 
 def _norm(text: str) -> str:
@@ -74,17 +109,16 @@ def tokenize(text: str, expand_bridge: bool = False) -> List[str]:
     for tok in TOKEN_RE.findall(_norm(text)):
         if tok in STOPWORDS:
             continue
-        base.append(tok)
+        base.append(root(tok))
         # "quick-diff" is also "quick" and "diff": a prompt that writes them apart must still match.
         parts = [part for part in PART_SPLIT_RE.split(tok) if len(part) >= 2 and part not in STOPWORDS]
         if parts != [tok]:
-            base.extend(parts)
+            base.extend(root(part) for part in parts)
     if not expand_bridge:
         return base
     out = list(base)
     for tok in base:
-        if tok in PT_EN_BRIDGE:
-            out.extend(PT_EN_BRIDGE[tok])
+        out.extend(_BRIDGE_BY_ROOT.get(tok, ()))
     return out
 
 

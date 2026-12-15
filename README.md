@@ -83,7 +83,7 @@ To cleanly remove only the symlinks created by this kit:
 |---|---|---|
 | Dual manifests | `plugin.json` + `hooks.json` | Native Antigravity plugin (`PLUGIN_ROOT` and `PLUGIN_DATA` read by `engine/paths.py`) |
 | Dual manifests | `.claude-plugin/plugin.json` + `hooks.json` + `marketplace.json` | Native Claude Code plugin and one-step marketplace install (`${CLAUDE_PLUGIN_ROOT}`) |
-| Python 3.9+ engine | `engine/skill_match.py` | Offline TF-IDF skill router with EN/PT bridge and fingerprint cache invalidation |
+| Python 3.9+ engine | `engine/skill_match.py` | Offline TF-IDF skill router with EN/PT bridge, word roots and fingerprint cache invalidation |
 | Python 3.9+ engine | `engine/session_learning.py` | Locked JSONL telemetry, correction capture, approval-gated proposals, and hook adapters |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
@@ -151,7 +151,7 @@ Self-hosting (`agent-sdk serve`) keeps the repository on your server; the model 
 
 ## Routing and Usage
 
-`skill_match.py` scores a skill by the cosine between the prompt and the skill's name and description, from 0 to 1. Prompt words that no skill uses are left out, function words ("to", "what", "de") are ignored, and a hyphenated word also counts as its parts. A skill under `0.10` is not shown; the prompt hook suggests skills from `0.20` up. Both lines were set on the labelled prompts in `tests/test_router_ranking.py`, which fail when a change moves a prompt across them. The saved index carries a version and is rebuilt when the engine's differs. The router does not reduce words to their root: "create" does not match a description that says "creating".
+`skill_match.py` scores a skill by the cosine between the prompt and the skill's name and description, from 0 to 1. Prompt words that no skill uses are left out, function words ("to", "what", "de") are ignored, and a hyphenated word also counts as its parts. A skill under `0.10` is not shown; the prompt hook suggests skills from `0.20` up. Both lines were set on the labelled prompts in `tests/test_router_ranking.py`, which fail when a change moves a prompt across them. The saved index carries a version and is rebuilt when the engine's differs. Words are reduced to a short root, in English and Portuguese, so "create" matches a description that says "creating" and "auditar" one that says "audit". A root of three letters stays whole, so "criando" does not reach "criar".
 
 The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: a skill opened three times in one session is one use, and the `SKILL.md` reads of a stocktake session are not uses. Host blocks pasted into a prompt, such as system reminders and automatic notices, neither route nor count as a correction.
 
@@ -229,6 +229,8 @@ npx agent-sdk eval --dir . --list
 ```
 
 ### Connect Slack, GitHub & Run or Deploy
+
+Before pointing the bot at your team, rehearse it once against a test channel and a test repository: [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md) is the script, with the part that needs no credentials already run.
 
 ```bash
 cd steward-bot
