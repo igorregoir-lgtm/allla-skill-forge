@@ -495,11 +495,16 @@ MUTANTS: List[Mutant] = [
     Mutant("W3", "a Windows link target keeps its \\\\?\\ prefix", "engine/kit_io.py",
            'return target[len("\\\\\\\\?\\\\"):]', "return target",
            ["test_single_source.ReadLink"]),
-    # Security floor held by `overrides` in the bot's package.json (1.6.3).
+    # Security floors held by `overrides` in the bot's package.json.
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",
            '"node_modules/@opentelemetry/core": {\n      "version": "2.12.1"',
            '"node_modules/@opentelemetry/core": {\n      "version": "2.2.0"',
+           ["test_parity.LockfileGuard"]),
+    Mutant("N2", "the lockfile fixes only the first of the two minimatch advisories",
+           "steward-bot/package-lock.json",
+           '"node_modules/minimatch": {\n      "version": "11.0.13"',
+           '"node_modules/minimatch": {\n      "version": "11.0.7"',
            ["test_parity.LockfileGuard"]),
 ]
 
