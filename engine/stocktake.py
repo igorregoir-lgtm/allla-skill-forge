@@ -117,11 +117,11 @@ def _parse_iso_utc(ts_raw: str) -> Optional[datetime]:
 
 
 def _usage_counts() -> Dict[str, Dict[str, int]]:
-    used_file = paths.state_dir() / "skills-used.jsonl"
     now = datetime.now(timezone.utc)
     c7: Counter = Counter()
     c30: Counter = Counter()
-    if used_file.is_file():
+    # The rotated generations hold uses that are still inside the 30-day window.
+    for used_file in paths.telemetry_files("skills-used.jsonl"):
         for ln in used_file.read_text(encoding="utf-8", errors="replace").splitlines():
             ln = ln.strip()
             if not ln:

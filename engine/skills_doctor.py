@@ -14,6 +14,7 @@ from typing import List, Optional
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
+import session_learning  # noqa: E402
 import skills_link  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_OK, EXIT_REFUSED  # noqa: E402
 from skill_match import FM_RE  # noqa: E402
@@ -155,6 +156,15 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
                 else:
                     warns.append("broken symlink not managed by this store: %s" % child)
 
+    if check_globals and not only_skill and session_learning.ledger_started():
+        # The proposal ledger belongs to this machine's installation, like the global links: a check
+        # of one tree (--no-globals, as CI and the steward bot run it) leaves it out.
+        try:
+            problems = session_learning.verify_chain()[0]
+        except OSError as exc:
+            problems = ["the state cannot be read (%s)" % exc.__class__.__name__]
+        errors.extend("ledger: %s" % problem for problem in problems)
+
     print("skills_doctor: %d skills (%d errors, %d warnings)" % (len(entries), len(errors), len(warns)))
     for e in errors:
         print("  [ERROR] %s" % e)
@@ -169,7 +179,8 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Validate Skill-Forge skills and symlinks.")
     parser.add_argument("--store", help="Path to skills store")
-    parser.add_argument("--no-globals", action="store_true", help="Skip global tool directories")
+    parser.add_argument("--no-globals", action="store_true",
+                        help="Check only the store: skip global tool directories and the proposal ledger")
     parser.add_argument("--skill", help="Validate only one skill by name")
     args = parser.parse_args(argv)
     return validate_store(paths.store_dir(args.store), check_globals=not args.no_globals, only_skill=args.skill)

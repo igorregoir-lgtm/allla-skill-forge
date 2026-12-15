@@ -7,6 +7,7 @@ tools/bench.py and the recorded measurement agree, and that the measurement is o
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import unittest
 
@@ -71,6 +72,19 @@ class PublishedNumbers(unittest.TestCase):
             self.assertEqual(row["bound"], claim["bound"], claim["id"])
             self.assertLess(row["slowest"], row["bound"], claim["id"])
             self.assertEqual(row["holds"], "yes", claim["id"])
+
+    def test_the_fingerprint_covers_every_engine_file_the_measured_commands_load(self):
+        # The fingerprint only catches a change in the files it lists: a module the measured commands
+        # import and the list leaves out could slow them down without asking for a new measurement.
+        engine = str(KIT_ROOT / "engine")
+        probe = (
+            "import os, sys; sys.path.insert(0, %r); import skills_doctor, stocktake; "
+            "print('\\n'.join(sorted(os.path.basename(m.__file__) for m in list(sys.modules.values()) "
+            "if getattr(m, '__file__', None) and os.path.dirname(os.path.abspath(m.__file__)) == %r)))"
+        ) % (engine, engine)
+        loaded = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
+        missing = sorted(set(loaded.stdout.split()) - set(bench.MEASURED_FILES))
+        self.assertEqual(missing, [], "add these to MEASURED_FILES in tools/bench.py")
 
     def test_the_recorded_measurement_is_of_this_engine(self):
         text, _ = _claims_table()

@@ -51,6 +51,15 @@ class KitEnvCase(unittest.TestCase):
             "session_learning.py", "--decide", slug, "--decision", decision, "--by", by, "--reason", reason
         )
 
+    def log_change(self, slug: str, skill: str = "skill-stocktake") -> None:
+        """Appends the SKILL-LOG.md row that --applied requires before it marks a proposal applied."""
+        log = self.data / "SKILL-LOG.md"
+        if not log.exists():
+            log.write_text("# SKILL-LOG\n\n| Date | Skill | Kind | Reason | Summary |\n|---|---|---|---|---|\n",
+                           encoding="utf-8")
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write("| 2026-12-15 | %s | improve | applies %s | tested change |\n" % (skill, slug))
+
     def run_install(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(KIT_ROOT / "install.sh")] + list(args),

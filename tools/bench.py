@@ -35,7 +35,11 @@ DEFAULT_SKILLS = 300
 DEFAULT_RUNS = 7
 # The engine files the measured commands run. When one changes, the numbers in
 # docs/claims.md describe other code, and tests/test_claims.py asks for a new measurement.
-MEASURED_FILES = ("exitcodes.py", "paths.py", "skill_match.py", "skills_doctor.py", "skills_link.py", "stocktake.py")
+# Every engine file the measured commands load; tests/test_claims.py fails when one is missing.
+MEASURED_FILES = (
+    "exitcodes.py", "ledger.py", "paths.py", "session_learning.py", "skill_match.py", "skills_doctor.py",
+    "skills_link.py", "stocktake.py",
+)
 
 # id: the claim; bound: seconds the slowest run must stay under; commands: what it covers;
 # published: (file, exact phrase) for every place the claim is made.

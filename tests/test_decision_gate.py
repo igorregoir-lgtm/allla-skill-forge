@@ -91,10 +91,16 @@ class NominalDecision(KitEnvCase):
         self.assertEqual([h.get("by") for h in after["history"]], [None, "Ana Souza", "Rui Lima"])
 
     def test_acceptance_recorded_before_names_existed_can_be_applied_with_a_warning(self):
+        # A proposal accepted by a version that kept no name and no ledger: the ledger adopts it as it
+        # stands when it starts, and applying it warns that no name is on record.
         path = self.data / "state" / "proposals" / (self.slug + ".json")
         old = self.stored()
         old["status"] = "accepted"
+        state = self.data / "state"
+        (state / "ledger.jsonl").unlink()
+        (state / "ledger.jsonl.anchor.json").unlink()
         path.write_text(json.dumps(old), encoding="utf-8")
+        self.log_change(self.slug)
         res = self.run_py("session_learning.py", "--applied", self.slug, "--reason", "done")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("no name", res.stderr)

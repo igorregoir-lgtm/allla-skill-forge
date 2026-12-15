@@ -35,7 +35,7 @@ python3 "$SF_ROOT/engine/session_learning.py" --propose \
 python3 "$SF_ROOT/engine/session_learning.py" --decide "<slug>" --decision accepted --by "<full name>" --reason "<why, in their words>"
 ```
 
-5. **Apply accepted proposals via `skill-creator`**, then close the loop (requires `status == accepted`):
+5. **Apply accepted proposals via `skill-creator`**, which logs the change in `SKILL-LOG.md` under the proposal slug, then close the loop (requires `status == accepted` and that log row):
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<what changed>"

@@ -233,6 +233,7 @@ class ProposalTransitionTableGuards(ProposalCase):
     def test_applied_proposal_stays_final_even_when_the_table_would_allow_a_new_decision(self):
         slug = self.propose()
         self.assertEqual(self.decide(slug, "accepted").returncode, 0)
+        self.log_change(slug)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "done").returncode, 0)
         permissive = {"accepted": frozenset({"accepted", "rejected"})}
         self.assertEqual(self.decide_with_table(slug, "rejected", permissive), EXIT_REFUSED)
@@ -299,6 +300,7 @@ class ProposalGateGuards(ProposalCase):
     def test_applied_proposal_cannot_be_redecided(self):
         slug = self.propose()
         self.assertEqual(self.decide(slug, "accepted").returncode, 0)
+        self.log_change(slug)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "done").returncode, 0)
         res = self.decide(slug, "rejected", "changed my mind")
         self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
@@ -322,6 +324,7 @@ class ProposalGateGuards(ProposalCase):
     def test_applying_twice_is_refused_and_keeps_the_first_record(self):
         slug = self.propose()
         self.assertEqual(self.decide(slug, "accepted").returncode, 0)
+        self.log_change(slug)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "first").returncode, 0)
         again = self.run_py("session_learning.py", "--applied", slug, "--reason", "second")
         self.assertEqual(again.returncode, EXIT_REFUSED, again.stdout + again.stderr)
