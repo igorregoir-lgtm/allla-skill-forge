@@ -21,7 +21,7 @@ python3 "$SF_ROOT/engine/skill_match.py" --top 8 "<user request>"
    - Something broke after a change -> debugging skill.
    - Creating or updating a skill -> `skill-creator`.
    - Auditing skill quality -> `skill-stocktake`.
-   - Closing a session and capturing improvements -> `skill-end`.
+   - Optional session recap -> `skill-end`. Review skills during the task without waiting for a recap.
 3. **Read only frontmatter** (first 15 lines) when two candidates tie closely.
 4. **Return 1 to 3 recommendations** (or "None" when no skill covers the core task), plus a one-line **Discarded** list explaining why top lexical hits were skipped.
 
