@@ -495,6 +495,13 @@ MUTANTS: List[Mutant] = [
     Mutant("W3", "a Windows link target keeps its \\\\?\\ prefix", "engine/kit_io.py",
            'return target[len("\\\\\\\\?\\\\"):]', "return target",
            ["test_single_source.ReadLink"]),
+    Mutant("LW1", "a preview overwrites the weekly comparison point", "engine/local_steward.py",
+           "            if preview:\n                return target",
+           "            if False:\n                return target",
+           ["test_local_steward.Weekly.test_first_report_preview_and_content_history"]),
+    Mutant("LW2", "the macOS scheduler delivers a completed report again", "engine/local_steward.py",
+           'if not deliver or data["delivered"]:', 'if not deliver:',
+           ["test_local_steward.Weekly.test_week_boundary_retry_and_single_delivery"]),
     # Security floors held by `overrides` in the bot's package.json.
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",

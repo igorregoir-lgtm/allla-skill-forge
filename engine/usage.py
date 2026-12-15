@@ -40,9 +40,11 @@ def parse_ts(raw: str) -> Optional[datetime]:
     return dt.astimezone(timezone.utc)
 
 
-def count_uses(records: Iterable[Dict[str, Any]], since: Optional[datetime] = None) -> Counter:
+def count_uses(records: Iterable[Dict[str, Any]], since: Optional[datetime] = None,
+               until: Optional[datetime] = None) -> Counter:
     """Uses per skill name. With `since`, only records at or after it count (a record without a
-    readable time then counts for nothing). A record without a session counts on its own."""
+    readable time then counts for nothing). An optional end is exclusive. A record without a
+    session counts on its own. Audit sessions are identified before filtering the time window."""
     rows = list(records)
     audit_sessions = {
         str(rec.get("session")) for rec in rows if rec.get("session") and skill_name(rec) in AUDIT_SKILLS
@@ -53,9 +55,9 @@ def count_uses(records: Iterable[Dict[str, Any]], since: Optional[datetime] = No
         skill = skill_name(rec)
         if not skill:
             continue
-        if since is not None:
+        if since is not None or until is not None:
             ts = parse_ts(str(rec.get("ts") or ""))
-            if ts is None or ts < since:
+            if ts is None or (since is not None and ts < since) or (until is not None and ts >= until):
                 continue
         session = str(rec.get("session") or "")
         if session in audit_sessions and seen_via(rec) == "read" and skill not in AUDIT_SKILLS:

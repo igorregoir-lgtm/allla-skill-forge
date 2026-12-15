@@ -48,6 +48,8 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 **Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor funciona no seu computador, sem internet, e usa apenas a biblioteca padrão do Python 3.9 ou superior.
 
+**Novidade da versão 2.1 · Receba um relatório semanal no seu computador.** [O robô local](#seu-relatório-semanal-de-skills) mostra o que mudou, quais skills você mais usou e quais propostas aguardam uma decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
+
 **Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes.
 
 ## Instalação Rápida
@@ -97,6 +99,37 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 ./install.sh --remove
 ```
 
+## Seu relatório semanal de skills
+
+**Comece a segunda-feira sabendo o que merece sua atenção.** Um script ausente pode interromper o trabalho. Já uma skill longa pode funcionar bem. O robô local separa os problemas técnicos das sugestões de redução de tamanho e coloca as skills mais usadas no início da lista de revisão.
+
+Na pasta do kit, gere uma prévia em HTML. O comando mostra o caminho do relatório e preserva a comparação semanal. Funciona no macOS, Linux e Windows com Python 3.9 ou superior.
+
+```bash
+python3 engine/local_steward.py
+python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
+```
+
+Use a pasta original das skills no lugar de `/path/to/skills`. Por padrão, o robô consulta o acervo configurado no kit, que pode ter apenas as quatro skills incluídas. Ele lista à parte os atalhos e as pastas com atalhos que deixou de examinar. O relatório sai em inglês por padrão. Acrescente `--language pt-BR` para recebê-lo em português.
+
+**No macOS, você pode ativar a entrega automática.** Execute o primeiro comando uma vez, acrescentando `--store` e `--language pt-BR` se desejar. Mantenha a pasta do kit no mesmo lugar.
+
+```bash
+python3 engine/local_steward.py --install
+```
+
+Para desativar a entrega sem apagar os relatórios, execute este comando separadamente.
+
+```bash
+python3 engine/local_steward.py --remove
+```
+
+O primeiro relatório abre em segundo plano quando você ativa a agenda. Depois, o Mac abre a edição semanal às **segundas-feiras, às 9h locais**, e solicita uma notificação. A cada hora e ao iniciar a sessão, o robô confere se perdeu alguma entrega. Cada edição concluída é entregue uma única vez. Em outros sistemas, use o agendador local para executar `python3 engine/local_steward.py --weekly`.
+
+**O que você vai ver.** A primeira edição semanal serve de referência. A partir da segunda, você vê quais skills entraram, mudaram ou saíram, inclusive quando a mudança foi em um arquivo de apoio. O relatório compara o uso dos últimos sete dias com os sete anteriores a partir das sessões registradas. A fila de propostas corresponde à pasta de dados selecionada no Skill-Forge. O robô avisa quando falta histórico e deixa todas as decisões com você.
+
+A prévia `preview.html`, a edição mais recente `latest.html` e o histórico semanal ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skillforge/local-steward/`), separados por acervo e pasta de registros. Os relatórios locais podem conter nomes de skills e mensagens de diagnóstico. Os pedidos que você fez ao agente e o texto das propostas ficam de fora. O robô local nunca executa scripts das skills.
+
 ## O que está incluído
 
 | Camada | Componente | Finalidade |
@@ -112,6 +145,7 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 | Motor Python 3.9+ | `engine/stocktake.py` | Comandos `scan`, `quick-diff` em menos de 1 segundo e `save-results` atômico |
 | Motor Python 3.9+ | `engine/separar.py` | Inclusão seletiva por linha (`--append --prepare`) no índice do Git para arquivos `SKILL-LOG.md` compartilhados |
 | Skills centrais | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Quatro fluxos portáveis abaixo de 450 linhas seguindo Divulgação Progressiva |
+| Robô local | `engine/local_steward.py` | Relatórios em HTML sem internet e entrega semanal opcional no macOS |
 | Robô de equipe | `steward-bot/` | Fase 2 opcional construída sobre `@grok/agent-sdk` |
 
 ## Matriz de Capacidades por Agente

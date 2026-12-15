@@ -1,8 +1,8 @@
 {
   "name": "allla-skill-forge",
   "displayName": "allla Skill-Forge",
-  "description": "Your agent reviews its skills and proposes improvements automatically. See why each change matters, which project task it would help and whether to approve it. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes.",
-  "version": "2.0.1",
+  "description": "Your agent reviews its skills and proposes improvements automatically. See why each change matters, which project task it would help and whether to approve it. Get a private weekly report on your computer. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes.",
+  "version": "2.1.0",
   "logo": "assets/allla-skill-forge-light.png",
   "author": "allla.ai",
   "homepage": "https://github.com/igorregoir-lgtm/allla-skill-forge",

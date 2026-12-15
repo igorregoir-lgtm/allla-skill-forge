@@ -55,28 +55,10 @@ def external_clis(raw: str) -> collections.Counter:
     return counts
 
 
-def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None,
-                   ledger_counts_only: bool = False) -> int:
+def inspect_skills(entries: List[Path], *, check_length: bool = True) -> tuple:
+    """Return per-skill problems. The local report presents long files separately."""
     errors: List[str] = []
     warns: List[str] = []
-
-    if not store.is_dir():
-        print("skills_doctor: store not found: %s" % store, file=sys.stderr)
-        return EXIT_ERROR
-
-    entries = sorted(
-        p for p in store.iterdir()
-        if p.is_dir() and not p.name.startswith((".", "_")) and p.name != "__pycache__"
-    )
-    if only_skill:
-        entries = [p for p in entries if p.name == only_skill]
-        if not entries:
-            print("skills_doctor: skill '%s' not found in %s" % (only_skill, store), file=sys.stderr)
-            return EXIT_ERROR
-    if not entries:
-        # Nothing was inspected, so nothing can be called healthy.
-        errors.append("store has no skills: %s" % store)
-
     for d in entries:
         name = d.name
         if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
@@ -91,7 +73,7 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
             errors.append("%s: unreadable SKILL.md (%s)" % (name, exc.__class__.__name__))
             continue
         line_count = len(raw.splitlines())
-        if line_count >= MAX_RECOMMENDED_LINES:
+        if check_length and line_count >= MAX_RECOMMENDED_LINES:
             warns.append(
                 "%s: SKILL.md has %d lines (>= %d); move detail into references/"
                 % (name, line_count, MAX_RECOMMENDED_LINES)
@@ -121,6 +103,35 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         for binary, count in external_clis(raw).items():
             if count >= 5 and shutil.which(binary) is None:
                 warns.append("%s: invokes '%s' %dx but binary is not on PATH" % (name, binary, count))
+
+    return errors, warns
+
+
+def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None,
+                   ledger_counts_only: bool = False) -> int:
+    errors: List[str] = []
+    warns: List[str] = []
+
+    if not store.is_dir():
+        print("skills_doctor: store not found: %s" % store, file=sys.stderr)
+        return EXIT_ERROR
+
+    entries = sorted(
+        p for p in store.iterdir()
+        if p.is_dir() and not p.name.startswith((".", "_")) and p.name != "__pycache__"
+    )
+    if only_skill:
+        entries = [p for p in entries if p.name == only_skill]
+        if not entries:
+            print("skills_doctor: skill '%s' not found in %s" % (only_skill, store), file=sys.stderr)
+            return EXIT_ERROR
+    if not entries:
+        # Nothing was inspected, so nothing can be called healthy.
+        errors.append("store has no skills: %s" % store)
+
+    problems, notices = inspect_skills(entries)
+    errors.extend(problems)
+    warns.extend(notices)
 
     scan_dirs = [store]
     if check_globals:

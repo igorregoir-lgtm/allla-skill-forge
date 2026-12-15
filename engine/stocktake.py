@@ -37,7 +37,7 @@ def _skill_files(skill_dir: Path) -> Iterator[Path]:
             yield child
 
 
-def _skill_sha256(skill_dir: Path) -> str:
+def _skill_sha256(skill_dir: Path, *, strict: bool = False) -> str:
     """Hash of the names, run permission and contents of the skill's files. Unlike a date, it
     survives a fresh clone."""
     digest = hashlib.sha256()
@@ -53,6 +53,8 @@ def _skill_sha256(skill_dir: Path) -> str:
                     content.update(block)
             line = "%s\0%s\0%s\n" % (name, runnable, content.hexdigest())
         except OSError:
+            if strict:
+                raise
             line = "%s\0unreadable\n" % name
         digest.update(line.encode("utf-8", "surrogateescape"))
     return digest.hexdigest()

@@ -8,7 +8,7 @@
     {
       "name": "allla-skill-forge",
       "source": "./",
-      "description": "Your agent reviews its skills and proposes improvements automatically. See why each change matters, which project task it would help and whether to approve it. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes."
+      "description": "Your agent reviews its skills and proposes improvements automatically. See why each change matters, which project task it would help and whether to approve it. Get a private weekly report on your computer. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes."
     }
   ]
 }
