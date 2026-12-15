@@ -18,7 +18,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 
-FM_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.S)
+# [ \t] and not \s: \s also matches line breaks, and then a file of blank lines is retried from
+# every position. The steward bot reads files written by strangers, so that is a way to stall it.
+FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]{1,}")
 
 STOPWORDS = frozenset({

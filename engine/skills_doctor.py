@@ -15,14 +15,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 import skills_link  # noqa: E402
+from skill_match import FM_RE  # noqa: E402
 
 # Same limit the steward bot flags (steward-bot/bot/tools/run_stocktake_audit.ts); a test keeps them equal.
 MAX_RECOMMENDED_LINES = 450
 
-FM_RE = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.S)
 FENCED_SH = re.compile(r"```(?:bash|sh|shell|console|zsh)[^\n]*\n(.*?)```", re.S)
 CMD_RE = re.compile(r"^\s*(?:\$\s*)?([a-z][a-z0-9_-]*)\s+\S")
-SHELL_FUNC = re.compile(r"^\s*(?:function\s+)?([a-z][a-z0-9_-]*)\s*\(\)\s*\{", re.M)
+SHELL_FUNC = re.compile(r"^[ \t]*(?:function[ \t]+)?([a-z][a-z0-9_-]*)[ \t]*\(\)\s*\{", re.M)
 LOCAL_SCRIPT_RE = re.compile(r"\b(?:bash|python3?|sh|node)\s+[\"']?(scripts/[\w./-]+\.(?:sh|py|js))")
 
 CLI_SKIP = frozenset({

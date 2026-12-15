@@ -97,6 +97,16 @@ To cleanly remove only the symlinks created by this kit:
 | Telemetry & correction hooks | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Manual via `/skill-end` | Manual via `/skill-end` |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | 100% native | 100% native | 100% native | 100% native |
 
+## The Approval Gate, and Its Limit
+
+`session_learning.py --decide` records who decided (`--by`), why (`--reason`) and whether it ran in a terminal. It refuses a decision with no name, a placeholder, or an agent signing as itself. That makes every decision nominal and auditable. It does not make it authentic: a command line cannot tell a person from an agent that types a person's name.
+
+The gate an agent cannot pass is a human review enforced by the git host. If your team shares a skills repository:
+
+1. Copy [`templates/CODEOWNERS`](templates/CODEOWNERS) to `.github/CODEOWNERS` in that repository and name the people who may approve a skill.
+2. Protect the default branch: require a pull request, require review from Code Owners, dismiss stale approvals, and do not allow bypassing.
+3. Give coding agents their own GitHub account. An agent that uses your login approves as you.
+
 ## Environment Variables (Optional Overrides)
 
 | Variable | Default | Purpose |
@@ -117,13 +127,16 @@ python3 -m unittest discover -s tests -v
 For shared team skill repositories, `steward-bot/` packages a hardened team steward built on `@grok/agent-sdk`:
 
 - **Hardened Runtime (`bot/agent.ts`):** Read-only built-in harness allowlist (`read`, `grep`, `glob`, `ls`) plus `local: { sandbox: true }`, path containment in `bot/lib/engine.ts` (`SKILLFORGE_ALLOWED_ROOTS` for extra roots), and zero shared cross-channel memory journal (preventing private Slack DMs from leaking into public GitHub PR sessions).
-- **Weekly Schedule (`bot/schedules/weekly-stocktake.ts`):** Runs every Monday at `12:00 UTC` (`0 12 * * 1`), executes `run_skills_doctor`, `run_stocktake_audit`, and `list_pending_proposals` with zero model tokens first, deduplicates with CAS claims via `host.kv`, and wakes a Slack thread (`buildSlackAuthContext`) only when actionable findings exist. Requires `SKILLFORGE_SLACK_CHANNEL` to dispatch Slack threads; leaves the week unmarked if Slack delivery fails so retries recover cleanly.
-- **GitHub Channel (`bot/channels/github.ts`):** Uses `cursorAccount: true` with `checks: true` (opting the Cursor Account token up to `contents-write` without hardcoding repositories), paginates all PR files to review non-draft PRs touching `skills/`, `SKILL.md`, or `SKILL-LOG.md`, filters bot authors, and responds to `@skill-forge-steward` comments via `submit_skill_pr_review`.
+- **Weekly Schedule (`bot/schedules/weekly-stocktake.ts`):** Runs every Monday at `12:00 UTC` (`0 12 * * 1`), executes `run_skills_doctor`, `run_stocktake_audit`, and `list_pending_proposals` with zero model tokens first, deduplicates with CAS claims via `host.kv`, and wakes a Slack thread (`buildSlackAuthContext`) only when actionable findings exist. A doctor run that checked nothing counts as a finding. Skills are compared by content with the last weekly report, which the bot keeps as its own memory: it never saves a verdict on a person's behalf. Requires `SKILLFORGE_SLACK_CHANNEL` to dispatch Slack threads; leaves the week unmarked if Slack delivery fails so retries recover cleanly.
+- **GitHub Channel (`bot/channels/github.ts`):** Uses `cursorAccount: true` with `checks: true` (opting the Cursor Account token up to `contents-write` without hardcoding repositories), paginates all PR files to review non-draft PRs touching `skills/`, `SKILL.md`, or `SKILL-LOG.md`, filters bot authors, and responds to `@skill-forge-steward` comments via `submit_skill_pr_review`. Only comments by an owner, member or collaborator of the repository wake it. GitHub shows a member whose organization membership is private as a contributor, so that person must be a collaborator or make the membership public.
 - **Slack Channel (`bot/channels/slack.ts`):** Uses `envPrefix: "SKILLFORGE"` (`SKILLFORGE_SLACK_BOT_TOKEN` + `SKILLFORGE_SLACK_APP_TOKEN`) with `toolApprovals: true`.
   - **Approval mode note:** Native Slack Approve and Deny button clicks on `needsApproval` tools (`open_stocktake_pr`) resolve over Socket Mode (`npx agent-sdk serve`). On Cursor-managed v2 hosting (`npx agent-sdk deploy`), approve parked calls via the Cursor dashboard or API, or wire custom `onBlockAction` handlers.
 - **6 Server Tools (`bot/tools/`):**
-  - Read-only (`effect: "read"`): `run_skills_doctor`, `run_stocktake_audit` (flags skills `>= 450` lines), `list_pending_proposals`.
-  - Governed writes: `post_slack_digest` (`idempotent` unless `force: true`, KV weekly dedupe), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, KV + GitHub PR dedupe), `submit_skill_pr_review` (`effect: "write"`, bound to the active PR session; it requests changes or comments and never approves, so approval stays with a human reviewer).
+  - Read-only (`effect: "read"`): `run_skills_doctor` (answers `ok`, `failed` or `no_data`; in a pull request session it checks the changed skills at the head commit, downloading only the text of each `SKILL.md` and never a script), `run_stocktake_audit` (flags skills `>= 450` lines), `list_pending_proposals`.
+  - Governed writes: `post_slack_digest` (`idempotent` unless `force: true`, KV weekly dedupe; only to `SKILLFORGE_SLACK_CHANNEL`), `open_stocktake_pr` (`effect: "write"`, `needsApproval: true`, KV + GitHub PR dedupe; only to `SKILLFORGE_GITHUB_REPO`), `submit_skill_pr_review` (`effect: "write"`, bound to the active PR session and to the commit doctor checked; it requests changes or comments and never approves, so approval stays with a human reviewer).
+  - **Old change requests:** since the bot cannot approve, it withdraws a change request that doctor caused once doctor passes on a new commit. A request made for any other reason stays until a person dismisses it, and so does every request where GitHub keeps dismissal to administrators. The tool says which ones still block.
+- **GitHub sessions:** text there comes from strangers and answers are public, so `post_slack_digest`, `list_pending_proposals` and `run_stocktake_audit` are refused in pull request and issue sessions, and `run_skills_doctor` answers only about the pull request.
+- **Data directory:** the bot reads the one the engine writes, `~/.skillforge` by default. On a server that is not where your team works, point `SKILLFORGE_DATA` to the shared one, or proposals and usage counts will be empty.
 
 ### Verify `steward-bot/` Locally (No API Key Required)
 
@@ -131,6 +144,7 @@ For shared team skill repositories, `steward-bot/` packages a hardened team stew
 cd steward-bot
 npm install
 npm run check
+npm test
 npx agent-sdk validate --dir .
 npx agent-sdk info --dir . --json
 npx agent-sdk tool call run_skills_doctor --dir . --input '{}'
@@ -145,9 +159,9 @@ cd steward-bot
 npx agent-sdk login
 npx agent-sdk slack create --dir . --prefix SKILLFORGE
 npx agent-sdk slack doctor --prefix SKILLFORGE
-# Required for weekly schedule Slack handoff:
+# Required for anything the bot posts to Slack; it has no other channel:
 export SKILLFORGE_SLACK_CHANNEL=C0123ABCDEF
-# Optional target repository for consolidation PRs (owner/repo):
+# Required for consolidation PRs; the bot refuses any other repository (owner/repo):
 export SKILLFORGE_GITHUB_REPO=owner/skills-repo
 # Self-hosted Socket Mode (supports interactive Slack Approve/Deny cards):
 npx agent-sdk serve --dir . --dev --cursor-events --repo owner/skills-repo

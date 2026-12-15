@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -35,6 +36,9 @@ function realOrResolved(target: string): string {
   return abs;
 }
 
+/** Where the engine writes when nothing is configured; same rule as `data_dir()` in engine/paths.py. */
+const defaultDataDir = () => path.join(os.homedir(), ".skillforge");
+
 function allowedRoots(): string[] {
   const roots = new Set<string>();
   const add = (candidate?: string) => {
@@ -48,6 +52,7 @@ function allowedRoots(): string[] {
   add(process.env.SKILLFORGE_STORE);
   add(process.env.SKILLFORGE_DATA);
   add(process.env.PLUGIN_DATA);
+  add(defaultDataDir());
   add(process.env.SKILLFORGE_ENGINE_DIR);
 
   const extra = process.env.SKILLFORGE_ALLOWED_ROOTS?.trim();
@@ -99,7 +104,7 @@ export function resolveDataDir(explicitData?: string): string {
     explicitData?.trim() ||
     process.env.SKILLFORGE_DATA?.trim() ||
     process.env.PLUGIN_DATA?.trim() ||
-    path.join(BOT_ROOT, ".state");
+    defaultDataDir();
   return assertWithinAllowedRoots(candidate, "dataDir");
 }
 

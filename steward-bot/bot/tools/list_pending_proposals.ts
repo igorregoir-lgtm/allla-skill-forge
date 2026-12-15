@@ -2,6 +2,7 @@ import { prompt } from "@grok/agent-sdk";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { resolveDataDir, runEngineScript } from "../lib/engine.js";
+import { refuseInGitHubSession } from "../lib/policy.js";
 
 type PendingSummary = {
   total: number;
@@ -22,7 +23,7 @@ type PendingSummary = {
 export default defineTool({
   description: prompt`
     List pending and accepted-but-unapplied skill improvement proposals from
-    Skill-Forge session_learning.py.
+    Skill-Forge session_learning.py. Not available in GitHub sessions.
   `,
   effect: "read",
   inputSchema: z.object({
@@ -31,7 +32,8 @@ export default defineTool({
       .optional()
       .describe("Optional Skill-Forge state/data directory."),
   }),
-  async execute({ dataDir }) {
+  async execute({ dataDir }, ctx) {
+    refuseInGitHubSession("list_pending_proposals", ctx.session.continuationKey);
     const resolvedData = resolveDataDir(dataDir);
     const res = await runEngineScript(
       "session_learning.py",

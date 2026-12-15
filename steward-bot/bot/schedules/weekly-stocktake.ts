@@ -2,10 +2,12 @@ import { prompt, type JsonObject } from "@grok/agent-sdk";
 import { buildSlackAuthContext } from "@grok/agent-sdk/channels/slack";
 import { supportsKvCas } from "@grok/agent-sdk/kv";
 import { defineSchedule } from "@grok/agent-sdk/schedules";
+import type { DoctorState } from "../lib/doctor.js";
 import { isoWeekKey } from "../lib/engine.js";
+import { STOCKTAKE_SEEN_KEY, toSeen, type SkillHash } from "../lib/seen.js";
 
 type DoctorSummary = {
-  ok: boolean;
+  state: DoctorState;
   skillCount: number;
   errorCount: number;
   warningCount: number;
@@ -13,9 +15,11 @@ type DoctorSummary = {
 
 type StocktakeSummary = {
   totalSkills: number;
-  changedCount: number;
+  /** Null when there is no earlier report to compare with. */
+  changedCount: number | null;
   changedSkills: string[];
   oversizedCount: number;
+  skills: SkillHash[];
 };
 
 type ProposalSummary = {
@@ -81,8 +85,8 @@ export default defineSchedule({
         doctorCall.isError ||
         stocktakeCall.isError ||
         proposalCall.isError ||
-        (doctor !== null && (!doctor.ok || doctor.errorCount > 0 || doctor.warningCount > 0)) ||
-        (stocktake !== null && (stocktake.changedCount > 0 || stocktake.oversizedCount > 0)) ||
+        (doctor !== null && (doctor.state !== "ok" || doctor.warningCount > 0)) ||
+        (stocktake !== null && (stocktake.changedCount !== 0 || stocktake.oversizedCount > 0)) ||
         (proposals !== null &&
           (proposals.pending > 0 ||
             proposals.acceptedUnapplied > 0 ||
@@ -90,7 +94,7 @@ export default defineSchedule({
 
       const doctorRecord: JsonObject = doctor
         ? {
-            ok: doctor.ok,
+            state: doctor.state,
             skills: doctor.skillCount,
             errors: doctor.errorCount,
             warnings: doctor.warningCount,
@@ -122,9 +126,17 @@ export default defineSchedule({
         proposals: proposalsRecord,
       };
 
+      // Next week is compared with what this run saw. An audit that failed saw nothing.
+      const rememberReported = async () => {
+        if (stocktake !== null) {
+          await host.kv.put(STOCKTAKE_SEEN_KEY, toSeen(stocktake.skills, new Date()));
+        }
+      };
+
       // Skip waking the model on completely clean weeks with no errors, changes, or proposals.
       if (!hasFindings) {
         await host.kv.put(runKey, { ...snapshot, status: "completed" });
+        await rememberReported();
         return;
       }
 
@@ -158,8 +170,8 @@ export default defineSchedule({
         Weekly Skill-Forge Stocktake (${week})
 
         Preflight counts:
-        - Doctor: ${doctor ? `${doctor.skillCount} skills (${doctor.errorCount} errors, ${doctor.warningCount} warnings)` : "failed"}
-        - Stocktake: ${stocktake ? `${stocktake.totalSkills} skills, ${stocktake.changedCount} changed, ${stocktake.oversizedCount} oversized` : "failed"}
+        - Doctor: ${doctor ? `${doctor.state}, ${doctor.skillCount} skills (${doctor.errorCount} errors, ${doctor.warningCount} warnings)` : "failed"}
+        - Stocktake: ${stocktake ? `${stocktake.totalSkills} skills, ${stocktake.changedCount === null ? "no earlier report to compare with" : `${stocktake.changedCount} changed since the last report`}, ${stocktake.oversizedCount} oversized` : "failed"}
         - Proposals: ${proposals ? `${proposals.pending} pending, ${proposals.acceptedUnapplied} accepted-unapplied, ${proposals.unreadableCount ?? 0} unreadable file(s)` : "failed"}
         ${repoTarget ? `- Target GitHub repository: ${repoTarget}` : "- Target GitHub repository: unset (summarize in Slack without opening a PR unless asked)"}
 
@@ -190,6 +202,7 @@ export default defineSchedule({
         channelId: slackChannelId,
         threadTs: opener.ts,
       });
+      await rememberReported();
     } finally {
       if (claimed) {
         await host.kv.delete(claimKey);

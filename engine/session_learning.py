@@ -58,6 +58,20 @@ DECISION_TRANSITIONS: Dict[str, frozenset] = {
 # The table is also the list of statuses a proposal file may carry: anything else is damage.
 KNOWN_STATUSES = frozenset(DECISION_TRANSITIONS)
 
+# A decision carries the name of a person and a reason. The command line cannot prove who typed
+# them: these checks stop the honest mistakes (no name, a placeholder copied from the docs, an
+# agent signing as itself). The gate an agent cannot pass is a human review enforced by the
+# git host, see templates/CODEOWNERS.
+MIN_REASON_CHARS = 10
+PLACEHOLDER_RE = re.compile(r"<[^>]*>|[\W_]*")
+NOT_A_PERSON_WORDS = frozenset({
+    "agent", "agente", "ai", "anthropic", "antigravity", "assistant", "bot", "chatgpt", "claude", "cli", "code",
+    "codex", "copilot", "cursor", "devin", "fable", "gemini", "gpt", "grok", "haiku", "jules", "hermes", "llm", "model", "claudecode",
+    "openai", "opus", "skill", "forge", "sonnet", "steward",
+    "admin", "anonymous", "gestor", "human", "maintainer", "me", "nobody", "owner", "reviewer", "someone", "the",
+    "unknown", "user", "usuario",
+})
+
 # What each Antigravity hook must print for the host to carry on when the hook itself fails.
 _HOOK_FALLBACK_OUTPUT = {
     "agy_invocation": '{"injectSteps": [], "terminationBehavior": ""}',
@@ -259,7 +273,35 @@ def cmd_propose(args: argparse.Namespace) -> int:
     return 0
 
 
+def _decision_problems(by: str, reason: str) -> List[str]:
+    """Why a decision cannot be recorded. An empty list means it names a person and a reason."""
+    problems: List[str] = []
+    # "claude-code", "ClaudeCode" and "gpt-4o" are the same claim as "Claude Code" and "GPT": split on
+    # punctuation, digits and inner capitals, and compare without accents or full-width forms. A lone
+    # Latin letter is an initial or a version, not a name.
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", by)
+    words = [w for w in re.split(r"[\W\d_]+", skill_match._norm(spaced)) if w and not (len(w) == 1 and w.isascii())]
+    if not by or PLACEHOLDER_RE.fullmatch(by):
+        problems.append("--by must name the person who decided")
+    elif all(w in NOT_A_PERSON_WORDS for w in words):
+        problems.append(
+            "--by %r is not a person: give the full name of the human who decided; an agent never decides" % by
+        )
+    if len(reason) < MIN_REASON_CHARS or PLACEHOLDER_RE.fullmatch(reason):
+        problems.append("--reason must say why, in %d characters or more" % MIN_REASON_CHARS)
+    return problems
+
+
 def cmd_decide(args: argparse.Namespace) -> int:
+    by = " ".join(args.by.split())
+    reason = args.reason.strip()
+    problems = _decision_problems(by, reason)
+    if problems:
+        for problem in problems:
+            print("--decide: %s" % problem, file=sys.stderr)
+        return EXIT_REFUSED
+    # Not proof of a human, only a fact worth keeping: agents usually run without a terminal.
+    via = "terminal" if sys.stdin is not None and sys.stdin.isatty() else "non-interactive"
     with _state_lock():
         prop = _find_single_proposal(args.slug)
         if prop is None:
@@ -276,11 +318,15 @@ def cmd_decide(args: argparse.Namespace) -> int:
         now = _now_iso()
         prop["status"] = args.decision
         prop["decided_at"] = now
-        # Always overwritten: a withdrawal must not keep the reason given for the acceptance.
-        prop["decision_reason"] = args.reason or ""
-        prop.setdefault("history", []).append({"ts": now, "event": args.decision, "reason": args.reason or ""})
+        # Always overwritten: a withdrawal must not keep the name or the reason of the acceptance.
+        prop["decided_by"] = by
+        prop["decided_via"] = via
+        prop["decision_reason"] = reason
+        prop.setdefault("history", []).append(
+            {"ts": now, "event": args.decision, "by": by, "via": via, "reason": reason}
+        )
         _atomic_write_json(fpath, prop)
-    print("proposal %s -> %s" % (prop["slug"], args.decision))
+    print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
     return 0
 
 
@@ -302,6 +348,12 @@ def cmd_applied(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_REFUSED
+        if not prop.get("decided_by"):
+            print(
+                "warning: proposal %s was accepted before decisions carried a name; it has no name on record"
+                % prop.get("slug", args.slug),
+                file=sys.stderr,
+            )
         fpath = Path(prop.pop("_file"))
         now = _now_iso()
         prop["applied"] = True
@@ -330,6 +382,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "skill": str(p.get("skill") or ""),
                 "title": str(p.get("title") or ""),
                 "status": str(p.get("status") or "pending"),
+                "decided_by": str(p.get("decided_by") or ""),
             }
             for p in pending + accepted_unapplied
         ],
@@ -582,6 +635,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--text", default="")
     p.add_argument("--text-from", default="")
     p.add_argument("--decision", choices=("accepted", "rejected"), default=None)
+    p.add_argument("--by", default="", help="Full name of the person who decided (required by --decide)")
     p.add_argument("--reason", default="")
     p.add_argument("--note", default="")
     p.add_argument("--session", default="")

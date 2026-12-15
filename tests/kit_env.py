@@ -43,6 +43,14 @@ class KitEnvCase(unittest.TestCase):
             check=False,
         )
 
+    def decide(
+        self, slug: str, decision: str, reason: str = "Reviewed and agreed.", by: str = "Ana Reviewer"
+    ) -> subprocess.CompletedProcess:
+        """Records a complete decision; tests about missing parts call run_py themselves."""
+        return self.run_py(
+            "session_learning.py", "--decide", slug, "--decision", decision, "--by", by, "--reason", reason
+        )
+
     def run_install(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(KIT_ROOT / "install.sh")] + list(args),

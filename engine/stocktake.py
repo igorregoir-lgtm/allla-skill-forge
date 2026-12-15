@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -59,13 +60,39 @@ def _results_lock(res_path: Path) -> Iterator[None]:
             yield
 
 
+def _skill_files(skill_dir: Path) -> Iterator[Path]:
+    """Every path that belongs to the skill: hidden files, caches and dependencies stay out."""
+    for child in skill_dir.rglob("*"):
+        rel_parts = child.relative_to(skill_dir).parts
+        if not any(part.startswith(".") or part in _SKIPPED_TREE_PARTS for part in rel_parts):
+            yield child
+
+
+def _skill_sha256(skill_dir: Path) -> str:
+    """Hash of the names, run permission and contents of the skill's files. Unlike a date, it
+    survives a fresh clone."""
+    digest = hashlib.sha256()
+    for child in sorted(_skill_files(skill_dir), key=lambda p: p.relative_to(skill_dir).as_posix()):
+        name = child.relative_to(skill_dir).as_posix()
+        try:
+            if not child.is_file():
+                continue
+            runnable = "x" if child.stat().st_mode & 0o100 else "-"
+            content = hashlib.sha256()
+            with open(child, "rb") as fh:
+                for block in iter(lambda: fh.read(1024 * 1024), b""):
+                    content.update(block)
+            line = "%s\0%s\0%s\n" % (name, runnable, content.hexdigest())
+        except OSError:
+            line = "%s\0unreadable\n" % name
+        digest.update(line.encode("utf-8", "surrogateescape"))
+    return digest.hexdigest()
+
+
 def _skill_mtime_utc(skill_dir: Path, skill_md: Path) -> str:
     """Newest mtime of any file of the skill, so an edit anywhere in it reopens its verdict."""
     max_ns = skill_md.stat().st_mtime_ns
-    for child in skill_dir.rglob("*"):
-        rel_parts = child.relative_to(skill_dir).parts
-        if any(part.startswith(".") or part in _SKIPPED_TREE_PARTS for part in rel_parts):
-            continue
+    for child in _skill_files(skill_dir):
         try:
             if child.is_file():
                 ns = child.stat().st_mtime_ns
@@ -127,7 +154,7 @@ def _load_results_dict(res_p: Path) -> Dict[str, Any]:
         return {}
 
 
-def scan_store(store: Path) -> List[Dict[str, Any]]:
+def scan_store(store: Path, with_hash: bool = False) -> List[Dict[str, Any]]:
     usage = _usage_counts()
     items: List[Dict[str, Any]] = []
     if not store.is_dir():
@@ -147,6 +174,8 @@ def scan_store(store: Path) -> List[Dict[str, Any]]:
             "use_30d": usage["30d"].get(name, 0),
             "description": desc,
         })
+        if with_hash:
+            items[-1]["sha256"] = _skill_sha256(d)
     return items
 
 
@@ -165,7 +194,7 @@ def _index_inventory(items: List[Dict[str, Any]]) -> Optional[Dict[str, Dict[str
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    inv = scan_store(paths.store_dir(args.store))
+    inv = scan_store(paths.store_dir(args.store), with_hash=args.with_hash)
     if args.as_json:
         print(json.dumps(inv, ensure_ascii=False, indent=2))
         return 0
@@ -355,6 +384,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_scan = sub.add_parser("scan")
     p_scan.add_argument("--store")
     p_scan.add_argument("--json", action="store_true", dest="as_json")
+    p_scan.add_argument("--hash", action="store_true", dest="with_hash", help="Add a content hash (with --json)")
 
     p_qd = sub.add_parser("quick-diff")
     p_qd.add_argument("--store")

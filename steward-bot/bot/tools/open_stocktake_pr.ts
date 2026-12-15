@@ -2,6 +2,7 @@ import { prompt } from "@grok/agent-sdk";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { isoWeekKey } from "../lib/engine.js";
+import { assertConfiguredRepo } from "../lib/policy.js";
 
 function httpStatus(err: unknown): number | undefined {
   if (typeof err === "object" && err !== null && "status" in err) {
@@ -121,6 +122,7 @@ export default defineTool({
       };
     }
 
+    assertConfiguredRepo(owner, repo);
     const octokit = await ctx.host.github.getOctokit();
     const kvKey = `weekly-pr:${owner}/${repo}:${baseBranch}:${week}`;
 
@@ -210,6 +212,19 @@ export default defineTool({
         repo,
         ref: `heads/${branch}`,
       });
+      // The reset below drops commits, so it only runs over the bot's own weekly report.
+      const leftover = await octokit.rest.repos.compareCommitsWithBasehead({
+        owner,
+        repo,
+        basehead: `${baseBranch}...${branch}`,
+      });
+      const files = leftover.data.files;
+      const foreign = files?.find((f) => f.filename !== reportPath);
+      if (foreign !== undefined || (files === undefined && leftover.data.ahead_by > 0)) {
+        throw new Error(
+          `Branch ${branch} has changes from somebody else (${foreign?.filename ?? "unknown files"}). Merge, move or delete it first.`,
+        );
+      }
       await octokit.rest.git.updateRef({
         owner,
         repo,

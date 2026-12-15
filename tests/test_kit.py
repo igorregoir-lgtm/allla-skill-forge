@@ -252,9 +252,9 @@ class SkillForgeKitTests(KitEnvCase):
         self.assertNotEqual(self.run_py("session_learning.py", "--applied", slug1, "--reason", "bypass").returncode, 0)
 
         # Exact-match priority allows deciding slug1 even when slug2 starts with slug1
-        self.assertEqual(self.run_py("session_learning.py", "--decide", slug1, "--decision", "accepted", "--reason", "ok").returncode, 0)
+        self.assertEqual(self.decide(slug1, "accepted").returncode, 0)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug1, "--reason", "done").returncode, 0)
-        self.assertEqual(self.run_py("session_learning.py", "--decide", slug2, "--decision", "rejected", "--reason", "dup").returncode, 0)
+        self.assertEqual(self.decide(slug2, "rejected", "Duplicate of the first.").returncode, 0)
         pend_after = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)
         self.assertEqual(pend_after["pending"], 0)
         self.assertEqual(pend_after["accepted_unapplied"], 0)
@@ -365,6 +365,10 @@ class SkillForgeKitTests(KitEnvCase):
             "bot/agent.ts",
             "bot/instructions.md",
             "bot/lib/engine.ts",
+            "bot/lib/policy.ts",
+            "bot/lib/doctor.ts",
+            "bot/lib/pr-skills.ts",
+            "bot/lib/seen.ts",
             "bot/tools/run_skills_doctor.ts",
             "bot/tools/run_stocktake_audit.ts",
             "bot/tools/list_pending_proposals.ts",
@@ -395,6 +399,11 @@ class SkillForgeKitTests(KitEnvCase):
                 cwd=str(bot_dir), capture_output=True, text=True, check=False,
             )
             self.assertEqual(tsc.returncode, 0, tsc.stdout + tsc.stderr)
+            unit = subprocess.run(
+                ["npm", "test"],
+                cwd=str(bot_dir), capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(unit.returncode, 0, unit.stdout + unit.stderr)
 
 
 if __name__ == "__main__":
