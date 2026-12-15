@@ -135,6 +135,12 @@ python3 engine/session_learning.py --purge-prompts
 
 As notas de agente gravadas com `--observe` não são texto de pedido e ficam. Um arquivo de telemetria é trocado por um novo quando passa de um limite de tamanho; ficam algumas gerações anteriores (`ROTATED_GENERATIONS` em `engine/paths.py`) e as mais antigas são apagadas. Cada pedido lê só o fim de cada arquivo.
 
+## Roteamento e Uso
+
+O `skill_match.py` dá a cada skill o cosseno entre o pedido e o nome e a descrição da skill, de 0 a 1. Palavras do pedido que nenhuma skill usa ficam de fora, palavras funcionais ("to", "what", "de") são ignoradas, e uma palavra com hífen conta também pelas partes. Uma skill abaixo de `0.10` não aparece; o gancho do pedido sugere skills a partir de `0.20`. Os dois cortes foram fixados sobre os pedidos rotulados de `tests/test_router_ranking.py`, que falham quando uma mudança faz um pedido cruzar a linha. O índice salvo leva versão e é refeito quando a do motor muda. O roteador não reduz palavras à raiz: "create" não casa com uma descrição que diz "creating".
+
+O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leituras: uma skill aberta três vezes na mesma sessão é um uso, e as leituras de `SKILL.md` feitas durante um inventário não contam como uso. Os blocos que o ambiente cola no pedido, como lembretes do sistema e avisos automáticos, não roteiam nem contam como correção.
+
 ## Variáveis de Ambiente (Sobrescritas Opcionais)
 
 | Variável | Padrão | Finalidade |

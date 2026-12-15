@@ -10,7 +10,6 @@ import os
 import re
 import sys
 import tempfile
-from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set
@@ -29,6 +28,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import paths  # noqa: E402
 import skill_match  # noqa: E402
+import usage  # noqa: E402
 from exitcodes import EXIT_REFUSED  # noqa: E402
 
 # The only verdicts save-results stores. A missing or unknown one is refused, never read as "Keep".
@@ -104,44 +104,23 @@ def _skill_mtime_utc(skill_dir: Path, skill_md: Path) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _parse_iso_utc(ts_raw: str) -> Optional[datetime]:
-    if not ts_raw:
-        return None
-    try:
-        dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except ValueError:
-        return None
-
-
 def _usage_counts() -> Dict[str, Dict[str, int]]:
+    """Uses per skill in the last 7 and 30 days, counted by usage.count_uses (RF-33)."""
     now = datetime.now(timezone.utc)
-    c7: Counter = Counter()
-    c30: Counter = Counter()
+    records: List[Dict[str, Any]] = []
     # The rotated generations hold uses that are still inside the 30-day window.
     for used_file in paths.telemetry_files("skills-used.jsonl"):
         for ln in used_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
             try:
                 rec = json.loads(ln)
             except ValueError:
                 continue
-            if not isinstance(rec, dict):
-                continue
-            sk = str(rec.get("skill") or "").split(":")[-1].strip()
-            ts = _parse_iso_utc(str(rec.get("ts") or ""))
-            if not sk or ts is None:
-                continue
-            delta = now - ts
-            if delta <= timedelta(days=30):
-                c30[sk] += 1
-            if delta <= timedelta(days=7):
-                c7[sk] += 1
-    return {"7d": dict(c7), "30d": dict(c30)}
+            if isinstance(rec, dict):
+                records.append(rec)
+    return {
+        "7d": dict(usage.count_uses(records, since=now - timedelta(days=7))),
+        "30d": dict(usage.count_uses(records, since=now - timedelta(days=30))),
+    }
 
 
 def _load_results_dict(res_p: Path) -> Dict[str, Any]:

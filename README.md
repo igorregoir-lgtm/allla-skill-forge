@@ -135,6 +135,12 @@ python3 engine/session_learning.py --purge-prompts
 
 Agent notes recorded with `--observe` are not prompt text, and they stay. A telemetry file is replaced by a new one once it passes a size limit; a few older generations are kept (`ROTATED_GENERATIONS` in `engine/paths.py`) and anything older is deleted. A prompt reads only the end of each file.
 
+## Routing and Usage
+
+`skill_match.py` scores a skill by the cosine between the prompt and the skill's name and description, from 0 to 1. Prompt words that no skill uses are left out, function words ("to", "what", "de") are ignored, and a hyphenated word also counts as its parts. A skill under `0.10` is not shown; the prompt hook suggests skills from `0.20` up. Both lines were set on the labelled prompts in `tests/test_router_ranking.py`, which fail when a change moves a prompt across them. The saved index carries a version and is rebuilt when the engine's differs. The router does not reduce words to their root: "create" does not match a description that says "creating".
+
+The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: a skill opened three times in one session is one use, and the `SKILL.md` reads of a stocktake session are not uses. Host blocks pasted into a prompt, such as system reminders and automatic notices, neither route nor count as a correction.
+
 ## Environment Variables (Optional Overrides)
 
 | Variable | Default | Purpose |

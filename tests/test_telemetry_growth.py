@@ -97,8 +97,9 @@ class RotatedUsage(KitEnvCase):
         state = self.data / "state"
         state.mkdir(parents=True)
         ts = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        (state / "skills-used.jsonl.1").write_text(_line(ts=ts, session="r", skill="skill-end"), encoding="utf-8")
-        (state / "skills-used.jsonl").write_text(_line(ts=ts, session="r", skill="skill-end"), encoding="utf-8")
+        # Two sessions, one in each file: one use per session, and both files are read.
+        (state / "skills-used.jsonl.1").write_text(_line(ts=ts, session="r-1", skill="skill-end"), encoding="utf-8")
+        (state / "skills-used.jsonl").write_text(_line(ts=ts, session="r-2", skill="skill-end"), encoding="utf-8")
         scan = self.run_py("stocktake.py", "scan", "--json")
         self.assertEqual(scan.returncode, 0, scan.stderr)
         row = next(s for s in json.loads(scan.stdout) if s["name"] == "skill-end")
