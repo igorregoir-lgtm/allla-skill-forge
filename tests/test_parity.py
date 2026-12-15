@@ -255,6 +255,30 @@ class LockfileGuard(unittest.TestCase):
                 "%s ignores the lockfile CI installs from" % ignore.relative_to(KIT_ROOT),
             )
 
+    # Floors set by security advisories that the SDK's own ranges do not reach yet; the
+    # `overrides` block in steward-bot/package.json is what holds them. A lockfile rebuilt
+    # without it would bring the old copy back with no error, so the check reads what npm
+    # resolved, not what package.json asks for.
+    SECURITY_FLOORS = {"@opentelemetry/core": ((2, 8, 0), "GHSA-8988-4f7v-96qf")}
+
+    def test_no_resolved_copy_is_below_a_security_floor(self):
+        lock = json.loads((KIT_ROOT / "steward-bot" / "package-lock.json").read_text(encoding="utf-8"))
+        for name, (floor, advisory) in self.SECURITY_FLOORS.items():
+            copies = {
+                path: entry["version"]
+                for path, entry in lock["packages"].items()
+                if path == "node_modules/" + name or path.endswith("/node_modules/" + name)
+            }
+            self.assertTrue(copies, "%s left the lockfile: drop its floor here and in overrides" % name)
+            low = {
+                path: version
+                for path, version in copies.items()
+                if tuple(int(part) for part in version.split("-")[0].split(".")) < floor
+            }
+            self.assertFalse(
+                low, "%s below %s (%s): %s" % (name, ".".join(map(str, floor)), advisory, low)
+            )
+
 
 class SingleSource(unittest.TestCase):
     def _engine_files_matching(self, pattern: str) -> list:
