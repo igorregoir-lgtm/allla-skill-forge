@@ -9,7 +9,6 @@ skill-match-index.json
 .ruff_cache/
 .pytest_cache/
 steward-bot/node_modules/
-steward-bot/package-lock.json
 steward-bot/.agent-sdk/
 steward-bot/.agent-serve/
 steward-bot/.state/

@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/igorregoir-lgtm/allla-skill-forge/actions/workflows/ci.yml"><img src="https://github.com/igorregoir-lgtm/allla-skill-forge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+</p>
+
+<p align="center">
   <strong>English</strong> · <a href="README.pt-BR.md">Português (Brasil)</a>
 </p>
 
@@ -120,7 +124,10 @@ The gate an agent cannot pass is a human review enforced by the git host. If you
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 engine/skills_doctor.py --store skills --no-globals
 ```
+
+The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22.
 
 ## Phase 2 — Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`)
 
@@ -142,7 +149,7 @@ For shared team skill repositories, `steward-bot/` packages a hardened team stew
 
 ```bash
 cd steward-bot
-npm install
+npm ci --ignore-scripts   # installs exactly what package-lock.json pins
 npm run check
 npm test
 npx agent-sdk validate --dir .

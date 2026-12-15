@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/igorregoir-lgtm/allla-skill-forge/actions/workflows/ci.yml"><img src="https://github.com/igorregoir-lgtm/allla-skill-forge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+</p>
+
+<p align="center">
   <a href="README.md">English</a> · <strong>Português (Brasil)</strong>
 </p>
 
@@ -120,7 +124,10 @@ A trava que o agente não atravessa é a revisão humana imposta pelo servidor d
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 engine/skills_doctor.py --store skills --no-globals
 ```
+
+As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 
@@ -142,7 +149,7 @@ Para times que mantêm um repositório compartilhado de skills, a pasta `steward
 
 ```bash
 cd steward-bot
-npm install
+npm ci --ignore-scripts   # instala exatamente o que o package-lock.json fixa
 npm run check
 npm test
 npx agent-sdk validate --dir .
