@@ -37,11 +37,12 @@ def _skill_files(skill_dir: Path) -> Iterator[Path]:
             yield child
 
 
-def _skill_sha256(skill_dir: Path, *, strict: bool = False) -> str:
+def _skill_sha256(skill_dir: Path, *, files: Optional[List[Path]] = None) -> str:
     """Hash of the names, run permission and contents of the skill's files. Unlike a date, it
     survives a fresh clone."""
     digest = hashlib.sha256()
-    for child in sorted(_skill_files(skill_dir), key=lambda p: p.relative_to(skill_dir).as_posix()):
+    members = files if files is not None else _skill_files(skill_dir)
+    for child in sorted(members, key=lambda p: p.relative_to(skill_dir).as_posix()):
         name = child.relative_to(skill_dir).as_posix()
         try:
             if not child.is_file():
@@ -53,8 +54,8 @@ def _skill_sha256(skill_dir: Path, *, strict: bool = False) -> str:
                     content.update(block)
             line = "%s\0%s\0%s\n" % (name, runnable, content.hexdigest())
         except OSError:
-            if strict:
-                raise
+            if files is not None:
+                raise  # Never commit a partial weekly snapshot.
             line = "%s\0unreadable\n" % name
         digest.update(line.encode("utf-8", "surrogateescape"))
     return digest.hexdigest()

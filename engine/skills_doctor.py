@@ -55,10 +55,11 @@ def external_clis(raw: str) -> collections.Counter:
     return counts
 
 
-def inspect_skills(entries: List[Path], *, check_length: bool = True) -> tuple:
+def inspect_skills(entries: List[Path], *, report_files: Optional[set] = None) -> tuple:
     """Return per-skill problems. The local report presents long files separately."""
     errors: List[str] = []
     warns: List[str] = []
+    locations: List[str] = []
     for d in entries:
         name = d.name
         if not re.match(r"^[a-z0-9][a-z0-9-]*$", name):
@@ -73,7 +74,7 @@ def inspect_skills(entries: List[Path], *, check_length: bool = True) -> tuple:
             errors.append("%s: unreadable SKILL.md (%s)" % (name, exc.__class__.__name__))
             continue
         line_count = len(raw.splitlines())
-        if check_length and line_count >= MAX_RECOMMENDED_LINES:
+        if report_files is None and line_count >= MAX_RECOMMENDED_LINES:
             warns.append(
                 "%s: SKILL.md has %d lines (>= %d); move detail into references/"
                 % (name, line_count, MAX_RECOMMENDED_LINES)
@@ -95,7 +96,10 @@ def inspect_skills(entries: List[Path], *, check_length: bool = True) -> tuple:
                 errors.append("%s: unsafe relative script reference '%s'" % (name, ref))
                 continue
             script_path = d / ref
-            if not script_path.is_file():
+            # The report inspects the store, not the projects that can supply relative scripts.
+            if report_files is not None and script_path not in report_files:
+                locations.append("%s · %s" % (name, ref))
+            elif not script_path.is_file():
                 errors.append("%s: missing bundled script '%s'" % (name, ref))
             elif script_path.suffix == ".sh" and not os.access(script_path, os.X_OK):
                 warns.append("%s: script '%s' lacks +x permission" % (name, ref))
@@ -104,7 +108,7 @@ def inspect_skills(entries: List[Path], *, check_length: bool = True) -> tuple:
             if count >= 5 and shutil.which(binary) is None:
                 warns.append("%s: invokes '%s' %dx but binary is not on PATH" % (name, binary, count))
 
-    return errors, warns
+    return errors, warns, locations
 
 
 def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None,
@@ -129,7 +133,7 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
         # Nothing was inspected, so nothing can be called healthy.
         errors.append("store has no skills: %s" % store)
 
-    problems, notices = inspect_skills(entries)
+    problems, notices, _ = inspect_skills(entries)
     errors.extend(problems)
     warns.extend(notices)
 

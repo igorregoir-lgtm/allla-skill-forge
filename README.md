@@ -110,7 +110,7 @@ python3 engine/local_steward.py
 python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
 ```
 
-Use the original skills folder. The default is the kit’s configured store, which can be just the four bundled skills. The steward lists skipped links and folders containing links separately. Reports default to English. Add `--language pt-BR` for Portuguese.
+Use the original skills folder. The default is the kit’s configured store, which can be just the four bundled skills. The steward skips links and checks the rest of each skill. If a script is missing from a skill folder, the report suggests checking the project for it. Reports default to English. Add `--language pt-BR` for Portuguese.
 
 **On macOS, opt in to automatic delivery.** Run the first command once, adding `--store` and `--language` if needed. Keep the kit in place.
 

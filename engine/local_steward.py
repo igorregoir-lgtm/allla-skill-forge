@@ -39,8 +39,30 @@ def report_dir(store: Path) -> Path:
     return paths.data_dir() / "local-steward" / key
 
 
+def _members(folder: Path, skipped: list) -> list:
+    """Prune links before descending, but still check the rest of this skill."""
+    def fail(exc):
+        raise exc
+
+    files = []
+    for root, dirs, names in os.walk(folder, onerror=fail):
+        def include(name):
+            if name.startswith(".") or name in stocktake._SKIPPED_TREE_PARTS:
+                return False
+            path = Path(root) / name
+            if (name.casefold() in work_sources.PROTECTED or path.is_symlink()
+                    or getattr(path, "is_junction", lambda: False)()):
+                skipped.append(path.relative_to(folder.parent).as_posix())
+                return False
+            return True
+
+        dirs[:] = [name for name in dirs if include(name)]
+        files.extend(Path(root) / n for n in names if include(n) and (Path(root) / n).is_file())
+    return files
+
+
 def inspect(store: Path) -> tuple:
-    entries, items, skipped = [], {}, []
+    entries, items, skipped, report_files = [], {}, [], set()
     for folder in sorted(store.iterdir()):
         if folder.name.startswith((".", "_")):
             continue
@@ -49,19 +71,19 @@ def inspect(store: Path) -> tuple:
             continue
         if not folder.is_dir():
             continue
-        # Never follow links to private files or execute code supplied by a skill.
-        if any(p.is_symlink() or p.name.casefold() in work_sources.PROTECTED
-               or getattr(p, "is_junction", lambda: False)() for p in stocktake._skill_files(folder)):
+        md = folder / "SKILL.md"
+        if md.is_symlink():
             skipped.append(folder.name)
             continue
-        md = folder / "SKILL.md"
-        lines = len(md.read_text(encoding="utf-8-sig", errors="replace").splitlines()) if md.is_file() else None
-        items[folder.name] = {"hash": stocktake._skill_sha256(folder, strict=True), "lines": lines}
+        files = _members(folder, skipped)
+        report_files.update(files)
+        lines = len(md.read_text(encoding="utf-8-sig", errors="replace").splitlines()) if md in report_files else None
+        items[folder.name] = {"hash": stocktake._skill_sha256(folder, files=files), "lines": lines}
         entries.append(folder)
     if not any(s["lines"] is not None for s in items.values()):
         raise ValueError("No readable SKILL.md in the store. Use --store with the original skills folder.")
-    errors, warnings = skills_doctor.inspect_skills(entries, check_length=False)
-    return items, errors, warnings, skipped
+    errors, warnings, locations = skills_doctor.inspect_skills(entries, report_files=report_files)
+    return items, errors, warnings, skipped, locations
 
 
 def activity(now: datetime) -> dict:
@@ -127,11 +149,11 @@ def run(store: Path, now: datetime, *, language="en", preview=False, deliver=Fal
         if last and last["cycle"] > key:
             raise ValueError("Last report is in the future. Check the system clock.")
         if preview or not last or last["cycle"] != key:
-            items, errors, warnings, skipped = inspect(store)
+            items, errors, warnings, skipped, locations = inspect(store)
             data = {"cycle": key, "items": items, "at": now.isoformat(), "errors": len(errors),
                     "large": sum((s["lines"] or 0) >= skills_doctor.MAX_RECOMMENDED_LINES for s in items.values()),
                     "delivered": False, "skipped": skipped}
-            page = steward_report.render(language, data, last, errors, warnings, activity(now),
+            page = steward_report.render(language, data, last, errors, warnings, locations, activity(now),
                                          skills_doctor.MAX_RECOMMENDED_LINES)
             kit_io.atomic_write_text(target, page)
             if preview:

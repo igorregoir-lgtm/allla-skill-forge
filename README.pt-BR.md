@@ -110,7 +110,7 @@ python3 engine/local_steward.py
 python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
 ```
 
-Use a pasta original das skills no lugar de `/path/to/skills`. Por padrão, o robô consulta o acervo configurado no kit, que pode ter apenas as quatro skills incluídas. Ele lista à parte os atalhos e as pastas com atalhos que deixou de examinar. O relatório sai em inglês por padrão. Acrescente `--language pt-BR` para recebê-lo em português.
+Use a pasta original das skills no lugar de `/path/to/skills`. Por padrão, o robô consulta o acervo configurado no kit, que pode ter apenas as quatro skills incluídas. O robô ignora atalhos e examina o restante de cada skill. Quando um script não aparece na pasta da skill, o relatório sugere conferir se ele está no projeto. O relatório sai em inglês por padrão. Acrescente `--language pt-BR` para recebê-lo em português.
 
 **No macOS, você pode ativar a entrega automática.** Execute o primeiro comando uma vez, acrescentando `--store` e `--language pt-BR` se desejar. Mantenha a pasta do kit no mesmo lugar.
 

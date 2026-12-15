@@ -61,7 +61,7 @@ def esc(text):
     return html.escape(str(text), quote=True)
 
 
-def render(language, data, last, errors, warnings, activity, limit):
+def render(language, data, last, errors, warnings, locations, activity, limit):
     pt = language == "pt-BR"
 
     def tr(en, br):
@@ -93,7 +93,7 @@ def render(language, data, last, errors, warnings, activity, limit):
              metric(tr("Long skills", "Skills longas"), len(long_files)) +
              metric(tr("Pending proposals", "Propostas pendentes"), len(queue["pending"]) if queue else "—"))
 
-    if errors or warnings or data["skipped"]:
+    if errors or warnings or locations or data["skipped"]:
         focus = tr("Review the technical findings and scan coverage first.",
                    "Confira primeiro os problemas técnicos e a cobertura da verificação.")
     elif activity["damaged"]:
@@ -124,6 +124,10 @@ def render(language, data, last, errors, warnings, activity, limit):
                    "Primeiro relatório. A próxima edição semanal mostrará quais skills entraram, mudaram ou saíram.")
 
     health = group(tr("Errors", "Erros"), errors) + group(tr("Warnings", "Avisos"), warnings)
+    if locations:
+        health += group(tr("Check script locations", "Confira onde estão os scripts"), locations)
+        health += "<p>" + tr("The skill folder does not contain these scripts. Check the project before using them.",
+                             "Estes scripts não foram encontrados na pasta da skill. Confira se estão no projeto.") + "</p>"
     if data["skipped"]:
         health += group(tr("Skipped links or excluded folders", "Atalhos ou pastas excluídas da análise"), data["skipped"])
     health += "<p>" + tr("Static checks only. No skill scripts were executed.",

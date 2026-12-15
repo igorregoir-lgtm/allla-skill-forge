@@ -133,6 +133,36 @@ class Weekly(KitEnvCase):
         self.assertEqual(list(state["items"]), ["orders"])
         self.assertEqual(state["skipped"], ["alias"])
 
+    def test_project_script_is_an_open_check_not_a_confirmed_failure(self):
+        md = self.store / "orders" / "SKILL.md"
+        md.write_text(md.read_text() + "Run python3 scripts/project.py from the project.")
+        path = self.report()
+        page = path.read_text(encoding="utf-8")
+        self.assertIn("Check script locations · 1", page)
+        self.assertIn("orders · scripts/project.py", page)
+        self.assertIn("Errors · 0", page)
+        # A strict bundle check from the standalone doctor still catches a missing file.
+        self.assertEqual(self.run_py("skills_doctor.py", "--no-globals").returncode, 2)
+
+    def test_inner_links_do_not_hide_a_valid_skill_or_follow_external_files(self):
+        outside = self.home / "unrelated"
+        outside.mkdir()
+        note = outside / "note.txt"
+        note.write_text("private text")
+        try:
+            (self.store / "orders" / "templates").symlink_to(outside, target_is_directory=True)
+            (self.store / "orders" / "reference").symlink_to(note)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        path = self.report()
+        state = json.loads((path.parent / "state.json").read_text(encoding="utf-8"))
+        self.assertIn("orders", state["items"])
+        note.write_text("updated private text")
+        out = self.report(self.now + timedelta(days=7)).read_text(encoding="utf-8")
+        self.assertIn("Changed · 0", out)
+        self.assertIn("orders/templates", out)
+        self.assertNotIn("private text", out)
+
     def test_reinstall_failure_restores_old_schedule(self):
         plist = self.home / "agent.plist"
         with patch.object(mac, "launch"):
