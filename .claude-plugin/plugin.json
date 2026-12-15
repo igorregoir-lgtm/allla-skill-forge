@@ -1,6 +1,6 @@
 {
   "name": "allla-skill-forge",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Your agent reviews its skills and proposes improvements automatically. See what needs fixing as you work and decide what to approve. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes.",
   "icon": "./assets/allla-skill-forge-light.png",
   "license": "MIT",
