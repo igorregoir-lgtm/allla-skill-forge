@@ -425,6 +425,12 @@ MUTANTS: List[Mutant] = [
     Mutant("D4", "the two READMEs drift apart", "README.pt-BR.md",
            "## Dados e provedores\n", "**Dados e provedores**\n",
            ["test_claims.Documentation"]),
+    # Security floor held by `overrides` in the bot's package.json (1.6.3).
+    Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
+           "steward-bot/package-lock.json",
+           '"node_modules/@opentelemetry/core": {\n      "version": "2.12.1"',
+           '"node_modules/@opentelemetry/core": {\n      "version": "2.2.0"',
+           ["test_parity.LockfileGuard"]),
 ]
 
 
