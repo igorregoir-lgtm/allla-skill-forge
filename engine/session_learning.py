@@ -8,29 +8,18 @@ Zero external dependencies; pure Python 3.9+ stdlib (POSIX + Windows lock fallba
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import os
 import re
 import sys
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:
-    msvcrt = None  # type: ignore[assignment]
+from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
 import skill_match  # noqa: E402
@@ -149,49 +138,13 @@ def _slugify(text: str) -> str:
     return s[:48] or "proposal"
 
 
-@contextlib.contextmanager
-def _state_lock() -> Iterator[None]:
-    sdir = paths.state_dir()
-    sdir.mkdir(parents=True, exist_ok=True)
-    lock_file = sdir / ".lock"
-    with open(lock_file, "a+b") as lf:
-        if fcntl is not None:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            lf.seek(0)
-            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                lf.seek(0)
-                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            yield
-
-
-def _atomic_write_text(target: Path, text: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+def _state_lock() -> ContextManager[None]:
+    """The lock every writer of the state folder holds: telemetry, proposals and the ledger."""
+    return kit_io.exclusive_lock(paths.state_dir() / ".lock")
 
 
 def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
-    _atomic_write_text(target, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    kit_io.atomic_write_text(target, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
 def _rotate(target: Path) -> None:
@@ -743,7 +696,7 @@ def cmd_purge_prompts(args: argparse.Namespace) -> int:
                     else:
                         kept.append(raw)
                 if changed:
-                    _atomic_write_text(path, "".join(line + "\n" for line in kept))
+                    kit_io.atomic_write_text(path, "".join(line + "\n" for line in kept))
                     files += 1
     print("purged prompt text from %d records in %d files (%d unreadable line%s dropped)"
           % (purged, files, dropped, "" if dropped == 1 else "s"))

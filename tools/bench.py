@@ -38,7 +38,7 @@ DEFAULT_RUNS = 7
 # Every engine file the measured commands load; tests/test_claims.py fails when one is missing.
 MEASURED_FILES = (
     "exitcodes.py", "ledger.py", "paths.py", "session_learning.py", "skill_match.py", "skills_doctor.py",
-    "skills_link.py", "stocktake.py", "usage.py",
+    "kit_io.py", "skills_link.py", "stocktake.py", "usage.py",
 )
 
 # id: the claim; bound: seconds the slowest run must stay under; commands: what it covers;

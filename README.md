@@ -29,7 +29,7 @@ Coding-agent skill libraries decay fast: skills keep growing until they are too 
 1. **Pre-step routing (`skill-match`):** Offline TF-IDF discovery with an English and Portuguese lexical bridge and automatic cache invalidation.
 2. **Real-time telemetry & correction detection (`session_learning.py`):** Captures which skills are used, detects user corrections immediately after a skill runs, and logs routing gaps into locked JSONL files.
 3. **Governed session wrap-up (`skill-end` & `skill-creator`):** Converts friction into approval-gated proposals (`--propose` → `--decide` → `--applied`) so agents never silently rewrite your skills.
-4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for incremental diffs ([measured on 300 skills](docs/claims.md)), validates YAML frontmatter and host CLIs, and enforces collision-free per-skill symlinks.
+4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for incremental diffs ([measured on 300 skills](docs/claims.md)), validates YAML frontmatter, bundled scripts and links, warns when a command a skill calls often is not on `PATH`, and enforces collision-free per-skill symlinks.
 5. **Optional Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`):** Runs weekly stocktake schedules, reviews pull requests touching `skills/`, posts Slack digests, and prepares approval-gated consolidation pull requests.
 
 ## Quick Install
@@ -69,7 +69,7 @@ cd allla-skill-forge
 ./install.sh
 ```
 
-`install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`.
+`install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`. It exits with code `2` while a collision remains, after finishing every other step. When the kit folder moves, run it again from the new place: it relinks the links it left at the old one.
 
 To cleanly remove only the symlinks created by this kit:
 
@@ -85,7 +85,7 @@ To cleanly remove only the symlinks created by this kit:
 | Dual manifests | `.claude-plugin/plugin.json` + `hooks.json` + `marketplace.json` | Native Claude Code plugin and one-step marketplace install (`${CLAUDE_PLUGIN_ROOT}`) |
 | Python 3.9+ engine | `engine/skill_match.py` | Offline TF-IDF skill router with EN/PT bridge and fingerprint cache invalidation |
 | Python 3.9+ engine | `engine/session_learning.py` | Locked JSONL telemetry, correction capture, approval-gated proposals, and hook adapters |
-| Python 3.9+ engine | `engine/skills_doctor.py` | YAML frontmatter, bundled script, host binary, and broken-symlink validator |
+| Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
 | Python 3.9+ engine | `engine/stocktake.py` | Sub-second `scan`, `quick-diff`, and atomic `save-results` |
 | Python 3.9+ engine | `engine/separar.py` | Locked line-selective `--append --prepare` git staging for shared `SKILL-LOG.md` files |
@@ -136,6 +136,19 @@ python3 engine/session_learning.py --purge-prompts
 
 Agent notes recorded with `--observe` are not prompt text, and they stay. A telemetry file is replaced by a new one once it passes a size limit; a few older generations are kept (`ROTATED_GENERATIONS` in `engine/paths.py`) and anything older is deleted. A prompt reads only the end of each file.
 
+## Data and providers
+
+The engine sends nothing over the network. Telemetry, proposals, the ledger, the router index and the stocktake verdicts stay in `SKILLFORGE_DATA` on your machine, and a test fails if an engine file imports a network module. Only the optional steward bot talks to outside services:
+
+| What leaves the machine | Goes to | When |
+|---|---|---|
+| Slack thread text, pull request diffs and comments, the files the bot reads in its allowed folders, and the engine's reports | Cursor, which runs the agent loop and calls the model in `SKILLFORGE_MODEL` (default `grok-4.7`; the model id also picks the model's vendor) | Every turn the bot takes |
+| The bot's repository and its data | Cursor, on managed hosting (`agent-sdk deploy`); Cursor's Privacy Mode then covers the model requests | While the bot is deployed |
+| Digests and thread replies | The Slack channel in `SKILLFORGE_SLACK_CHANNEL` | Weekly, or when someone asks |
+| Reviews, comments, the weekly report branch and its pull request | The pull request under review, and the repository in `SKILLFORGE_GITHUB_REPO` | On review, and weekly |
+
+Self-hosting (`agent-sdk serve`) keeps the repository on your server; the model requests still go to Cursor, which runs the loop. The SDK has no separate provider setting: choosing the model chooses who receives the prompts.
+
 ## Routing and Usage
 
 `skill_match.py` scores a skill by the cosine between the prompt and the skill's name and description, from 0 to 1. Prompt words that no skill uses are left out, function words ("to", "what", "de") are ignored, and a hyphenated word also counts as its parts. A skill under `0.10` is not shown; the prompt hook suggests skills from `0.20` up. Both lines were set on the labelled prompts in `tests/test_router_ranking.py`, which fail when a change moves a prompt across them. The saved index carries a version and is rebuilt when the engine's differs. The router does not reduce words to their root: "create" does not match a description that says "creating".
@@ -151,6 +164,16 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` or `<root>/skills` | Canonical skills store |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
+| `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
+| `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |
+| `PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT` | set by the host | Kit root when it runs as an Antigravity or Claude Code plugin; `SKILLFORGE_ROOT` wins |
+| `SKILLFORGE_MODEL` | `grok-4.7` | Steward bot: the model it runs on, which also picks the model's vendor; see Data and providers |
+| `SKILLFORGE_MODEL_PARAMS` | the default model's own | Steward bot: model parameters as `key=value` pairs separated by commas; a malformed list stops the bot |
+| `SKILLFORGE_PYTHON` | `python3` | Steward bot: the Python that runs the engine |
+| `SKILLFORGE_ENGINE_DIR` | `<root>/engine` | Steward bot: where the engine scripts are |
+| `SKILLFORGE_ALLOWED_ROOTS` | unset | Steward bot: extra folders it may read, separated like `PATH` |
+| `SKILLFORGE_SLACK_CHANNEL` | unset | Steward bot: the only Slack channel it posts to |
+| `SKILLFORGE_GITHUB_REPO` | unset | Steward bot: the only repository where it opens pull requests (`owner/repo`) |
 
 ## Exit Codes
 
@@ -173,7 +196,7 @@ python3 tools/mutants.py      # plants known defects in a copy; every one must b
 python3 tools/bench.py        # measures the speeds the docs publish (see docs/claims.md)
 ```
 
-The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
+The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22. The steward bot needs Node 22.13 or newer, as `@grok/agent-sdk` does. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
 
 ## Phase 2 — Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`)
 

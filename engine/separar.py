@@ -10,24 +10,14 @@ After --prepare succeeds, run `git -C <repo> commit -m "..."` WITHOUT pathspecs.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import subprocess
 import sys
 from pathlib import Path
-from typing import Iterator, List, Optional
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:
-    msvcrt = None  # type: ignore[assignment]
+from typing import List, Optional
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 
@@ -37,28 +27,6 @@ class Refused(Exception):
 
 class CouldNotRun(Exception):
     """git or the lines file could not be read; nothing was decided."""
-
-
-@contextlib.contextmanager
-def _lock_file(lock_path: Path) -> Iterator[None]:
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+b") as lf:
-        if fcntl is not None:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            lf.seek(0)
-            msvcrt.locking(lf.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                lf.seek(0)
-                msvcrt.locking(lf.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            yield
 
 
 def _git(repo: Path, *args: str, stdin_bytes: Optional[bytes] = None) -> bytes:
@@ -97,7 +65,7 @@ def stage_appended_lines(repo: Path, relpath: str, my_lines_file: Path, prepare:
     git_dir = Path(git_dir_raw) if Path(git_dir_raw).is_absolute() else (repo / git_dir_raw)
     lock_path = git_dir / "separar.lock"
 
-    with _lock_file(lock_path):
+    with kit_io.exclusive_lock(lock_path):
         if prepare:
             cached = _git(repo, "diff", "--cached", "--name-only").decode("utf-8").split()
             if cached:

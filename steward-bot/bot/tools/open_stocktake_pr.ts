@@ -36,6 +36,10 @@ function isSafeBranchName(val: string): boolean {
   );
 }
 
+/** The only commit the reset below may discard: the bot's own weekly report. */
+const REPORT_COMMIT_RE = /^chore\(skills\): weekly stocktake report \d{4}-W\d{2}$/;
+const reportCommitMessage = (week: string) => `chore(skills): weekly stocktake report ${week}`;
+
 export default defineTool({
   description: prompt`
     Open a governed weekly skill-stocktake consolidation pull request in GitHub.
@@ -225,6 +229,20 @@ export default defineTool({
           `Branch ${branch} has changes from somebody else (${foreign?.filename ?? "unknown files"}). Merge, move or delete it first.`,
         );
       }
+      // A person may have edited the report itself: every commit must be the bot's own (T-37).
+      const commits = leftover.data.commits ?? [];
+      const total = leftover.data.total_commits ?? leftover.data.ahead_by;
+      if (commits.length < total) {
+        throw new Error(
+          `Branch ${branch} has ${total} commits and GitHub listed ${commits.length}: it cannot be checked, so it is not reset. Merge, move or delete it first.`,
+        );
+      }
+      const personal = commits.find((c) => !REPORT_COMMIT_RE.test(c.commit.message.trim()));
+      if (personal !== undefined) {
+        throw new Error(
+          `Branch ${branch} has a commit from somebody else ("${personal.commit.message.split("\n")[0]}"). Merge, move or delete it first.`,
+        );
+      }
       await octokit.rest.git.updateRef({
         owner,
         repo,
@@ -256,7 +274,7 @@ export default defineTool({
       repo,
       path: reportPath,
       branch,
-      message: `chore(skills): weekly stocktake report ${week}`,
+      message: reportCommitMessage(week),
       content: Buffer.from(reportMarkdown, "utf-8").toString("base64"),
       ...(existingFileSha ? { sha: existingFileSha } : {}),
     });

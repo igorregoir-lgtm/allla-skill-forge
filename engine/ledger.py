@@ -11,23 +11,15 @@ directory can rewrite the ledger and its anchor together; this module does not r
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
-import tempfile
+import sys
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:
-    msvcrt = None  # type: ignore[assignment]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 
 VERSION = 1
 GENESIS_HASH = "0" * 64
@@ -191,18 +183,7 @@ def _last_line(ledger: Path) -> Optional[str]:
 
 
 def _write_anchor(ledger: Path, count: int, head_hash: str) -> None:
-    target = anchor_path(ledger)
-    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps({"count": count, "head_hash": head_hash}) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
-        raise
+    kit_io.atomic_write_text(anchor_path(ledger), json.dumps({"count": count, "head_hash": head_hash}) + "\n")
 
 
 def _is_anchored_tail(line: str, anchor: Dict[str, Any]) -> bool:
@@ -240,27 +221,6 @@ def _tail_state(ledger: Path) -> Tuple[int, str]:
     return anchor["count"] + 1, rec["hash"]
 
 
-@contextlib.contextmanager
-def _locked(ledger: Path) -> Iterator[None]:
-    with open(ledger.with_name(ledger.name + ".lock"), "a+b") as fh:
-        if fcntl is not None:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            yield
-
-
 def append(ledger: Path, body: Dict[str, Any]) -> Dict[str, Any]:
     """Under an exclusive file lock: read the tail, check it against the anchor, write the line,
     fsync, then rewrite the anchor atomically. Returns the stored record."""
@@ -268,7 +228,7 @@ def append(ledger: Path, body: Dict[str, Any]) -> Dict[str, Any]:
         raise TypeError("a ledger body is a JSON object")
     canon(body)  # refuses NaN and values JSON cannot hold, before anything is written
     ledger.parent.mkdir(parents=True, exist_ok=True)
-    with _locked(ledger):
+    with kit_io.exclusive_lock(ledger.with_name(ledger.name + ".lock")):
         count, head = _tail_state(ledger)
         rec = {"v": VERSION, "seq": count, "prev_hash": head, "body": body}
         rec["hash"] = record_hash(VERSION, count, head, body)

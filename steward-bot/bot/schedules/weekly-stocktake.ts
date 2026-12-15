@@ -1,7 +1,7 @@
 import { prompt, type JsonObject } from "@grok/agent-sdk";
 import { buildSlackAuthContext } from "@grok/agent-sdk/channels/slack";
-import { supportsKvCas } from "@grok/agent-sdk/kv";
 import { defineSchedule } from "@grok/agent-sdk/schedules";
+import { claim } from "../lib/claim.js";
 import type { DoctorState } from "../lib/doctor.js";
 import { isoWeekKey } from "../lib/engine.js";
 import { STOCKTAKE_SEEN_KEY, toSeen, type SkillHash } from "../lib/seen.js";
@@ -48,26 +48,10 @@ export default defineSchedule({
       return;
     }
 
-    let claimed = false;
-    if (supportsKvCas(host.kv)) {
-      const claimRes = await host.kv.putIfAbsent(claimKey, {
-        startedAt: new Date().toISOString(),
-      });
-      if (!claimRes.ok) {
-        const current = claimRes.current?.value;
-        const startedAt =
-          current &&
-          typeof current === "object" &&
-          !Array.isArray(current) &&
-          typeof current.startedAt === "string"
-            ? Date.parse(current.startedAt)
-            : Number.NaN;
-        if (!Number.isNaN(startedAt) && Date.now() - startedAt < CLAIM_TTL_MS) {
-          return;
-        }
-        await host.kv.put(claimKey, { startedAt: new Date().toISOString() });
-      }
-      claimed = true;
+    // Only one run per week; a stale claim is taken over with a version check (T-37).
+    const held = await claim(host.kv, claimKey, CLAIM_TTL_MS);
+    if (!held) {
+      return;
     }
 
     try {
@@ -155,15 +139,26 @@ export default defineSchedule({
           ? authInfo.team_id
           : undefined;
 
-      const opener = await client.chat.postMessage({
-        channel: slackChannelId,
-        text: `Weekly Skill-Forge stocktake (${week}) found actionable items — starting Steward review in this thread.`,
-      });
-
-      if (opener.ok !== true || typeof opener.ts !== "string" || opener.ts === "") {
-        throw new Error(
-          `Slack chat.postMessage failed when starting weekly stocktake thread: ${typeof opener.error === "string" ? opener.error : "missing ok/ts"}`,
-        );
+      // A run that failed after opening its thread left the thread in KV: the retry carries on there
+      // instead of opening a second one.
+      const started =
+        existing && typeof existing === "object" && !Array.isArray(existing) && existing.status === "started" &&
+        existing.channelId === slackChannelId && typeof existing.threadTs === "string"
+          ? existing.threadTs
+          : null;
+      let threadTs = started;
+      if (threadTs === null) {
+        const opener = await client.chat.postMessage({
+          channel: slackChannelId,
+          text: `Weekly Skill-Forge stocktake (${week}) found actionable items — starting Steward review in this thread.`,
+        });
+        if (opener.ok !== true || typeof opener.ts !== "string" || opener.ts === "") {
+          throw new Error(
+            `Slack chat.postMessage failed when starting weekly stocktake thread: ${typeof opener.error === "string" ? opener.error : "missing ok/ts"}`,
+          );
+        }
+        threadTs = opener.ts;
+        await host.kv.put(runKey, { ...snapshot, status: "started", channelId: slackChannelId, threadTs });
       }
 
       const message = prompt`
@@ -182,7 +177,7 @@ export default defineSchedule({
 
       const threadAuth = buildSlackAuthContext({
         channelId: slackChannelId,
-        threadTs: opener.ts,
+        threadTs,
         ...(teamId ? { teamId } : {}),
       });
 
@@ -191,7 +186,7 @@ export default defineSchedule({
         auth: threadAuth,
         target: {
           channelId: slackChannelId,
-          threadTs: opener.ts,
+          threadTs,
           ...(teamId ? { teamId } : {}),
         },
       });
@@ -200,13 +195,11 @@ export default defineSchedule({
         ...snapshot,
         status: "completed",
         channelId: slackChannelId,
-        threadTs: opener.ts,
+        threadTs,
       });
       await rememberReported();
     } finally {
-      if (claimed) {
-        await host.kv.delete(claimKey);
-      }
+      await held.release();
     }
   },
 });

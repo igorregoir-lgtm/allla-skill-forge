@@ -80,7 +80,9 @@ test("the stocktake pull request only goes to the configured repository", async 
   }
 });
 
-function branchExists(files: string[]) {
+const BOT_REPORT_COMMIT = "chore(skills): weekly stocktake report 2026-W50";
+
+function branchExists(files: string[], messages: string[] = [BOT_REPORT_COMMIT], totalCommits?: number) {
   return fakeOctokit({
     "pulls.list": () => [],
     "git.getRef": () => ({ object: { sha: "base-sha" } }),
@@ -88,7 +90,9 @@ function branchExists(files: string[]) {
       throw httpError(422);
     },
     "repos.compareCommitsWithBasehead": () => ({
-      ahead_by: files.length,
+      ahead_by: messages.length,
+      total_commits: totalCommits ?? messages.length,
+      commits: messages.map((message) => ({ commit: { message } })),
       files: files.map((filename) => ({ filename })),
     }),
     "git.updateRef": () => ({}),
@@ -114,6 +118,26 @@ test("a leftover branch is reset only when it holds nothing but the bot's report
       /somebody else/,
     );
     assert.ok(!shared.calls.some((c) => c.method === "git.updateRef"), "a person's commits must survive");
+  } finally {
+    restore();
+  }
+});
+
+test("a person's edit of the report itself also stops the reset", async () => {
+  const restore = withEnv({ SKILLFORGE_GITHUB_REPO: "Acme/Skills" });
+  try {
+    const report = ["docs/stocktake-reports/2026-W51.md"];
+    for (const [why, branch] of [
+      ["a person's commit", branchExists(report, [BOT_REPORT_COMMIT, "Fix a typo in the report"])],
+      ["a comparison GitHub cut short", branchExists(report, [BOT_REPORT_COMMIT], 251)],
+    ] as const) {
+      await assert.rejects(
+        async () => runTool(openStocktakePr, prInput, fakeContext({ octokit: branch.octokit }).ctx),
+        /somebody else|cannot be checked/,
+        why,
+      );
+      assert.ok(!branch.calls.some((c) => c.method === "git.updateRef"), why);
+    }
   } finally {
     restore();
   }

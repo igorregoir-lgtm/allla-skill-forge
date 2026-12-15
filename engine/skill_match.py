@@ -8,10 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import re
 import sys
-import tempfile
 import unicodedata
 from collections import Counter
 from pathlib import Path
@@ -19,11 +17,9 @@ from typing import Dict, List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 import paths  # noqa: E402
 
-# [ \t] and not \s: \s also matches line breaks, and then a file of blank lines is retried from
-# every position. The steward bot reads files written by strangers, so that is a way to stall it.
-FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]{1,}")
 PART_SPLIT_RE = re.compile(r"[-_]+")
 
@@ -93,24 +89,8 @@ def tokenize(text: str, expand_bridge: bool = False) -> List[str]:
 
 
 def parse_frontmatter(skill_md: Path) -> Tuple[str, str]:
-    raw = skill_md.read_text(encoding="utf-8-sig", errors="replace")
-    m = FM_RE.match(raw)
-    if not m:
-        return skill_md.parent.name, ""
-    block = m.group(1)
-    nm = re.search(r"^name:[ \t]*(.+)$", block, re.M)
-    name = nm.group(1).strip().strip("\"'") if nm else skill_md.parent.name
-    dm = re.search(r"^description:(.*?)(?=^[a-zA-Z0-9_-]+:|\Z)", block, re.S | re.M)
-    desc = ""
-    if dm:
-        cleaned = []
-        for ln in dm.group(1).splitlines():
-            s = ln.strip()
-            if not s or s.startswith("#") or s in (">", ">-", "|", "|-", ">+", "|+"):
-                continue
-            cleaned.append(s)
-        desc = " ".join(cleaned).strip().strip("\"'")
-    return name, desc
+    header = kit_io.read_frontmatter(skill_md.read_text(encoding="utf-8-sig", errors="replace")) or {}
+    return header.get("name") or skill_md.parent.name, header.get("description") or ""
 
 
 def _store_fingerprint(store: Path) -> List[List[object]]:
@@ -126,21 +106,6 @@ def _store_fingerprint(store: Path) -> List[List[object]]:
         st = sm.stat()
         fp.append([entry.name, st.st_mtime_ns, st.st_size])
     return fp
-
-
-def _atomic_write(idx_path: Path, payload: Dict[str, object]) -> None:
-    idx_path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(idx_path.parent), prefix=".tmp-idx-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-        os.replace(tmp_name, idx_path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
 
 
 def _idf(n_docs: int, doc_freq: float) -> float:
@@ -182,7 +147,7 @@ def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
         "docs": docs,
     }
     try:
-        _atomic_write(paths.match_index_path(), idx)
+        kit_io.atomic_write_text(paths.match_index_path(), json.dumps(idx, ensure_ascii=False, indent=2) + "\n")
     except OSError:
         # The saved index is only a cache: a query still answers when it cannot be written.
         if strict:

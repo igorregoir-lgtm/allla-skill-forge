@@ -119,7 +119,9 @@ class SkillForgeKitTests(KitEnvCase):
             ["bash", str(KIT_ROOT / "install.sh")],
             env=self.env, capture_output=True, text=True, check=False,
         )
-        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        # The collision fails the install (RF-34, exit 2), and everything else still ran.
+        self.assertEqual(live.returncode, 2, live.stdout + live.stderr)
+        self.assertIn("collisions remain", live.stderr)
         self.assertTrue((self.data / "SKILL-LOG.md").is_file())
         self.assertEqual((self.data / "root").read_text(encoding="utf-8").strip(), str(KIT_ROOT))
         self.assertFalse(local_collision.is_symlink())

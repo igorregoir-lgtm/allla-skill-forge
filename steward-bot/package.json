@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Team steward bot for Skill-Forge Kit (@grok/agent-sdk): weekly stocktake, PR review, Slack digest, and approval-gated consolidation PRs.",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",

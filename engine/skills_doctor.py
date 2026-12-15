@@ -13,11 +13,11 @@ from typing import List, Optional
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kit_io  # noqa: E402
 import paths  # noqa: E402
 import session_learning  # noqa: E402
 import skills_link  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_OK, EXIT_REFUSED  # noqa: E402
-from skill_match import FM_RE  # noqa: E402
 
 # Same limit the steward bot flags (steward-bot/bot/tools/run_stocktake_audit.ts); a test keeps them equal.
 MAX_RECOMMENDED_LINES = 450
@@ -39,16 +39,6 @@ CLI_SKIP = frozenset({
     "test", "pytest", "vitest", "jest", "eslint", "tsc", "swift", "xcodebuild",
     "from", "import", "const", "let", "var", "return", "class", "def", "print",
 })
-
-
-def _clean_yaml_description(raw_block: str) -> str:
-    lines: List[str] = []
-    for ln in raw_block.splitlines():
-        s = ln.strip()
-        if not s or s.startswith("#") or s in (">", ">-", "|", "|-", ">+", "|+"):
-            continue
-        lines.append(s)
-    return " ".join(lines).strip().strip("\"'")
 
 
 def external_clis(raw: str) -> collections.Counter:
@@ -105,21 +95,17 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
                 "%s: SKILL.md has %d lines (>= %d); move detail into references/"
                 % (name, line_count, MAX_RECOMMENDED_LINES)
             )
-        m = FM_RE.match(raw)
-        if not m:
+        header = kit_io.read_frontmatter(raw)
+        if header is None:
             errors.append("%s: missing YAML frontmatter" % name)
         else:
-            block = m.group(1)
-            fn = re.search(r"^name:[ \t]*(.+)$", block, re.M)
-            if not fn or fn.group(1).strip().strip("\"'") != name:
+            if header["name"] != name:
                 errors.append("%s: frontmatter name mismatch" % name)
-            dm = re.search(r"^description:(.*?)(?=^[a-zA-Z0-9_-]+:|\Z)", block, re.S | re.M)
-            if not dm:
+            desc = header["description"]
+            if desc is None:
                 errors.append("%s: missing description" % name)
-            else:
-                desc = _clean_yaml_description(dm.group(1))
-                if len(desc) < 40:
-                    errors.append("%s: description too short (%d chars < 40)" % (name, len(desc)))
+            elif len(desc) < 40:
+                errors.append("%s: description too short (%d chars < 40)" % (name, len(desc)))
 
         for ref in sorted(set(LOCAL_SCRIPT_RE.findall(raw))):
             if ".." in Path(ref).parts:
