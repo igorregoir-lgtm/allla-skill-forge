@@ -33,6 +33,9 @@ class OneCopy(unittest.TestCase):
         self.assertEqual(_engine_files_matching(r"fcntl\.flock\("), ["kit_io.py"])
         self.assertEqual(_engine_files_matching(r"msvcrt\.locking\("), ["kit_io.py"])
 
+    def test_reading_a_link_lives_in_io_only(self):
+        self.assertEqual(_engine_files_matching(r"os\.readlink\("), ["kit_io.py"])
+
     def test_the_atomic_write_lives_in_io_only(self):
         self.assertEqual(_engine_files_matching(r"tempfile\.mkstemp\("), ["kit_io.py"])
 
@@ -93,6 +96,41 @@ class ExclusiveLock(unittest.TestCase):
                 self.assertFalse(marker.exists(), "the second process entered a held lock")
             self.assertEqual(child.wait(timeout=20), 0)
             self.assertEqual(marker.read_text(), "in")
+
+    @unittest.skipUnless(sys.platform == "win32", "only msvcrt gives up: LK_LOCK stops after ten 1 s retries")
+    def test_on_windows_the_wait_outlasts_the_ten_second_retry_limit(self):
+        with tempfile.TemporaryDirectory(prefix="skill-forge-lock-") as tmp:
+            lock = Path(tmp) / ".lock"
+            marker = Path(tmp) / "marker"
+            probe = (
+                "import sys; sys.path.insert(0, %r); import kit_io, pathlib; "
+                "lock = pathlib.Path(%r); marker = pathlib.Path(%r)\n"
+                "with kit_io.exclusive_lock(lock):\n    marker.write_text('in')\n"
+            ) % (str(ENGINE), str(lock), str(marker))
+            with kit_io.exclusive_lock(lock):
+                child = subprocess.Popen([sys.executable, "-c", probe])
+                time.sleep(12.0)
+                self.assertFalse(marker.exists(), "the second process entered a held lock")
+            self.assertEqual(child.wait(timeout=30), 0, "the waiting process gave up instead of waiting")
+            self.assertEqual(marker.read_text(), "in")
+
+
+class ReadLink(unittest.TestCase):
+    """What os.readlink returns on Windows, simulated so every platform checks the conversion."""
+
+    def target_of(self, raw: str) -> str:
+        with mock.patch.object(kit_io.os, "readlink", return_value=raw):
+            return kit_io.read_link(Path("link"))
+
+    def test_an_extended_windows_path_loses_its_prefix(self):
+        self.assertEqual(self.target_of("\\\\?\\D:\\kit\\skills\\skill-end"),
+                         "D:\\kit\\skills\\skill-end")
+
+    def test_an_extended_share_path_becomes_a_share_path(self):
+        self.assertEqual(self.target_of("\\\\?\\UNC\\server\\kit\\skills"), "\\\\server\\kit\\skills")
+
+    def test_a_posix_target_is_returned_as_is(self):
+        self.assertEqual(self.target_of("/srv/kit/skills/skill-end"), "/srv/kit/skills/skill-end")
 
 
 class Frontmatter(unittest.TestCase):

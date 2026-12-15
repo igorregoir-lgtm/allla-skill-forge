@@ -425,6 +425,17 @@ MUTANTS: List[Mutant] = [
     Mutant("D4", "the two READMEs drift apart", "README.pt-BR.md",
            "## Dados e provedores\n", "**Dados e provedores**\n",
            ["test_claims.Documentation"]),
+    # Line endings converted by git (core.autocrlf, the Git for Windows default), found by the
+    # Windows CI job.
+    Mutant("W1", "separar compares the raw blob with the working tree", "engine/separar.py",
+           '_git(repo, "cat-file", "--filters", "HEAD:" + git_path)', '_git(repo, "show", head_blob)',
+           ["test_defect_guards.SepararGuards"]),
+    Mutant("W2", "separar stages its text without git's conversion", "engine/separar.py",
+           '"--stdin", "--path=" + git_path,', '"--stdin",',
+           ["test_defect_guards.SepararGuards"]),
+    Mutant("W3", "a Windows link target keeps its \\\\?\\ prefix", "engine/kit_io.py",
+           'return target[len("\\\\\\\\?\\\\"):]', "return target",
+           ["test_single_source.ReadLink"]),
     # Security floor held by `overrides` in the bot's package.json (1.6.3).
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",

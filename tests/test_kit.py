@@ -10,7 +10,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from kit_env import KIT_ROOT, KitEnvCase
+from kit_env import BASH, KIT_ROOT, KitEnvCase
 
 HOME_LEAK_RE = re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+")
 
@@ -88,7 +88,7 @@ class SkillForgeKitTests(KitEnvCase):
     def test_install_collision_visibility_symlinked_store_and_remove(self):
         # Missing --store value must fail loudly with exit 2
         bad_arg = subprocess.run(
-            ["bash", str(KIT_ROOT / "install.sh"), "--store"],
+            [BASH, str(KIT_ROOT / "install.sh"), "--store"],
             env=self.env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(bad_arg.returncode, 2)
@@ -107,7 +107,7 @@ class SkillForgeKitTests(KitEnvCase):
         (self.home / ".grok/skills").write_text("not a dir", encoding="utf-8")
 
         dry = subprocess.run(
-            ["bash", str(KIT_ROOT / "install.sh"), "--dry-run"],
+            [BASH, str(KIT_ROOT / "install.sh"), "--dry-run"],
             env=self.env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
@@ -116,14 +116,16 @@ class SkillForgeKitTests(KitEnvCase):
         (self.home / ".grok/skills").unlink()
 
         live = subprocess.run(
-            ["bash", str(KIT_ROOT / "install.sh")],
+            [BASH, str(KIT_ROOT / "install.sh")],
             env=self.env, capture_output=True, text=True, check=False,
         )
         # The collision fails the install (RF-34, exit 2), and everything else still ran.
         self.assertEqual(live.returncode, 2, live.stdout + live.stderr)
         self.assertIn("collisions remain", live.stderr)
         self.assertTrue((self.data / "SKILL-LOG.md").is_file())
-        self.assertEqual((self.data / "root").read_text(encoding="utf-8").strip(), str(KIT_ROOT))
+        recorded = (self.data / "root").read_text(encoding="utf-8").strip()
+        # The same folder, in a form the platform's own programs open (not Git Bash's /d/... on Windows).
+        self.assertTrue(os.path.samefile(recorded, str(KIT_ROOT)), recorded)
         self.assertFalse(local_collision.is_symlink())
         self.assertTrue((self.home / ".gemini/config/skills/skill-stocktake").is_symlink())
 
@@ -158,7 +160,7 @@ class SkillForgeKitTests(KitEnvCase):
         self.assertIn("4 skills (0 errors, 0 warnings)", doc.stdout)
 
         rem = subprocess.run(
-            ["bash", str(KIT_ROOT / "install.sh"), "--remove"],
+            [BASH, str(KIT_ROOT / "install.sh"), "--remove"],
             env=self.env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(rem.returncode, 0, rem.stdout + rem.stderr)
@@ -334,6 +336,9 @@ class SkillForgeKitTests(KitEnvCase):
         subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
         subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+        # The blob itself holds CRLF here; Git for Windows converts by default (core.autocrlf=true),
+        # which test_defect_guards.SepararGuards covers.
+        subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], check=True)
         log = repo / "SKILL-LOG.md"
         log.write_bytes(b"# Log\r\n| base |\r\n")
         subprocess.run(["git", "-C", str(repo), "add", "SKILL-LOG.md"], check=True)

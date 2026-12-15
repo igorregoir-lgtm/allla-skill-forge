@@ -6,7 +6,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from kit_env import KIT_ROOT, KitEnvCase
+import sys
+
+from kit_env import BASH, KIT_ROOT, KitEnvCase
+
+sys.path.insert(0, str(KIT_ROOT / "engine"))
+import kit_io  # noqa: E402  (read_link: os.readlink adds \\?\ on Windows)
 
 EXIT_REFUSED = 2
 TOOL_DIRS = (".claude/skills", ".codex/skills", ".gemini/config/skills")
@@ -27,7 +32,7 @@ class MovedStore(KitEnvCase):
         for rel in TOOL_DIRS:
             for name in self.skills:
                 link = self.home / rel / name
-                out["%s/%s" % (rel, name)] = os.readlink(str(link)) if link.is_symlink() else None
+                out["%s/%s" % (rel, name)] = kit_io.read_link(link) if link.is_symlink() else None
         return out
 
     def move_a_to_b(self) -> Path:
@@ -73,7 +78,7 @@ class MovedStore(KitEnvCase):
         os.symlink(str(elsewhere), str(mine))
         res = self.link(self.store_a)
         self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
-        self.assertEqual(os.readlink(str(mine)), str(elsewhere))
+        self.assertEqual(kit_io.read_link(mine), str(elsewhere))
 
     def test_an_unreadable_record_is_reported_and_nothing_is_relinked(self):
         store_b = self.move_a_to_b()
@@ -135,7 +140,7 @@ class InstallCollisions(KitEnvCase):
     def test_a_dry_run_reports_collisions_without_failing(self):
         own = self.home / ".claude" / "skills" / "skill-end"
         own.mkdir(parents=True)
-        res = subprocess.run(["bash", str(KIT_ROOT / "install.sh"), "--dry-run"], env=self.env,
+        res = subprocess.run([BASH, str(KIT_ROOT / "install.sh"), "--dry-run"], env=self.env,
                              capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("COLLISIONS", res.stdout)

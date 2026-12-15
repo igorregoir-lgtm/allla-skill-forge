@@ -54,7 +54,11 @@ echo "    data : $DATA_DIR"
 
 if [ "$DRY" -eq 0 ]; then
   mkdir -p "$DATA_DIR/state/proposals"
-  printf '%s\n' "$KIT_ROOT" > "$DATA_DIR/root"
+  # Git Bash on Windows names this folder /d/...; native Windows programs read the file too, so it
+  # gets the form both understand (D:/...). Without cygpath (macOS, Linux) the path is already native.
+  ROOT_RECORD="$KIT_ROOT"
+  if command -v cygpath >/dev/null 2>&1; then ROOT_RECORD="$(cygpath -m "$KIT_ROOT")"; fi
+  printf '%s\n' "$ROOT_RECORD" > "$DATA_DIR/root"
   if [ ! -f "$DATA_DIR/SKILL-LOG.md" ]; then
     cat > "$DATA_DIR/SKILL-LOG.md" <<'LOGEOF'
 # SKILL-LOG

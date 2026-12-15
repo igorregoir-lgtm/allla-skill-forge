@@ -6,7 +6,6 @@ Each test below is named for the behaviour it pins, and tools/mutants.py lists t
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
@@ -17,6 +16,29 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from kit_env import KIT_ROOT, KitEnvCase
+
+try:
+    import fcntl
+except ImportError:  # Windows: the engine locks the first byte with msvcrt instead
+    fcntl = None
+    import msvcrt
+
+
+def _hold(fh) -> None:
+    """Takes the lock the way the engine does on this platform, without going through it."""
+    if fcntl is not None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    else:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def _release(fh) -> None:
+    if fcntl is not None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    else:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _skill(store: Path, folder: str, description: str, name: str = "") -> None:
@@ -102,7 +124,7 @@ class TelemetryLock(KitEnvCase):
         state.mkdir(parents=True)
         used = state / "skills-used.jsonl"
         with open(state / ".lock", "a+b") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            _hold(held)
             hook = subprocess.Popen(
                 [sys.executable, str(KIT_ROOT / "engine" / "session_learning.py"), "--cc-skill"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env,
@@ -111,7 +133,7 @@ class TelemetryLock(KitEnvCase):
             hook.stdin.close()
             time.sleep(1.5)  # far longer than the hook needs when nothing blocks it
             self.assertFalse(used.exists() and used.read_text(encoding="utf-8").strip(), "wrote under a held lock")
-            fcntl.flock(held.fileno(), fcntl.LOCK_UN)
+            _release(held)
         self.assertEqual(hook.wait(timeout=20), 0, hook.stderr.read().decode())
         hook.stdout.close()
         hook.stderr.close()

@@ -24,7 +24,7 @@ def _points_into(link_path: Path, store_real: str, expected_name: Optional[str] 
     if not link_path.is_symlink():
         return False
     try:
-        raw_target = os.readlink(str(link_path))
+        raw_target = kit_io.read_link(link_path)
     except OSError:
         return False
     if os.path.isabs(raw_target):

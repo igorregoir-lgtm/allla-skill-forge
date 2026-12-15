@@ -8,6 +8,7 @@ first named it: _io is a module built into Python, and the import would never re
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import re
 import tempfile
@@ -23,6 +24,9 @@ try:
     import msvcrt
 except ImportError:
     msvcrt = None  # type: ignore[assignment]
+
+# What msvcrt.locking raises when LK_LOCK runs out of retries (Windows names it EDEADLOCK).
+_EDEADLOCK = getattr(errno, "EDEADLOCK", errno.EDEADLK)
 
 # [ \t] and not \s: \s also matches line breaks, and then a file of blank lines is retried from
 # every position. The steward bot reads files written by strangers, so that is a way to stall it.
@@ -45,8 +49,16 @@ def exclusive_lock(lock_path: Path) -> Iterator[None]:
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         elif msvcrt is not None:
-            fh.seek(0)
-            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            while True:
+                # LK_LOCK gives up with EDEADLOCK after ten one-second retries; flock waits for as
+                # long as the holder needs, so ask again until the lock is ours.
+                fh.seek(0)
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno != _EDEADLOCK:
+                        raise
             try:
                 yield
             finally:
@@ -54,6 +66,18 @@ def exclusive_lock(lock_path: Path) -> Iterator[None]:
                 msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             yield
+
+
+def read_link(link: Path) -> str:
+    r"""The target a symlink names, as a plain path. Windows hands it back as an extended path
+    (\\?\C:\..., or \\?\UNC\server\... for a share), a form no other path the engine builds
+    carries, so a link of this store would never compare equal to the store."""
+    target = os.readlink(str(link))
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[len("\\\\?\\UNC\\"):]
+    if target.startswith("\\\\?\\"):
+        return target[len("\\\\?\\"):]
+    return target
 
 
 def atomic_write_text(target: Path, text: str) -> None:

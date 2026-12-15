@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,22 @@ import unittest
 from pathlib import Path
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _find_bash() -> str:
+    """Git's bash on Windows. A plain "bash" there is often WSL's launcher in System32, which
+    answers in UTF-16 that no Linux distribution is installed and never runs install.sh."""
+    if os.name != "nt":
+        return "bash"
+    git = shutil.which("git")
+    if git:
+        for candidate in (Path(git).parent / "bash.exe", Path(git).parent.parent / "bin" / "bash.exe"):
+            if candidate.is_file():
+                return str(candidate)
+    return "bash"
+
+
+BASH = _find_bash()
 
 
 class KitEnvCase(unittest.TestCase):
@@ -25,6 +42,8 @@ class KitEnvCase(unittest.TestCase):
             (self.home / rel).mkdir(parents=True, exist_ok=True)
         self.env = dict(os.environ)
         self.env["HOME"] = str(self.home)
+        # Python reads the home folder from USERPROFILE on Windows and ignores HOME there.
+        self.env["USERPROFILE"] = str(self.home)
         self.env["SKILLFORGE_ROOT"] = str(KIT_ROOT)
         self.env["SKILLFORGE_DATA"] = str(self.data)
         self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")
@@ -62,7 +81,7 @@ class KitEnvCase(unittest.TestCase):
 
     def run_install(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["bash", str(KIT_ROOT / "install.sh")] + list(args),
+            [BASH, str(KIT_ROOT / "install.sh")] + list(args),
             env=self.env,
             capture_output=True,
             text=True,
