@@ -2,7 +2,7 @@
   "name": "allla-skill-forge",
   "displayName": "allla Skill-Forge",
   "description": "Upgrade your agent skills automatically, every session. Skill-Forge catches where a skill failed, drafts the fix and applies it only with your yes. Zero-dependency engine for Antigravity, Claude Code, Codex, Cursor, Grok CLI and Hermes.",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "logo": "assets/allla-skill-forge-light.png",
   "author": "allla.ai",
   "homepage": "https://github.com/igorregoir-lgtm/allla-skill-forge",
