@@ -19,6 +19,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_apply  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
@@ -59,7 +60,7 @@ TASK_REVIEW = (
     "Check --pending --json with Skill-Forge's engine/session_learning.py to avoid duplicates. "
     "Consult --work-context for the project graph, repository and relevant sessions. Explain the change in "
     "plain language and what a real task gains. Challenge the idea, using a second agent when available. "
-    "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
+    "Prepare the exact edit using --instruction or --change-from for automatic checks and application after human approval. Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
     "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
     "Omit private details. Never approve or edit skills during review."
 )
@@ -308,7 +309,7 @@ def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
 
 
 def _has_advice(prop: dict) -> bool:
-    return any(k in prop for k in ("review", "context", "advice"))
+    return any(k in prop for k in ("review", "context", "advice", "change", "application"))
 
 
 def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
@@ -327,6 +328,9 @@ def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
     if _has_advice(prop):
         details = {k: prop[k] for k in ("context", "review", "advice") if k in prop}
         state["review_sha"] = hashlib.sha256(ledger.canon(details)).hexdigest()
+    for key in ("change", "application"):
+        if key in prop:
+            state[key + "_sha"] = hashlib.sha256(ledger.canon({key: prop[key]})).hexdigest()
     return state
 
 
@@ -346,9 +350,12 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
             problems.append("ledger event %d (%s) names proposal %s, which it never created" % (number, event, slug))
         elif event in ("accepted", "rejected"):
             states[slug].update(status=event, decided_by=body.get("by", ""), decision_reason=body.get("reason", ""))
-        elif event == "applied":
-            states[slug]["applied"] = True
-            applied.append(str(slug))
+        elif event in ("applied", "application_failed"):
+            if "change_sha" in states[slug]:
+                states[slug]["application_sha"] = body.get("application_sha", "")
+            if event == "applied":
+                states[slug]["applied"] = True
+                applied.append(str(slug))
         else:
             problems.append("ledger event %d has an unknown kind %r" % (number, event))
     return states, applied, problems
@@ -397,7 +404,7 @@ def _review_refusal(prop: dict) -> str:
     return ""
 
 
-def _skill_log_names(slug: str) -> Tuple[Optional[bool], str]:
+def _skill_log_names(slug: str, log_sha: str = "") -> Tuple[Optional[bool], str]:
     """Whether SKILL-LOG.md names the proposal (None when the log cannot be read), and why not."""
     log = paths.skill_log_path()
     try:
@@ -406,6 +413,10 @@ def _skill_log_names(slug: str) -> Tuple[Optional[bool], str]:
         return None, "SKILL-LOG.md not found at %s" % log
     except (OSError, UnicodeDecodeError) as exc:
         return None, "SKILL-LOG.md cannot be read (%s)" % exc.__class__.__name__
+    if log_sha:
+        matches = sum(auto_apply.digest((line + "\n").encode()) == log_sha for line in text.splitlines())
+        if matches != 1:
+            return False, "proposal %s must have exactly one matching row in SKILL-LOG.md" % slug
     # A whole slug only: "...-x" must not count as logged because "...-x-2" is.
     if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), text):
         return True, ""
@@ -441,8 +452,10 @@ def verify_chain() -> Tuple[List[str], int, int]:
             problems.extend(_queue_problems(items, unreadable, states))
     problems += ["proposal file %s cannot be read as a proposal" % name for name in unreadable]
     if events:
+        expected = {item["slug"]: item["application"].get("log_sha", "") for item in items
+                    if isinstance(item.get("application"), dict)}
         for slug in applied:
-            logged, why = _skill_log_names(slug)
+            logged, why = _skill_log_names(slug, expected.get(slug, ""))
             if not logged:
                 problems.append(why)
                 if logged is None:
@@ -592,6 +605,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
         return EXIT_REFUSED
     proposal = {"kind": args.kind, "skill": args.skill, "title": args.title, "text": body}
     try:
+        if args.instruction is not None or args.change_from is not None:
+            proposal["change"] = auto_apply.prepare(args.skill, args.kind, args.instruction, args.change_from)
         details = _proposal_details(args, proposal)
         if args.review_packet:
             print(json.dumps(details, ensure_ascii=False, indent=2))
@@ -599,7 +614,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
     except OSError as exc:
         print(f"Cannot read review input ({type(exc).__name__})", file=sys.stderr)
         return EXIT_ERROR
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         print(f"Review refused. {exc}", file=sys.stderr)
         return EXIT_REFUSED
     with _state_lock():
@@ -693,8 +708,72 @@ def cmd_decide(args: argparse.Namespace) -> int:
             "event": args.decision, "slug": slug, "ts": now, "by": by, "via": via, "reason": reason,
         })
         _atomic_write_json(fpath, prop)
-    print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
+        print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
+        if args.decision == "accepted" and "change" in prop:
+            return _apply_accepted(fpath, prop)
+        if args.decision == "accepted":
+            print("No file edit attached. The active agent should implement, test and record this decision now.")
     return 0
+
+
+def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: bool) -> None:
+    event = "applied" if success else "application_failed"
+    updated = dict(prop, application=report)
+    if success:
+        updated.update(applied=True, applied_at=now, applied_note="Checked and applied automatically")
+    updated["history"] = prop.get("history", []) + [{"ts": now, "event": event, **report}]
+    body = {"event": event, "slug": prop["slug"], "ts": now,
+            "application_sha": _projection(updated)["application_sha"]}
+    if not success:
+        body["error"] = report["error"]
+    else:
+        body.update(report)
+    # The queue lock hides the intermediate projection. A failed write can still undo the edit.
+    _atomic_write_json(fpath, updated)
+    try:
+        ledger.append(paths.ledger_path(), body)
+    except (OSError, ledger.LedgerError):
+        _atomic_write_json(fpath, prop)
+        raise
+
+
+def _apply_accepted(fpath: Path, prop: dict) -> int:
+    if (prop["status"] != "accepted" or prop.get("applied") or "change" not in prop
+            or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
+        print("Expected an accepted, unapplied edit with a named decision", file=sys.stderr)
+        return EXIT_REFUSED
+    now = _now_iso()
+    try:
+        with auto_apply.apply(prop, now) as report:
+            _record_attempt(fpath, prop, now, report, True)
+    except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
+        reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
+                  else "restoration incomplete, inspect files" if "restoration incomplete" in str(exc)
+                  else type(exc).__name__)
+        print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
+              file=sys.stderr)
+        try:
+            _record_attempt(fpath, prop, now, {"error": reason}, False)
+        except (OSError, ledger.LedgerError):
+            print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
+            return EXIT_ERROR
+        return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
+    print("Checked and applied %s. Recorded in SKILL-LOG.md." % prop["slug"])
+    return 0
+
+
+def cmd_retry(slug: str) -> int:
+    with _state_lock():
+        states, _, problems = _ledger_view(start=False)
+        if problems:
+            return _refuse_on_ledger(problems, "--retry")
+        prop = _find_single_proposal(slug)
+        if prop is None:
+            return EXIT_ERROR
+        refusal = _ledger_refusal(prop, states)
+        if refusal:
+            return _refuse_on_ledger([refusal], "--retry")
+        return _apply_accepted(Path(prop.pop("_file")), prop)
 
 
 def cmd_applied(args: argparse.Namespace) -> int:
@@ -720,6 +799,9 @@ def cmd_applied(args: argparse.Namespace) -> int:
                 % (prop.get("slug", args.slug), prop.get("status")),
                 file=sys.stderr,
             )
+            return EXIT_REFUSED
+        if "change" in prop:
+            print("Use --retry for reviewed file changes. Manual completion is unavailable.", file=sys.stderr)
             return EXIT_REFUSED
         logged, why = _skill_log_names(str(prop.get("slug")))
         if not logged:
@@ -797,6 +879,9 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "title": str(p.get("title") or ""),
                 "status": str(p.get("status") or "pending"),
                 "decided_by": str(p.get("decided_by") or ""),
+                **({"automatic": True} if "change" in p else {}),
+                **({"application_error": p["application"]["error"]}
+                   if "error" in p.get("application", {}) else {}),
             }
             for p in pending + accepted_unapplied
         ],
@@ -1104,6 +1189,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--show", metavar="SLUG", help="Show one proposal and its local review")
     sub.add_argument("--decide", metavar="SLUG")
     sub.add_argument("--applied", metavar="SLUG")
+    sub.add_argument("--retry", metavar="SLUG", help="Retry the original, already accepted change")
     sub.add_argument("--pending", action="store_true")
     sub.add_argument("--observe", action="store_true")
     sub.add_argument("--evidence", action="store_true")
@@ -1124,6 +1210,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--title", default="")
     p.add_argument("--text", default="")
     p.add_argument("--text-from", default="")
+    edits = p.add_mutually_exclusive_group()
+    edits.add_argument("--instruction", help="Exact new paragraph to append to SKILL.md upon approval")
+    edits.add_argument("--change-from", metavar="FILE", help="JSON containing the proposed files and their full text")
     p.add_argument("--repository", action="append", default=[], metavar="PATH", help="Project to consult (repeatable)")
     p.add_argument("--graph", action="append", default=[], metavar="FILE", help="Local project graph (repeatable)")
     p.add_argument("--language", choices=("en", "pt-BR"), default="")
@@ -1141,6 +1230,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--json", action="store_true", dest="as_json")
     args = p.parse_args(argv)
 
+    if (args.instruction is not None or args.change_from is not None) and not (args.propose or args.review_packet):
+        p.error("attach the change before the decision using --propose or --review-packet")
+    if args.retry is not None:
+        return cmd_retry(args.retry)
     if args.work_context:
         print(json.dumps(_work_context(args), ensure_ascii=False, indent=2))
         return 0

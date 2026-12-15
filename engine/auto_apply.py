@@ -1,0 +1,269 @@
+"""Apply reviewed file contents. No proposal can supply a command to run."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+import stat
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+import kit_io
+import ledger
+import paths
+
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+FILE = re.compile(r"SKILL\.md|(?:scripts/[a-zA-Z0-9_-]+\.py|references/[a-zA-Z0-9_-]+\.md|evals/[a-zA-Z0-9_-]+\.json)")
+DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
+LIMIT = 1024 * 1024
+
+
+def digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _store_id() -> str:
+    return digest(os.fsencode(os.path.normcase(str(paths.store_dir()))))
+
+
+def _regular(path: Path, *, directory=False) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (getattr(info, "st_file_attributes", 0) & 0x400 or
+            not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode) or
+            (not directory and info.st_nlink != 1)):
+        raise ValueError("unsafe link or file type")
+    return True
+
+
+def _snapshot(folder: Path, rel: str) -> Optional[bytes]:
+    target = folder / rel
+    _regular(folder, directory=True)
+    _regular(target.parent, directory=True)
+    if not _regular(target):
+        return None
+    if target.stat().st_size > LIMIT:
+        raise ValueError("file too large")
+    raw = target.read_bytes()
+    raw.decode("utf-8")
+    return raw
+
+
+def _folder(name: str, kind: str) -> Path:
+    if kind not in ("improve", "new") or not NAME.fullmatch(name) or DEVICE.fullmatch(name):
+        raise ValueError("expected a single skill name and an improvement or new skill")
+    folder = paths.store_dir() / name
+    exists = _regular(folder, directory=True)
+    if kind == "new" and exists:
+        raise ValueError("new skill directory already exists")
+    if kind == "improve" and (not exists or _snapshot(folder, "SKILL.md") is None):
+        raise ValueError("skill missing from the selected store")
+    return folder
+
+
+def _validate_files(files: dict) -> None:
+    if not isinstance(files, dict) or not 1 <= len(files) <= 32:
+        raise ValueError("expected 1 to 32 files")
+    if len(set(k.lower() for k in files)) != len(files):
+        raise ValueError("duplicate target names")
+    for rel, text in files.items():
+        if not FILE.fullmatch(rel) or DEVICE.fullmatch(Path(rel).stem):
+            raise ValueError("file outside the allowed skill paths")
+        if not isinstance(text, str) or not text.strip() or "\0" in text:
+            raise ValueError("expected nonempty UTF-8 file contents")
+    if len(ledger.canon(files)) > LIMIT:
+        raise ValueError("change too large")
+
+
+def prepare(name: str, kind: str, instruction: Optional[str], source: Optional[str]) -> dict:
+    folder = _folder(name, kind)
+    if instruction is not None:
+        if kind != "improve" or not instruction.strip():
+            raise ValueError("provide a nonempty instruction for an existing skill")
+        files = {"SKILL.md": instruction.strip()}
+    else:
+        source_path = Path(source)
+        if not _regular(source_path) or source_path.stat().st_size > LIMIT:
+            raise ValueError("expected a regular change file up to 1 MiB")
+        spec = ledger.loads(source_path.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict) or set(spec) != {"files"}:
+            raise ValueError("expected a JSON object containing only files")
+        files = spec["files"]
+    _validate_files(files)
+    if kind == "new" and "SKILL.md" not in files:
+        raise ValueError("new skills require SKILL.md")
+    base = {}
+    for rel in sorted(set(files) | {"SKILL.md"}):
+        data = _snapshot(folder, rel)
+        base[rel] = None if data is None else digest(data)
+    return {"store": _store_id(), "base": base, "files": files,
+            "mode": "append" if instruction is not None else "replace"}
+
+
+def _check(folder: Path, contents: dict) -> list:
+    # Run the same structural tests before publication and after rereading the installed files.
+    import skills_doctor
+
+    checks = ["name", "description", "length", "script references", "file contents"]
+    with tempfile.TemporaryDirectory(prefix="skill-forge-check-") as tmp:
+        sample = Path(tmp) / folder.name
+        sample.mkdir()
+        for rel, data in contents.items():
+            target = sample / rel
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(data)
+            if rel.endswith(".py"):
+                try:
+                    compile(data.decode("utf-8"), rel, "exec", dont_inherit=True)
+                except (ValueError, SyntaxError, OverflowError) as exc:
+                    raise ValueError("Python syntax check failed in " + rel) from exc
+                checks.append("syntax " + rel)
+            elif rel.endswith(".json"):
+                try:
+                    ledger.loads(data.decode("utf-8"))
+                except ValueError as exc:
+                    raise ValueError("JSON check failed in " + rel) from exc
+                checks.append("JSON " + rel)
+        raw = contents["SKILL.md"].decode("utf-8-sig")
+        if len(raw.splitlines()) >= skills_doctor.MAX_RECOMMENDED_LINES:
+            raise ValueError("move detail into references before applying")
+        # Resolve existing dependencies in the actual skill without copying or executing its scripts.
+        known = {sample / k for k in contents}
+        for ref in skills_doctor.LOCAL_SCRIPT_RE.findall(raw):
+            if ".." in Path(ref).parts or Path(ref).as_posix() != ref or len(Path(ref).parts) < 2:
+                raise ValueError("unsafe script reference")
+            if ref not in contents:
+                parent = folder
+                for segment in Path(ref).parts[:-1]:
+                    parent = parent / segment
+                    _regular(parent, directory=True)
+                if not _regular(folder / ref):
+                    raise ValueError("missing bundled script")
+                known.add(sample / ref)
+        errors, _, missing = skills_doctor.inspect_skills([sample], report_files=known)
+        if errors or missing:
+            raise ValueError("skill validation failed: " + (errors or missing)[0])
+        header = kit_io.read_frontmatter(raw)
+        if len(header["description"]) > 1024:
+            raise ValueError("description too long")
+    return checks
+
+
+def _result(plan: dict, before: dict) -> dict:
+    result = dict(before)
+    if plan["mode"] == "append":
+        raw = before["SKILL.md"]
+        line = plan["files"]["SKILL.md"].encode()
+        if line in raw:
+            raise ValueError("instruction already present")
+        newline = b"\r\n" if b"\r\n" in raw else b"\n"
+        result["SKILL.md"] = (raw + (newline if raw.endswith(b"\n") else newline * 2)
+                              + line.replace(b"\r\n", b"\n").replace(b"\n", newline) + newline)
+    elif plan["mode"] == "replace":
+        result.update({k: v.encode() for k, v in plan["files"].items()})
+    else:
+        raise ValueError("unknown application mode")
+    if before == result:
+        raise ValueError("no change to apply")
+    return result
+
+
+def _write(path: Path, data: bytes, mode: int) -> None:
+    kit_io.atomic_write_text(path, data.decode("utf-8"), newline="", mode=mode)
+
+
+def _mode(file: Path) -> int:
+    return file.stat().st_mode if file.exists() else 0o600
+
+
+def _log_path(folder: Path) -> Path:
+    log = paths.skill_log_path()
+    if log.name.lower() == "skill.md" or folder in log.parents or paths.state_dir() in log.parents:
+        raise ValueError("change log overlaps the skill or queue")
+    override = os.environ.get("SKILLFORGE_LOG")
+    if override and Path(override).expanduser().is_symlink():
+        raise ValueError("linked change log")
+    _regular(log)
+    return log
+
+
+@contextlib.contextmanager
+def apply(proposal: dict, now: str):
+    """Caller holds the queue lock. Keep originals until the application event is durable."""
+    plan = proposal["change"]
+    if plan["store"] != _store_id():
+        raise ValueError("target store changed since proposal")
+    folder = _folder(proposal["skill"], proposal["kind"])
+    _validate_files(plan["files"])
+    before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
+    if {k: None if v is None else digest(v) for k, v in before.items()} != plan["base"]:
+        raise ValueError("target changed since proposal")
+    candidate = _result(plan, before)
+    _check(folder, candidate)
+    changed = {k: v for k, v in candidate.items() if v != before[k]}
+    log = _log_path(folder)
+    with kit_io.exclusive_lock(log.with_name(log.name + ".lock")):
+        prior = log.read_bytes() if _regular(log) else None
+        log_mode = _mode(log)
+        previous = (prior or b"").decode("utf-8")
+        if not previous:
+            previous = "# SKILL-LOG\n\n| Date | Skill | Kind | Reason | Summary |\n|---|---|---|---|---|\n"
+        slug = proposal["slug"]
+        if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), previous):
+            raise ValueError("proposal already in change log")
+        row = "| %s | %s | %s | %s | %s |\n" % (
+            now[:10], folder.name, proposal["kind"], slug, "Validated " + ", ".join(sorted(changed)))
+        updated = (previous + ("" if previous.endswith("\n") else "\n") + row).encode()
+        originals = {}
+        created = []
+        try:
+            # The lock serializes engine writes. Recheck for an editor outside this process.
+            if not folder.exists():
+                folder.mkdir(mode=0o700)
+                created.append(folder)
+            for rel in sorted(changed, key=lambda n: n == "SKILL.md"):
+                target = folder / rel
+                if _snapshot(folder, rel) != before[rel]:
+                    raise ValueError("target changed during checks")
+                if not target.parent.exists():
+                    target.parent.mkdir(mode=0o700)
+                    created.append(target.parent)
+                mode = _mode(target)
+                _write(target, changed[rel], mode)
+                originals[target] = before[rel], mode, changed[rel]
+            actual = {k: _snapshot(folder, k) for k in candidate}
+            if actual != candidate:
+                raise ValueError("installed content differs from the proposal")
+            checks = _check(folder, actual)
+            if (log.read_bytes() if _regular(log) else None) != prior:
+                raise ValueError("change log changed during application")
+            _write(log, updated, log_mode)
+            originals[log] = prior, log_mode, updated
+            if log.read_bytes() != updated:
+                raise ValueError("change log verification failed")
+            yield {"checks": checks, "files": {k: digest(v) for k, v in changed.items()},
+                   "log_sha": digest(row.encode())}
+        except BaseException as failure:
+            incomplete = False
+            for file, (old, mode, written) in reversed(list(originals.items())):
+                try:
+                    if not _regular(file) or file.read_bytes() != written:
+                        incomplete = True
+                    elif old is None:
+                        file.unlink()
+                    else:
+                        _write(file, old, mode)
+                except (ValueError, OSError):
+                    incomplete = True
+            for path in reversed(created):
+                try:
+                    path.rmdir()
+                except OSError:
+                    incomplete = True
+            if incomplete:
+                raise OSError("restoration incomplete, inspect files before retry") from failure
+            raise

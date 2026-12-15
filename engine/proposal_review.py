@@ -98,6 +98,8 @@ def check_context(context: dict, available=None) -> None:
 def packet(proposal: dict, context: dict) -> dict:
     check_context(context)
     change = {key: proposal[key] for key in ("kind", "skill", "title", "text")}
+    if "change" in proposal:
+        change["edit"] = proposal["change"]
     _line(change["title"], "title")
     if not isinstance(change["skill"], str) or not change["skill"].isprintable():
         raise ValueError("invalid skill name")
@@ -210,6 +212,17 @@ def card(proposal: dict) -> str:
         ("Por que mudar?" if pt else "Why change?", review["why"]),
         ("Para que serve no seu trabalho?" if pt else "How does this help your work?", review["benefit"]),
     ]
+    if "change" in proposal:
+        plan = proposal["change"]
+        mode = (("Acrescentar" if pt else "Append") if plan["mode"] == "append" else
+                ("Gravar conteúdo completo" if pt else "Write full contents"))
+        for path, text in sorted(plan["files"].items()):
+            rows.append((mode + " · " + proposal["skill"] + "/" + path, text))
+        report = proposal.get("application", {})
+        if proposal.get("applied"):
+            rows.append(("Aplicada" if pt else "Applied", ", ".join(report["files"])))
+        elif "error" in report:
+            rows.append(("Falha na aplicação" if pt else "Application failed", report["error"]))
     names = {"repository": "repositório", "graph": "grafo", "session": "sessão", "task": "tarefa"}
     refs = review.get("based_on", [item["ref"] for item in proposal.get("context", {}).get("work", [])])
     sources = list(dict.fromkeys(ref.split("-")[0] for ref in refs)) or review.get("mentions", [])

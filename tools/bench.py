@@ -37,7 +37,7 @@ DEFAULT_RUNS = 7
 # docs/claims.md describe other code, and tests/test_claims.py asks for a new measurement.
 # Every engine file the measured commands load; tests/test_claims.py fails when one is missing.
 MEASURED_FILES = (
-    "exitcodes.py", "ledger.py", "paths.py", "session_learning.py", "skill_match.py", "skills_doctor.py",
+    "auto_apply.py", "exitcodes.py", "ledger.py", "paths.py", "session_learning.py", "skill_match.py", "skills_doctor.py",
     "kit_io.py", "skills_link.py", "stocktake.py", "usage.py", "proposal_review.py", "work_sources.py",
 )
 
