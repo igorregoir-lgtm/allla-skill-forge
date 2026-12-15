@@ -88,12 +88,12 @@ class Weekly(KitEnvCase):
         def row(session, days, skill="orders", via="invoke"):
             return json.dumps(dict(session=session, ts=(self.now - timedelta(days=days)).isoformat(),
                                    skill=skill, via=via, note="SECRET")) + "\n"
-        (state / "skills-used.jsonl.1").write_text(row("s1", 2) + row("s2", 8) + row("s3", 9))
+        (state / "skills-used.jsonl.1").write_text(row("s1", 2) + row("s2", 8) + row("s3", 14))
         (state / "skills-used.jsonl").write_text(row("s1", 1) + row("s4", 1, "skill-stocktake")
                                                  + row("s4", 1, via="read") + row("s5", -1) + row("s6", 8, "skill-stocktake")
-                                                 + row("s6", 3, via="read") + "broken\n")
+                                                 + row("s6", 3, via="read") + row("s7", 7) + "broken\n")
         report = self.report().read_text(encoding="utf-8")
-        self.assertIn("<td>orders</td><td>1</td><td>2</td>", report)
+        self.assertIn("<td>orders</td><td>2</td><td>2</td>", report)
         self.assertIn("incomplete", report)
         self.assertNotIn("SECRET", report)
 
