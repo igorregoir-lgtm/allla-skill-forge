@@ -73,10 +73,8 @@ NEVER_BLOCK_RE = re.compile(r'f="([^"]+)"; \[ -f "\$f" \] && exec python3 "\$f" 
 class ClaudeHooksNeverBlock(unittest.TestCase):
     """RF-36: with the plugin root gone mid-session, every Claude Code hook exits 0."""
 
-    # The live hooks file is the maintainer's to change (T-36). Until the change is applied this test
-    # fails as expected; once applied it passes, the run reports an unexpected success, and the marker
-    # below goes in the same commit.
-    @unittest.expectedFailure
+    # T-36, applied on 2026-12-15: every command runs through `sh -c` and exits 0 when the engine file is
+    # missing, so a plugin root removed mid-session never blocks a prompt.
     def test_every_claude_hook_exits_0_when_the_plugin_root_is_gone(self):
         env = dict(os.environ, CLAUDE_PLUGIN_ROOT="/nonexistent/skill-forge-root")
         for command in _hook_commands(_json(".claude-plugin/hooks.json")):

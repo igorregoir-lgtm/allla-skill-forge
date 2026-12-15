@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\" --cc-start",
+            "command": "sh -c 'f=\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-start || exit 0'",
             "timeout": 10
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\" --cc-prompt",
+            "command": "sh -c 'f=\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-prompt || exit 0'",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\" --cc-skill",
+            "command": "sh -c 'f=\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-skill || exit 0'",
             "timeout": 5
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\" --cc-end",
+            "command": "sh -c 'f=\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-end || exit 0'",
             "timeout": 5
           }
         ]
