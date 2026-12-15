@@ -70,6 +70,16 @@ class ManifestParity(unittest.TestCase):
 NEVER_BLOCK_RE = re.compile(r'f="([^"]+)"; \[ -f "\$f" \] && exec python3 "\$f" ((?:--[a-z-]+ ?)+)\|\| exit 0')
 
 
+class CiTriggers(unittest.TestCase):
+    """Branch protection requires the CI jobs by name; a skipped copy would satisfy it."""
+
+    def test_every_pull_request_runs_every_job_and_none_is_skipped_by_event(self):
+        ci = (KIT_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertRegex(ci, r"(?m)^  pull_request:\s*$", "pull requests must trigger the workflow")
+        self.assertRegex(ci, r"(?m)^  push:\n    branches: \[main\]$", "main must be checked after each merge")
+        self.assertIsNone(re.search(r"(?m)^    if: .*github\.event", ci), "a job skipped by event reads as passing")
+
+
 class StorefrontParity(unittest.TestCase):
     """What a plugin store shows and what the README leads with say the same thing."""
 

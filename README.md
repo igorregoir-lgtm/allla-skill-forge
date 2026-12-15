@@ -196,7 +196,7 @@ python3 tools/mutants.py      # plants known defects in a copy; every one must b
 python3 tools/bench.py        # measures the speeds the docs publish (see docs/claims.md)
 ```
 
-The same checks, plus the steward bot's type check and tests, run on GitHub on every push and on pull requests from forks (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22. The steward bot needs Node 22.13 or newer, as `@grok/agent-sdk` does. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
+The same checks, plus the steward bot's type check and tests, run on GitHub on every pull request and on every push to `main` (`.github/workflows/ci.yml`), with Python 3.9 and 3.13 and Node 22, and `main` takes a merge only when the four jobs pass. The steward bot needs Node 22.13 or newer, as `@grok/agent-sdk` does. The mutation run needs `npm ci --ignore-scripts` in `steward-bot/` first. Timing is not checked in CI; after changing the engine, run `python3 tools/bench.py --write` and commit `docs/claims.md`, or `tests/test_claims.py` fails.
 
 ## Phase 2 — Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`)
 

@@ -1,6 +1,7 @@
-# Runs on every push to any branch of this repository and on pull requests from forks.
-# A pull request from a branch of this repository is already covered by its push run,
-# so the pull_request run is kept for forks only.
+# Runs on every pull request, from this repository or from a fork, and on every push to main.
+# A branch is checked through its pull request; main is checked again after each merge.
+# No job is skipped by event: GitHub counts a skipped job as passing, so a skipped copy with
+# the same name would satisfy a branch protection rule that requires the real job.
 #
 # Everything is pinned (runner image, action commits, lockfile) so the result depends on
 # the commit, not on the day. `npm audit` is not a gate for the same reason: the advisory
@@ -9,6 +10,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +23,6 @@ concurrency:
 
 jobs:
   engine:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     name: engine (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -43,7 +44,6 @@ jobs:
         run: python engine/skills_doctor.py --store skills --no-globals
 
   steward-bot:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     name: steward-bot (Node 22)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -71,7 +71,6 @@ jobs:
   # Plants each known mutant in a copy of the kit and fails if the suite still passes,
   # so a weakened test turns CI red (tools/mutants.py; exit 2 means a mutant survived).
   mutants:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     name: mutants
     runs-on: ubuntu-24.04
     timeout-minutes: 10

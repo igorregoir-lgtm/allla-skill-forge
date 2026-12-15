@@ -196,7 +196,7 @@ python3 tools/mutants.py      # planta defeitos conhecidos numa cópia; todos pr
 python3 tools/bench.py        # mede as velocidades que a documentação publica (veja docs/claims.md)
 ```
 
-As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub a cada push e em pull requests vindos de forks (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
+As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub em todo pull request e a cada push na `main` (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 e Node 22, e a `main` só aceita merge com os quatro trabalhos verdes. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 
