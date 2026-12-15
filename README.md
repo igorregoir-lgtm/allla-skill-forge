@@ -48,6 +48,8 @@ What if the idea were to block orders with identical items? The recommendation w
 
 **Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your computer using only the Python 3.9+ standard library.
 
+**New in 2.1 · Get a weekly report on your computer.** [The local steward](#your-weekly-skill-report) shows what changed, which skills you used most and which proposals need a decision. No Slack, Cursor, API key or model required.
+
 **Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills.
 
 ## Quick Install
@@ -97,6 +99,37 @@ To cleanly remove only the symlinks created by this kit:
 ./install.sh --remove
 ```
 
+## Your weekly skill report
+
+**Start Monday knowing which skills need your attention.** A missing script deserves a look right away. A long skill may be working well. The local steward separates technical issues from length suggestions and puts frequently used skills first in the length review.
+
+From a local copy of the kit, generate a private HTML preview. The command prints the file path and leaves your weekly comparison unchanged. It works on macOS, Linux and Windows with Python 3.9+.
+
+```bash
+python3 engine/local_steward.py
+python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
+```
+
+Use the original skills folder. The default is the kit’s configured store, which can be just the four bundled skills. The steward skips links and checks the rest of each skill. If a script is missing from a skill folder, the report suggests checking the project for it. Reports default to English. Add `--language pt-BR` for Portuguese.
+
+**On macOS, opt in to automatic delivery.** Run the first command once, adding `--store` and `--language` if needed. Keep the kit in place.
+
+```bash
+python3 engine/local_steward.py --install
+```
+
+To stop scheduled delivery and keep your reports, run this separately.
+
+```bash
+python3 engine/local_steward.py --remove
+```
+
+The first report opens in the background when you install the schedule. After that, the Mac opens the weekly edition on Mondays at **9 a.m. local time** and requests a notification. An hourly check and a check at login catch missed runs. A completed week is delivered only once. Other systems can run `python3 engine/local_steward.py --weekly` from their own scheduler.
+
+**What you’ll see.** The first weekly edition establishes the comparison. Later editions show additions, changes and removals, including edits to supporting files. Usage compares the last seven days with the previous seven using recorded sessions. The proposal queue covers the selected Skill-Forge data folder. The report flags missing history and never makes a decision for you.
+
+Find `preview.html`, `latest.html` and the weekly archive under `$SKILLFORGE_DATA/local-steward/` (by default `~/.skillforge/local-steward/`), separated by store and state directory. Reports stay local and can include skill names and diagnostic messages. They omit prompts and proposal text. The local steward never runs skill scripts.
+
 ## What Is Included
 
 | Layer | Component | Purpose |
@@ -112,6 +145,7 @@ To cleanly remove only the symlinks created by this kit:
 | Python 3.9+ engine | `engine/stocktake.py` | Sub-second `scan`, `quick-diff`, and atomic `save-results` |
 | Python 3.9+ engine | `engine/separar.py` | Locked line-selective `--append --prepare` git staging for shared `SKILL-LOG.md` files |
 | Core skills | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Four portable workflows following Progressive Disclosure (`< 450` lines) |
+| Local steward | `engine/local_steward.py` | Offline HTML reports with optional weekly delivery on macOS |
 | Team steward bot | `steward-bot/` | Optional Phase 2 autonomous steward built on `@grok/agent-sdk` |
 
 ## Capability Matrix by Agent
@@ -176,7 +210,7 @@ The Python engine runs offline and has no built-in model API. Telemetry, proposa
 
 Your coding environment controls which models receive tool results and where those models run. Keep the output of `--work-context` private. Send the reviewer only the proposal packet with verified facts and their references. Leave out names, private paths, secrets, messages and transcripts. Keep private files outside folders the team bot can read.
 
-The optional steward bot uses the following services.
+The optional team steward bot uses the following services.
 
 | What leaves the machine | Goes to | When |
 |---|---|---|
