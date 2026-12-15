@@ -94,6 +94,49 @@ test("force posts the week again, but never alongside another post", async () =>
   });
 });
 
+test("a call that looked before another one posted looks again under the claim", async () => {
+  // The order the claim alone does not cover: B reads "not posted", A posts and lets go of the
+  // claim, and only then does B take it. The second look inside the claim is what stops B.
+  await withChannel(async () => {
+    const kv = createMemoryKv();
+    const { slack, posts } = slowSlack();
+    const weekKey = `weekly-digest:C0000CONF:${digest.weekKey}`;
+    let letBGoOn!: () => void;
+    const aIsDone = new Promise<void>((resolve) => {
+      letBGoOn = resolve;
+    });
+    let bLooked = false;
+    const kvForB = new Proxy(kv, {
+      get(target, prop, receiver) {
+        if (prop === "get") {
+          return async (key: string) => {
+            const value = await target.get(key);
+            if (key === weekKey && !bLooked) {
+              bLooked = true;
+              await aIsDone;
+            }
+            return value;
+          };
+        }
+        const member = Reflect.get(target, prop, receiver);
+        return typeof member === "function" ? member.bind(target) : member;
+      },
+    }) as typeof kv;
+
+    const b = runTool(postSlackDigest, digest, fakeContext({ slack, kv: kvForB }).ctx);
+    await tick();
+    assert.ok(bLooked, "B has not read the week yet");
+    const a = await runTool(postSlackDigest, digest, fakeContext({ slack, kv }).ctx);
+    letBGoOn();
+    const late = await b;
+
+    assert.equal(a.posted, true);
+    assert.equal(late.posted, false);
+    assert.equal(late.deduplicated, true);
+    assert.equal(posts.length, 1, "the week went out twice");
+  });
+});
+
 test("a failed post leaves the week free for a retry", async () => {
   await withChannel(async () => {
     const kv = createMemoryKv();

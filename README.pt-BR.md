@@ -83,7 +83,7 @@ Para remover apenas os atalhos criados por este kit, mantendo suas skills pessoa
 |---|---|---|
 | Manifestos duplos | `plugin.json` e `hooks.json` | Plugin nativo do Antigravity (`PLUGIN_ROOT` e `PLUGIN_DATA` lidas por `engine/paths.py`) |
 | Manifestos duplos | `.claude-plugin/plugin.json`, `hooks.json` e `marketplace.json` | Plugin nativo do Claude Code e instalação direta por marketplace (`${CLAUDE_PLUGIN_ROOT}`) |
-| Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês e invalidação automática por impressão digital |
+| Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês, raiz das palavras e invalidação automática por impressão digital |
 | Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
@@ -151,7 +151,7 @@ Na execução própria (`agent-sdk serve`), o repositório fica no seu servidor;
 
 ## Roteamento e Uso
 
-O `skill_match.py` dá a cada skill o cosseno entre o pedido e o nome e a descrição da skill, de 0 a 1. Palavras do pedido que nenhuma skill usa ficam de fora, palavras funcionais ("to", "what", "de") são ignoradas, e uma palavra com hífen conta também pelas partes. Uma skill abaixo de `0.10` não aparece; o gancho do pedido sugere skills a partir de `0.20`. Os dois cortes foram fixados sobre os pedidos rotulados de `tests/test_router_ranking.py`, que falham quando uma mudança faz um pedido cruzar a linha. O índice salvo leva versão e é refeito quando a do motor muda. O roteador não reduz palavras à raiz: "create" não casa com uma descrição que diz "creating".
+O `skill_match.py` dá a cada skill o cosseno entre o pedido e o nome e a descrição da skill, de 0 a 1. Palavras do pedido que nenhuma skill usa ficam de fora, palavras funcionais ("to", "what", "de") são ignoradas, e uma palavra com hífen conta também pelas partes. Uma skill abaixo de `0.10` não aparece; o gancho do pedido sugere skills a partir de `0.20`. Os dois cortes foram fixados sobre os pedidos rotulados de `tests/test_router_ranking.py`, que falham quando uma mudança faz um pedido cruzar a linha. O índice salvo leva versão e é refeito quando a do motor muda. As palavras são reduzidas a uma raiz curta, em inglês e em português, então "create" casa com uma descrição que diz "creating", e "auditar" com uma que diz "audit". Uma raiz de três letras fica inteira, e por isso "criando" não chega a "criar".
 
 O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leituras: uma skill aberta três vezes na mesma sessão é um uso, e as leituras de `SKILL.md` feitas durante um inventário não contam como uso. Os blocos que o ambiente cola no pedido, como lembretes do sistema e avisos automáticos, não roteiam nem contam como correção.
 
@@ -229,6 +229,8 @@ npx agent-sdk eval --dir . --list
 ```
 
 ### Conectar Slack, GitHub e Executar ou Publicar
+
+Antes de apontar o robô para a equipe, ensaie uma vez num canal e num repositório de teste: o roteiro está em [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md), com a parte que dispensa credenciais já executada.
 
 ```bash
 cd steward-bot

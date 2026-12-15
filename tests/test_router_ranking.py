@@ -35,6 +35,13 @@ LABELLED = [
     ("end of session: review the evidence and corrections", "skill-end"),
     ("which skill matches this task before I start coding", "skill-match"),
     ("rotear a tarefa para a skill certa antes de codar", "skill-match"),
+    # Word roots (1.7.0): each needs a word in another form than the skill's description has.
+    ("create a new skill from this workflow", "skill-creator"),
+    ("consolidating duplicated skills in the store", "skill-stocktake"),
+    ("evaluated the stale skills and retiring two of them", "skill-stocktake"),
+    ("routes this task to the matching skill", "skill-match"),
+    ("ended the session, registering the corrections", "skill-end"),
+    ("auditing my skill library", "skill-stocktake"),
 ]
 UNRELATED = [
     "what is the weather in Lisbon tomorrow",
@@ -44,6 +51,25 @@ UNRELATED = [
     "deploy the api to production after the migration",
     "obrigado, pode seguir",
 ]
+
+
+class Roots(unittest.TestCase):
+    def test_forms_of_one_word_share_a_root(self):
+        for group in (("create", "creating", "created", "creates"),
+                      ("consolidating", "consolidation", "consolidated"),
+                      ("retire", "retiring", "retired"),
+                      ("skill", "skills"),
+                      ("auditar", "auditando", "audit")):
+            with self.subTest(group=group):
+                self.assertEqual(len({skill_match.root(word) for word in group}), 1, group)
+
+    def test_short_words_and_hyphenated_names_stay_whole(self):
+        for word in ("diff", "test", "quick-diff", "skill_end", "2026"):
+            with self.subTest(word=word):
+                self.assertEqual(skill_match.root(word), word)
+
+    def test_a_portuguese_form_reaches_the_bridge(self):
+        self.assertIn("review", skill_match.tokenize("revisando", expand_bridge=True))
 
 
 class InProcessRouter(unittest.TestCase):
@@ -102,7 +128,8 @@ class HyphenatedWords(InProcessRouter):
 
     def test_tokenize_keeps_the_word_and_adds_its_parts(self):
         self.assertEqual(skill_match.tokenize("quick-diff"), ["quick-diff", "quick", "diff"])
-        self.assertEqual(skill_match.tokenize("stocktake"), ["stocktake"])
+        # A word without a hyphen is one token, reduced to its root.
+        self.assertEqual(skill_match.tokenize("stocktake"), ["stocktak"])
 
 
 class SavedIndex(InProcessRouter):
