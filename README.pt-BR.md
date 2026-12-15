@@ -5,8 +5,9 @@
 <h1 align="center">allla Skill-Forge</h1>
 
 <p align="center">
-  <strong>Ciclo portável e sem dependências externas para auto-aprimoramento de skills de agentes de codificação.</strong><br />
-  Instale uma vez e use no <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
+  <strong>Aprimore suas skills automaticamente a cada sessão.</strong><br />
+  O Skill-Forge observa cada sessão, percebe onde uma skill falhou e prepara a correção. Você aprova com um comando, e nenhum agente reescreve uma skill sem o seu sim.<br />
+  Uma instalação, um motor sem dependências externas, e tudo funciona no <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
 <p align="center">

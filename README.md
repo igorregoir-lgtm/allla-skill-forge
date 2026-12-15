@@ -5,8 +5,9 @@
 <h1 align="center">allla Skill-Forge</h1>
 
 <p align="center">
-  <strong>Portable, zero-dependency self-improvement loop for coding-agent skills.</strong><br />
-  Install once and run across <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
+  <strong>Upgrade your agent skills automatically, every session.</strong><br />
+  Skill-Forge watches each session, catches where a skill failed and drafts the fix. You approve it with one command, and no agent ever rewrites a skill without your yes.<br />
+  One install, a zero-dependency engine, and it runs across <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
 <p align="center">
