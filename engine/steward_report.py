@@ -7,58 +7,86 @@ import html
 from datetime import datetime
 
 CSS = """
+:root{--ink:#0e1f30;--muted:#394f67;--paper:#fff;--soft:#f4f6f8;--line:#d8dde3;--primary:#1e3a5f;--link:#135082;--deep:#14283d}
+@media(prefers-color-scheme:dark){:root{--ink:#edf3f9;--muted:#c1d1e0;--paper:#16283c;--soft:#0c1b2c;--line:#38526b;--link:#92d6ff;--primary:#b4e3fa}}
 *{box-sizing:border-box}
- body{background:#f4f6f5;color:#18352f;margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,sans-serif}
-
-main{margin:auto;max-width:980px;padding:40px 24px}
-header{background:#103a33;color:white;border-radius:20px;padding:32px}
-
-header small{color:#a7e7ce;font-weight:700;letter-spacing:.1em}
-h1{font-size:clamp(28px,5vw,44px);line-height:1.14;letter-spacing:-.04em;margin:18px 0 12px}
-
-h2{font-size:22px;letter-spacing:-.02em;margin:0 0 12px}
-h3{font-size:16px;margin:14px 0 6px}
-
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
-
-article,section{background:white;border:1px solid #dfe8e4;border-radius:16px;padding:20px}
-article b{display:block;font-size:36px;line-height:1.4}
-
-article span,th{font-size:14px;font-weight:600}
-small,footer,p{color:#49655f}
-section{margin:12px 0;padding:24px}
+body{margin:0;background:var(--soft);color:var(--ink);font:17px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:1040px;margin:auto;padding:32px 24px}
+header{background:var(--deep);color:#fff;padding:30px 32px 68px;border-radius:19px}
+header small{color:#cde6fa;font-size:14px;font-weight:700;letter-spacing:.1em}
+header small:before{content:"";display:inline-block;width:.65em;height:.65em;background:#14b8a6;border-radius:50%;margin-right:.6em}
+h1{font-size:clamp(29px,5vw,46px);line-height:1.15;letter-spacing:-.035em;margin:14px 0 10px}
+h2{font-size:23px;line-height:1.3;color:var(--primary);margin:0 0 12px}
+h3{font-size:18px;margin:16px 0 6px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:-44px 18px 18px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+article{display:flex;flex-direction:column;justify-content:space-between;padding:18px;color:var(--muted)}
+article b{font-size:38px;line-height:1.3;font-variant-numeric:tabular-nums;color:var(--primary)}
+article+article{border-left:1px solid var(--line)}
+section{background:var(--paper);padding:24px 28px;border:1px solid var(--line);border-radius:14px;margin:14px 0}
+.focus{border-left:5px solid #14b8a6}
+.focus h2{font-size:19px;margin:0 0 4px}
 p,ul{margin:8px 0}
-ul{padding-left:20px}
-
-a{color:#006657}
-table{width:100%;border-collapse:collapse}
-td,th{border-bottom:1px solid #e4ece8;padding:9px;text-align:right;font-variant-numeric:tabular-nums}
-
-td:first-child,th:first-child{text-align:left;width:56%;overflow-wrap:anywhere}
+ul{padding-left:22px}
+a{color:var(--link);text-underline-offset:.22em}
+a:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+.proposals{padding:0;list-style:none}
+.proposals a{display:flex;align-items:center;min-height:48px;border-bottom:1px solid var(--line);padding:8px 0}
+.proposals a:after{content:"↗";margin-left:auto;padding-left:12px}
+table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:12px}
+td,th{border-bottom:1px solid var(--line);padding:10px 8px;text-align:right;font-variant-numeric:tabular-nums}
+td:first-child,th:first-child{text-align:left;width:48%}
 td:nth-child(2){font-weight:700}
-th{background:#edf5f1}
-
-footer{padding:16px 0;font-size:13px}
-li{overflow-wrap:anywhere}
-.focus{background:#e2f5eb;border-color:#c5e9d7}
-
-@media(max-width:820px){.grid{grid-template-columns:1fr 1fr}
-main{padding:14px}
-article,section,header{padding:16px}
-td,th{padding:6px}
-}
-
-@media print{body{background:white}
-header,header small{background:white;color:#16382c}
-main{padding:0}
-tr,h2,article{break-inside:avoid}
-}
-
+th{background:var(--soft)}
+footer{padding:14px 0;font-size:15px;color:var(--muted)}
+@media(max-width:800px){.grid{grid-template-columns:1fr 1fr;margin:-28px 8px 12px}
+article:nth-child(odd){border-left:none}article:nth-child(n+3){border-top:1px solid var(--line)}
+main{padding:12px}article,section{padding:14px}header{padding:18px 18px 46px}td,th{padding:8px 4px}body{font-size:16px}}
+@media(max-width:400px){main{padding:8px}section{padding:12px}article{padding:10px}th{font-size:14px}th:first-child,td:first-child{width:44%}}
+@media print{:root{--ink:#0e1f30;--muted:#394f67;--primary:#1e3a5f;--paper:white;--soft:white;--link:#14283d;--line:#d8dde3}
+header,header small{background:white;color:#14283d}main{padding:0}a{color:inherit}tr,article,li{break-inside:avoid}h2,h3{break-after:avoid}}
 """
 
 
 def esc(text):
     return html.escape(str(text), quote=True)
+
+
+def diagnostic(text, pt):
+    # Translate the stock checker's messages while keeping paths and identifiers verbatim.
+    labels = {
+        "directory name must match [a-z0-9-]": "use letras minúsculas, números e hífens na pasta",
+        "missing SKILL.md": "falta o arquivo SKILL.md",
+        "unreadable SKILL.md": "não foi possível ler SKILL.md",
+        "missing YAML frontmatter": "falta o cabeçalho YAML",
+        "frontmatter name mismatch": "o nome no cabeçalho difere da pasta",
+        "missing description": "falta a descrição",
+        "description too short": "descrição curta demais",
+        " chars < 40": " caracteres, mínimo de 40",
+        "unsafe relative script reference": "referência insegura a script",
+        "missing bundled script": "falta o script",
+        "lacks +x permission": "sem permissão de execução",
+        "invokes '": "chama '",
+        "but binary is not on PATH": "mas o comando não está no PATH",
+    } if pt else {
+        "sem frontmatter YAML": "missing YAML frontmatter",
+        "sem description (nao dispara por descoberta)": "missing description for discovery",
+        "sem bit de execucao": "missing execute permission",
+        "symlink quebrado": "broken symlink",
+        "script ausente": "missing script",
+        "a skill dispara e falha no meio": "the skill may fail during execution",
+        "frontmatter diz name=": "frontmatter specifies name=",
+        "invoca '": "invokes '",
+        "e o binario nao esta no PATH": "but the binary is not on PATH",
+        "instale ou a skill falha no meio": "install it before running this skill",
+        "description com ": "description has ",
+        "chars — curta demais para disparar": "characters, too short for discovery",
+    }
+    name, sep, detail = text.partition(": ")
+    if not sep or name == "symlink quebrado":
+        name, sep, detail = "", "", text
+    for key, value in labels.items():
+        detail = detail.replace(key, value)
+    return name + sep + detail
 
 
 def render(language, data, last, errors, warnings, locations, activity, limit):
@@ -77,6 +105,11 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
         values = "".join(f"<li>{esc(n)}</li>" for n in sorted(names))
         return f"<h3>{esc(label)} · {len(names)}</h3>" + (f"<ul>{values}</ul>" if values else "")
 
+    def links(label, entries):
+        rows = "".join(f'<li><a href="{esc(uri)}">{esc(name or tr("New skill", "Nova skill"))}</a></li>'
+                       for name, uri in sorted(entries))
+        return f'<h3>{label} · {len(entries)}</h3>' + (f'<ul class="proposals">{rows}</ul>' if rows else "")
+
     def table(headings, rows):
         head = "".join(f"<th>{esc(label)}</th>" for label in headings)
         body = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in row) + "</tr>" for row in rows)
@@ -91,21 +124,30 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
     cards = (metric(tr("Skills checked", "Skills verificadas"), len(items)) +
              metric(tr("Technical errors", "Erros técnicos"), len(errors)) +
              metric(tr("Long skills", "Skills longas"), len(long_files)) +
-             metric(tr("Pending proposals", "Propostas pendentes"), len(queue["pending"]) if queue else "—"))
+             metric(tr("Pending proposals", "Propostas pendentes"), len(queue["pending"]) if queue and not activity["invalid"] else "—"))
 
-    if errors or warnings or locations or data["skipped"]:
+    if errors or warnings or locations:
         focus = tr("Review the technical findings and scan coverage first.",
                    "Confira primeiro os problemas técnicos e a cobertura da verificação.")
+    elif activity["unavailable"] or activity["invalid"]:
+        focus = tr("Proposal records are unavailable or incomplete. Check the selected source.",
+                   "Faltam registros de propostas. Confira a fonte selecionada.")
     elif activity["damaged"]:
         focus = tr("Check the proposal history before deciding.", "Confira o histórico antes de decidir.")
     elif queue and (queue["pending"] or queue["waiting"]):
         focus = tr("Review the open proposals. You decide what to apply.",
                    "Revise as propostas em aberto. Você decide o que aplicar.")
+    elif data["skipped"]:
+        focus = tr("Some links or folders were skipped. See technical health for details.",
+                   "O robô ignorou alguns atalhos ou pastas. Confira os detalhes em Saúde técnica.")
     elif long_files:
         focus = tr("Start with the long skills you use most.", "Comece pelas skills longas que você mais usa.")
     else:
         focus = tr("No technical issues found in the skills checked.",
                    "O verificador não encontrou problemas técnicos nas skills examinadas.")
+
+    if long_files and recent.get(long_files[0]):
+        focus += "<p>" + tr("Most used long skill", "Skill longa mais usada") + " · <strong>" + esc(long_files[0]) + "</strong></p>"
 
     if last:
         before = last["items"]
@@ -123,7 +165,15 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
         delta = tr("First report. The next weekly report will show which skills were added, changed or removed.",
                    "Primeiro relatório. A próxima edição semanal mostrará quais skills entraram, mudaram ou saíram.")
 
-    health = group(tr("Errors", "Erros"), errors) + group(tr("Warnings", "Avisos"), warnings)
+    health = group(tr("Errors", "Erros"), [diagnostic(x, pt) for x in errors])
+    health += group(tr("Warnings", "Avisos"), [diagnostic(x, pt) for x in warnings])
+    if activity["source"] == "allla":
+        health += "<p>" + (tr("Includes project and shortcut checks by the trusted allla checker.",
+                              "Inclui a conferência de projetos e atalhos pelo verificador da allla.")
+                           if activity["trusted"] else
+                           tr("The optional allla checker was not run.", "O verificador opcional da allla não foi usado.")) + "</p>"
+    if activity["found"]:
+        health += group(tr("Found in projects", "Localizados nos projetos"), activity["found"])
     if locations:
         health += group(tr("Check script locations", "Confira onde estão os scripts"), locations)
         health += "<p>" + tr("The skill folder does not contain these scripts. Check the project before using them.",
@@ -135,20 +185,31 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
     if activity["damaged"]:
         proposals = tr("Could not verify the proposal history. Run", "Não foi possível validar o histórico. Execute")
         proposals += " <code>python3 engine/session_learning.py --verify-chain</code>."
+    elif activity["unavailable"]:
+        proposals = tr("Proposal queue unavailable. Check the selected folder.",
+                       "Fila de propostas indisponível. Confira a pasta escolhida.")
     elif not queue:
         proposals = tr("No proposal history in this data folder.", "Sem histórico de propostas nesta pasta de dados.")
     else:
         proposals = (f'<p>{tr("Created in seven days", "Criadas nos últimos sete dias")} · {queue["created"]}'
                      f' &nbsp; {tr("Applied", "Aplicadas")} · {queue["applied"]}</p>')
-        proposals += group(tr("Awaiting a decision", "Aguardam decisão"), queue["pending"])
-        proposals += group(tr("Approved, awaiting application", "Aprovadas e ainda por aplicar"), queue["waiting"])
-        proposals += "<p>" + tr("To review the proposals, run", "Para consultar as propostas, execute")
-        proposals += " <code>python3 engine/session_learning.py --pending</code>.</p>"
+        proposals += links(tr("Awaiting a decision", "Aguardam decisão"), queue["pending"])
+        proposals += links(tr("Approved, awaiting application", "Aprovadas e ainda por aplicar"), queue["waiting"])
+        if queue["pending"] or queue["waiting"]:
+            proposals += "<p>" + tr("Open a name to read the local proposal. You decide what to apply.",
+                                     "Abra o nome para ler a proposta local. Você decide o que aplicar.") + "</p>"
+        if activity["source"] == "kit":
+            proposals += "<code>python3 engine/session_learning.py --pending</code>"
+    if activity["invalid"]:
+        proposals = ("<p>" + tr("Unreadable or incomplete proposals", "Propostas incompletas ou ilegíveis")
+                     + f' · {activity["invalid"]}. ' + tr("Counts may be partial.", "A contagem pode ser parcial.")
+                     + "</p>" + (proposals if queue else ""))
 
     days = tr("Last 7 days", "Últimos 7 dias")
     if ranking:
         total = sum(recent[n] for n in ranking)
-        activity_text = (f'<p>{len(ranking)} skills · {total} {tr("recorded uses", "usos registrados")}. '
+        uses = tr("recorded use", "uso registrado") if total == 1 else tr("recorded uses", "usos registrados")
+        activity_text = (f'<p>{len(ranking)} skill{"s" if len(ranking) != 1 else ""} · {total} {uses}. '
                          + tr("Each skill counts once per session in each period.",
                               "Cada skill conta uma vez por sessão em cada período.") + "</p>")
         activity_text += table(["Skill", days, tr("Previous 7", "7 anteriores")],
@@ -158,7 +219,7 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
                            "Sem uso registrado para essas skills nos últimos sete dias. Confira se a coleta está ativa.")
     if activity["incomplete"]:
         activity_text += "<p>" + tr("Some records were incomplete. Totals may be partial.",
-                                    "Há registros incompletos. As contagens podem ser parciais.") + "</p>"
+                                    "Há registros incompletos. As contagens podem ser parciais.") + f' · {activity["incomplete"]}</p>'
     lengths = tr(f"Review files with {limit} lines or more. Length alone does not indicate a defect.",
                  f"Revise arquivos com {limit} linhas ou mais. O tamanho por si só não indica defeito.")
     if long_files:
@@ -174,12 +235,13 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
                    for i, (label, content) in enumerate(sections))
     digest = base64.b64encode(hashlib.sha256(CSS.encode()).digest()).decode()
     title = tr("Skill health and changes", "Saúde e evolução das skills")
+    source = "allla" if activity["source"] == "allla" else "Skill-Forge"
     return f"""<!doctype html>
 <html lang="{esc(language)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'">
 <title>Skill-Forge · {title}</title><style>{CSS}</style></head>
 <body><main><header><small>ALLLA · SKILL-FORGE · {tr("WEEKLY", "SEMANAL")}</small>
-<h1>{title}</h1>{date(data["at"])} · {tr("local time", "hora local")}</header>
+<h1>{title}</h1>{date(data["at"])} · {tr("Source", "Fonte")} · {source}</header>
 <div class="grid">{cards}</div>{body}
 <footer>{tr("Local report. Your skills and decisions are unchanged.",
             "Relatório local. Suas skills e decisões permanecem intactas.")}</footer></main></body></html>"""

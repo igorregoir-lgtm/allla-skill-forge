@@ -48,7 +48,7 @@ What if the idea were to block orders with identical items? The recommendation w
 
 **Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your computer using only the Python 3.9+ standard library.
 
-**New in 2.1 · Get a weekly report on your computer.** [The local steward](#your-weekly-skill-report) shows what changed, which skills you used most and which proposals need a decision. No Slack, Cursor, API key or model required.
+**New in 2.2 · Your week in skills, in one place.** [Get a private report](#your-weekly-skill-report) on macOS, Windows or Linux. See what changed and open the proposals that need your decision. No Slack, Cursor, API key or model required.
 
 **Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills.
 
@@ -101,34 +101,44 @@ To cleanly remove only the symlinks created by this kit:
 
 ## Your weekly skill report
 
-**Start Monday knowing which skills need your attention.** A missing script deserves a look right away. A long skill may be working well. The local steward separates technical issues from length suggestions and puts frequently used skills first in the length review.
+**Start Monday with a short list of what needs attention.** See technical problems, long skills you use frequently and proposed improvements. Select a name in the queue to open the local proposal. You decide what to apply.
 
-From a local copy of the kit, generate a private HTML preview. The command prints the file path and leaves your weekly comparison unchanged. It works on macOS, Linux and Windows with Python 3.9+.
+**Preview your report.** From the kit directory, use Python 3.9 or later. The first example checks the configured store, which may contain only the four bundled skills. In the second example, replace the path with your original skills folder. On Windows, you can replace `python3` with `py -3`.
 
 ```bash
 python3 engine/local_steward.py
 python3 engine/local_steward.py --store "/path/to/skills" --language pt-BR
 ```
 
-Use the original skills folder. The default is the kit’s configured store, which can be just the four bundled skills. The steward skips links and checks the rest of each skill. If a script is missing from a skill folder, the report suggests checking the project for it. Reports default to English. Add `--language pt-BR` for Portuguese.
-
-**On macOS, opt in to automatic delivery.** Run the first command once, adding `--store` and `--language` if needed. Keep the kit in place.
+**Get automatic delivery.** Run the command below once, using your preferred folder and language from the preview. English is the default. Keep the kit directory in place.
 
 ```bash
-python3 engine/local_steward.py --install
+python3 engine/local_steward.py --install --store "/path/to/skills" --language pt-BR
 ```
 
-To stop scheduled delivery and keep your reports, run this separately.
+The first edition opens after installation. Future editions arrive **Mondays at 9 a.m. local time**. If the computer was off, the steward checks again at login and hourly. A notification summarizes the counts. If delivery fails, the steward requests one failure notification per day. Your system may silence notifications.
+
+| System | What you need |
+|---|---|
+| macOS | A signed-in user session with `launchd` |
+| Windows | Task Scheduler and Windows PowerShell with the ScheduledTasks module |
+| Linux | A graphical session with `systemd --user`, `xdg-open` and, for notifications, `notify-send`. The schedule uses `XDG_CONFIG_HOME` or `~/.config` |
+
+There is one built-in schedule per user. To save a weekly edition from your own scheduler, run `python3 engine/local_steward.py --weekly`. To remove the built-in schedule and keep your reports, run the following command separately.
 
 ```bash
 python3 engine/local_steward.py --remove
 ```
 
-The first report opens in the background when you install the schedule. After that, the Mac opens the weekly edition on Mondays at **9 a.m. local time** and requests a notification. An hourly check and a check at login catch missed runs. A completed week is delivered only once. Other systems can run `python3 engine/local_steward.py --weekly` from their own scheduler.
+**Read the numbers.** The first weekly edition sets the reference. The next shows added, changed and removed skills, including changes to supporting files. Usage compares the last seven days with the previous seven and flags missing records. Previews leave the comparison unchanged.
 
-**What you’ll see.** The first weekly edition establishes the comparison. Later editions show additions, changes and removals, including edits to supporting files. Usage compares the last seven days with the previous seven using recorded sessions. The proposal queue covers the selected Skill-Forge data folder. The report flags missing history and never makes a decision for you.
+**Choose a source.** The kit verifies the Skill-Forge decision history. When you select `.agents/skills` with allla records in `.agents/.estado/aprendizado-sessao`, it reads the local allla usage log and proposals. It validates Markdown fields and flags incomplete records. Use `--source kit` or `--source allla` to pin the source. The queues stay separate.
 
-Find `preview.html`, `latest.html` and the weekly archive under `$SKILLFORGE_DATA/local-steward/` (by default `~/.skillforge/local-steward/`), separated by store and state directory. Reports stay local and can include skill names and diagnostic messages. They omit prompts and proposal text. The local steward never runs skill scripts.
+**Verify scripts.** Add `--project "/path/to/project"` to check references against a project directory. Repeat for other projects. The steward skips internal links and never executes skill scripts. For an allla installation you trust, `--trust-allla-doctor` authorizes running the local `.agents/bin/skills-doctor.py` checker for projects and shortcuts. Selecting a directory alone never runs that checker.
+
+**Already using the original allla report on a Mac?** Preview with the original store, `--source allla`, `--language pt-BR` and `--legacy-mac`. Check the counts before repeating with `--install`. This option preserves Brasília time, the comparison and the files in `local-steward/reports`, including `ultimo.html`. The steward backs up the recognized schedule and refuses to replace unrelated jobs.
+
+Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/local-steward/`), separated by store and history. Open `preview.html` for the preview or `latest.html` for the latest edition. Keep reports private. They can contain names, diagnostics and local paths to proposals. They omit prompts and proposal bodies.
 
 ## What Is Included
 
@@ -145,7 +155,7 @@ Find `preview.html`, `latest.html` and the weekly archive under `$SKILLFORGE_DAT
 | Python 3.9+ engine | `engine/stocktake.py` | Sub-second `scan`, `quick-diff`, and atomic `save-results` |
 | Python 3.9+ engine | `engine/separar.py` | Locked line-selective `--append --prepare` git staging for shared `SKILL-LOG.md` files |
 | Core skills | `skills/{skill-match,skill-end,skill-creator,skill-stocktake}` | Four portable workflows following Progressive Disclosure (`< 450` lines) |
-| Local steward | `engine/local_steward.py` | Offline HTML reports with optional weekly delivery on macOS |
+| Local steward | `engine/local_steward.py` | Offline HTML reports with weekly delivery on macOS, Windows and Linux |
 | Team steward bot | `steward-bot/` | Optional Phase 2 autonomous steward built on `@grok/agent-sdk` |
 
 ## Capability Matrix by Agent
