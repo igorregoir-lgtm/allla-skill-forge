@@ -5,6 +5,7 @@
   "description": "Team steward bot for Skill-Forge Kit (@grok/agent-sdk): weekly stocktake, PR review, Slack digest, and approval-gated consolidation PRs.",
   "scripts": {
     "check": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
     "dev": "agent-sdk dev"
   },
   "dependencies": {

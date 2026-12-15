@@ -1,15 +1,23 @@
 import { prompt } from "@grok/agent-sdk";
+import { parseGitHubPrContinuationKey } from "@grok/agent-sdk/channels/github";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
+import { readDoctorRun } from "../lib/doctor.js";
 import { resolveStoreDir, runEngineScript } from "../lib/engine.js";
-
-const SUMMARY_RE =
-  /skills_doctor:\s+(\d+)\s+skills\s+\((\d+)\s+errors,\s+(\d+)\s+warnings\)/;
+import { refuseInGitHubSession } from "../lib/policy.js";
+import { checkPullRequestSkills, prDoctorKey } from "../lib/pr-skills.js";
 
 export default defineTool({
   description: prompt`
-    Run Skill-Forge skills_doctor.py against a skills store to validate YAML
-    frontmatter, bundled local scripts, host CLI binaries, and symlinks.
+    Run Skill-Forge skills_doctor.py to validate YAML frontmatter, bundled local
+    scripts, host CLI binaries, and symlinks. In a pull request session it checks
+    the skills that pull request changes, at its head commit, and ignores every
+    input. Elsewhere it checks the skills store of this host. Not available in
+    GitHub issue sessions.
+
+    Read "state": "ok" means checked and clean, "failed" means errors were found,
+    and "no_data" means nothing was checked or part of it could not be ("reason"
+    and "notChecked" say why). "no_data" is not a pass.
   `,
   effect: "read",
   inputSchema: z.object({
@@ -27,7 +35,24 @@ export default defineTool({
       .default(false)
       .describe("Check global tool symlink directories on the serving host."),
   }),
-  async execute({ storePath, skill, checkGlobals }) {
+  async execute({ storePath, skill, checkGlobals }, ctx) {
+    const pr = parseGitHubPrContinuationKey(ctx.session.continuationKey ?? "");
+    if (pr !== undefined) {
+      const octokit = await ctx.host.github.getOctokit(pr.host ? { host: pr.host } : undefined);
+      const report = await checkPullRequestSkills(octokit, pr);
+      await ctx.host.kv.put(prDoctorKey(pr), {
+        headSha: report.headSha,
+        state: report.state,
+        skillCount: report.skillCount,
+        errorCount: report.errorCount,
+        warningCount: report.warningCount,
+        reason: report.reason,
+      });
+      return { source: "pull_request", ...report };
+    }
+
+    // From here on the answer describes this machine, so an issue, which is public, gets none.
+    refuseInGitHubSession("run_skills_doctor", ctx.session.continuationKey);
     const store = resolveStoreDir(storePath);
     const args: string[] = ["--store", store];
     if (!checkGlobals) {
@@ -36,44 +61,12 @@ export default defineTool({
     if (skill) {
       args.push("--skill", skill);
     }
-
-    const res = await runEngineScript("skills_doctor.py", args, {
-      storeDir: store,
-    });
-    const combined = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
-    const lines = combined.split(/\r?\n/);
-    const errors: string[] = [];
-    const warnings: string[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith("[ERROR]")) {
-        errors.push(trimmed.slice("[ERROR]".length).trim());
-      } else if (trimmed.startsWith("[WARN]")) {
-        warnings.push(trimmed.slice("[WARN]".length).trim());
-      }
-    }
-
-    const match = SUMMARY_RE.exec(combined);
-    if (res.exitCode !== 0 && !match && errors.length === 0) {
-      throw new Error(
-        `skills_doctor failed (exit ${res.exitCode}): ${combined || "unknown error"}`,
-      );
-    }
-
-    const skillCount = match ? Number(match[1]) : 0;
-    const errorCount = match ? Number(match[2]) : errors.length;
-    const warningCount = match ? Number(match[3]) : warnings.length;
-
+    const report = readDoctorRun(await runEngineScript("skills_doctor.py", args, { storeDir: store }));
     return {
-      ok: res.exitCode === 0,
-      exitCode: res.exitCode,
+      source: "store",
       store,
-      skillCount,
-      errorCount,
-      warningCount,
-      errors,
-      warnings,
-      rawOutput: combined,
+      ...report,
+      reason: report.state === "no_data" ? "doctor checked no skill" : "",
     };
   },
 });

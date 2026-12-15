@@ -137,6 +137,59 @@ class StocktakeSaveResultsGuards(KitEnvCase):
         self.assertEqual(json.loads(changed.stdout), ["skill-end"])
 
 
+class StocktakeContentHash(KitEnvCase):
+    def hashes(self, store: Path) -> dict:
+        res = self.run_py("stocktake.py", "scan", "--store", str(store), "--json", "--hash")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return {s["name"]: s["sha256"] for s in json.loads(res.stdout)}
+
+    def test_hash_follows_the_content_and_ignores_dates_and_caches(self):
+        store = Path(self.tmp.name) / "store"
+        shutil.copytree(KIT_ROOT / "skills", store)
+        before = self.hashes(store)
+        self.assertEqual(len(set(before.values())), len(before))
+        for path in store.rglob("*"):
+            os.utime(path, (1, 1))
+        cache = store / "skill-end" / "__pycache__"
+        cache.mkdir()
+        (cache / "x.pyc").write_bytes(b"cache")
+        self.assertEqual(self.hashes(store), before, "a fresh clone has new dates and the same content")
+
+        (store / "skill-end" / "assets").mkdir()
+        (store / "skill-end" / "assets" / "a.txt").write_text("one", encoding="utf-8")
+        added = self.hashes(store)
+        self.assertEqual([n for n in added if added[n] != before[n]], ["skill-end"])
+        (store / "skill-end" / "assets" / "a.txt").rename(store / "skill-end" / "assets" / "b.txt")
+        self.assertNotEqual(self.hashes(store)["skill-end"], added["skill-end"], "a rename is a change")
+
+    @unittest.skipIf(os.name == "nt", "needs POSIX permissions")
+    def test_permission_change_is_a_change_and_an_unreadable_file_does_not_crash(self):
+        store = Path(self.tmp.name) / "store"
+        shutil.copytree(KIT_ROOT / "skills", store)
+        script = store / "skill-end" / "scripts" / "run.sh"
+        script.parent.mkdir()
+        script.write_text("echo ok\n", encoding="utf-8")
+        script.chmod(0o644)
+        plain = self.hashes(store)["skill-end"]
+        script.chmod(0o755)
+        runnable = self.hashes(store)["skill-end"]
+        self.assertNotEqual(plain, runnable)
+        if os.geteuid() != 0:
+            script.chmod(0)
+            self.addCleanup(script.chmod, 0o644)
+            unreadable = self.hashes(store)["skill-end"]
+            script.chmod(0o644)
+            script.rename(store / "run.sh")
+            removed = self.hashes(store)["skill-end"]
+            script.parent.mkdir(exist_ok=True)
+            (store / "run.sh").rename(script)
+            self.assertEqual(len({plain, runnable, unreadable, removed}), 4, "four states, four hashes")
+
+    def test_plain_scan_does_not_pay_for_the_hash(self):
+        res = self.run_py("stocktake.py", "scan", "--json")
+        self.assertNotIn("sha256", json.loads(res.stdout)[0])
+
+
 class ProposalCase(KitEnvCase):
     """Helpers shared by the proposal tests (no tests of its own)."""
 
@@ -169,41 +222,39 @@ class ProposalTransitionTableGuards(ProposalCase):
         self.addCleanup(env_patch.stop)
         os.environ.pop("SKILLFORGE_STATE", None)
 
-    def decide(self, slug: str, decision: str, table: dict) -> int:
+    def decide_with_table(self, slug: str, decision: str, table: dict) -> int:
         quiet = io.StringIO()
         with mock.patch.dict(self.engine.DECISION_TRANSITIONS, table), \
                 contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
-            return self.engine.main(["--decide", slug, "--decision", decision])
+            return self.engine.main([
+                "--decide", slug, "--decision", decision, "--by", "Ana Reviewer", "--reason", "Reviewed and agreed.",
+            ])
 
     def test_applied_proposal_stays_final_even_when_the_table_would_allow_a_new_decision(self):
         slug = self.propose()
-        self.assertEqual(self.run_py(
-            "session_learning.py", "--decide", slug, "--decision", "accepted", "--reason", "ok").returncode, 0)
+        self.assertEqual(self.decide(slug, "accepted").returncode, 0)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "done").returncode, 0)
         permissive = {"accepted": frozenset({"accepted", "rejected"})}
-        self.assertEqual(self.decide(slug, "rejected", permissive), EXIT_REFUSED)
+        self.assertEqual(self.decide_with_table(slug, "rejected", permissive), EXIT_REFUSED)
         after = self.stored(slug)
         self.assertEqual((after["status"], after["applied"]), ("accepted", True))
 
     def test_decision_the_table_does_not_list_is_refused(self):
         slug = self.propose()
         only_accept = {"pending": frozenset({"accepted"})}
-        self.assertEqual(self.decide(slug, "rejected", only_accept), EXIT_REFUSED)
+        self.assertEqual(self.decide_with_table(slug, "rejected", only_accept), EXIT_REFUSED)
         self.assertEqual(self.stored(slug)["status"], "pending")
-        self.assertEqual(self.decide(slug, "accepted", only_accept), 0)
+        self.assertEqual(self.decide_with_table(slug, "accepted", only_accept), 0)
         self.assertEqual(self.stored(slug)["status"], "accepted")
 
 
 class ProposalGateGuards(ProposalCase):
     def test_decide_without_an_explicit_decision_is_refused(self):
         slug = self.propose()
-        res = self.run_py("session_learning.py", "--decide", slug)
+        res = self.run_py(
+            "session_learning.py", "--decide", slug, "--by", "Ana Reviewer", "--reason", "Reviewed and agreed.")
         self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
         self.assertEqual(self.stored(slug)["status"], "pending", "silence must never accept a proposal")
-
-    def decide(self, slug: str, decision: str, reason: str = "") -> subprocess.CompletedProcess:
-        extra = ["--reason", reason] if reason else []
-        return self.run_py("session_learning.py", "--decide", slug, "--decision", decision, *extra)
 
     def test_acceptance_can_be_withdrawn_before_it_is_applied(self):
         slug = self.propose()
@@ -220,34 +271,36 @@ class ProposalGateGuards(ProposalCase):
     def test_withdrawal_without_a_reason_does_not_keep_the_reason_of_the_acceptance(self):
         slug = self.propose()
         self.assertEqual(self.decide(slug, "accepted", "looks right").returncode, 0)
-        self.assertEqual(self.decide(slug, "rejected").returncode, 0)
+        # A reason is mandatory, so the withdrawal is refused; one with a reason replaces the old one.
+        self.assertEqual(self.decide(slug, "rejected", "").returncode, EXIT_REFUSED)
+        self.assertEqual(self.stored(slug)["status"], "accepted")
+        self.assertEqual(self.decide(slug, "rejected", "found a better fix").returncode, 0)
         after = self.stored(slug)
-        self.assertEqual(after["decision_reason"], "", "a rejection must not carry the reason to accept")
+        self.assertEqual(after["decision_reason"], "found a better fix", "not the reason to accept")
         self.assertEqual(after["history"][1]["reason"], "looks right", "the history keeps the first reason")
 
     def test_rejection_is_final(self):
         slug = self.propose()
-        self.assertEqual(self.decide(slug, "rejected", "not now").returncode, 0)
+        self.assertEqual(self.decide(slug, "rejected", "not this quarter").returncode, 0)
         for decision in ("accepted", "rejected"):
             again = self.decide(slug, decision, "changed my mind")
             self.assertEqual(again.returncode, EXIT_REFUSED, again.stdout + again.stderr)
         after = self.stored(slug)
-        self.assertEqual((after["status"], after["decision_reason"]), ("rejected", "not now"))
+        self.assertEqual((after["status"], after["decision_reason"]), ("rejected", "not this quarter"))
         self.assertEqual([h["event"] for h in after["history"]], ["created", "rejected"])
 
     def test_accepting_twice_is_refused_and_keeps_the_first_record(self):
         slug = self.propose()
-        self.assertEqual(self.decide(slug, "accepted", "first").returncode, 0)
-        again = self.decide(slug, "accepted", "second")
+        self.assertEqual(self.decide(slug, "accepted", "the first reason").returncode, 0)
+        again = self.decide(slug, "accepted", "the second reason")
         self.assertEqual(again.returncode, EXIT_REFUSED, again.stdout + again.stderr)
-        self.assertEqual(self.stored(slug)["decision_reason"], "first")
+        self.assertEqual(self.stored(slug)["decision_reason"], "the first reason")
 
     def test_applied_proposal_cannot_be_redecided(self):
         slug = self.propose()
-        self.assertEqual(self.run_py(
-            "session_learning.py", "--decide", slug, "--decision", "accepted", "--reason", "ok").returncode, 0)
+        self.assertEqual(self.decide(slug, "accepted").returncode, 0)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "done").returncode, 0)
-        res = self.run_py("session_learning.py", "--decide", slug, "--decision", "rejected", "--reason", "late")
+        res = self.decide(slug, "rejected", "changed my mind")
         self.assertEqual(res.returncode, EXIT_REFUSED, res.stdout + res.stderr)
         after = self.stored(slug)
         self.assertEqual((after["status"], after["applied"]), ("accepted", True))
@@ -262,14 +315,13 @@ class ProposalGateGuards(ProposalCase):
         listed = self.run_py("session_learning.py", "--pending", "--json")
         self.assertEqual(listed.returncode, EXIT_ERROR, listed.stdout + listed.stderr)
         self.assertEqual(json.loads(listed.stdout)["unreadable"], [slug + ".json"])
-        decided = self.run_py("session_learning.py", "--decide", slug, "--decision", "rejected", "--reason", "x")
+        decided = self.decide(slug, "rejected")
         self.assertNotEqual(decided.returncode, 0, "a proposal the queue cannot show must not be decidable")
         self.assertNotIn("status", self.stored(slug))
 
     def test_applying_twice_is_refused_and_keeps_the_first_record(self):
         slug = self.propose()
-        self.assertEqual(self.run_py(
-            "session_learning.py", "--decide", slug, "--decision", "accepted", "--reason", "ok").returncode, 0)
+        self.assertEqual(self.decide(slug, "accepted").returncode, 0)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug, "--reason", "first").returncode, 0)
         again = self.run_py("session_learning.py", "--applied", slug, "--reason", "second")
         self.assertEqual(again.returncode, EXIT_REFUSED, again.stdout + again.stderr)
@@ -401,6 +453,32 @@ class DoctorGuards(KitEnvCase):
         shutil.copytree(KIT_ROOT / "skills", self.store)
         self.claude_skills = self.home / ".claude" / "skills"
         self.claude_skills.mkdir()
+
+    def test_hostile_text_does_not_stall_the_doctor(self):
+        # The steward bot runs doctor over SKILL.md files written by strangers. Each text below
+        # took minutes before, because a pattern retried every blank line from every position.
+        head = "---\nname: x-skill\ndescription: %s\n---\n" % ("a" * 50)
+        size = 1_000_000
+        hostile = {
+            "blank lines in the body": head + "\n" * size,
+            "blank lines after an opening ---": "---" + "\n" * size,
+            "an unclosed fence of blank lines": head + "```sh\n" + " \n" * (size // 2),
+        }
+        for label, text in hostile.items():
+            with self.subTest(label):
+                store = Path(self.tmp.name) / label.replace(" ", "-")
+                (store / "x-skill").mkdir(parents=True)
+                (store / "x-skill" / "SKILL.md").write_text(text, encoding="utf-8")
+                for script, args in (
+                    ("skills_doctor.py", ["--store", str(store), "--no-globals"]),
+                    ("skill_match.py", ["--store", str(store), "--rebuild"]),
+                ):
+                    res = subprocess.run(
+                        [sys.executable, str(KIT_ROOT / "engine" / script)] + args,
+                        env=self.env, capture_output=True, text=True, check=False, timeout=20,
+                    )
+                    self.assertNotIn("Traceback", res.stderr, "finishing fast by crashing does not count")
+                    self.assertRegex(res.stdout, r"1 skills", script)
 
     def test_empty_store_is_not_reported_as_healthy(self):
         empty = Path(self.tmp.name) / "empty-store"

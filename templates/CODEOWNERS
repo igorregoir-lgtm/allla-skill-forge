@@ -1,0 +1,22 @@
+# Human review for shared skills.
+#
+# Copy this file to .github/CODEOWNERS in the repository that holds your skills and
+# replace @your-org/skill-reviewers with a team, or with people (@user), who may approve
+# a skill. Everyone listed needs write access to the repository.
+#
+# The file alone blocks nothing. In the branch protection rule (or ruleset) of the default
+# branch, turn on:
+#   - Require a pull request before merging, with at least 1 approval
+#   - Require review from Code Owners
+#   - Dismiss stale approvals when new commits are pushed
+#   - Do not allow bypassing the above settings
+#
+# Give coding agents their own GitHub account, outside this list. An agent that works with
+# your login approves as you, and GitHub cannot tell the difference.
+
+# "skills/" without a leading slash covers a folder of that name at any depth, such as
+# .claude/skills/. Skills kept anywhere else need a line of their own.
+skills/              @your-org/skill-reviewers
+SKILL.md             @your-org/skill-reviewers
+SKILL-LOG.md         @your-org/skill-reviewers
+/.github/CODEOWNERS  @your-org/skill-reviewers
