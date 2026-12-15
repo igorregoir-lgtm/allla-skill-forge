@@ -433,6 +433,9 @@ MUTANTS: List[Mutant] = [
     Mutant("W2", "separar stages its text without git's conversion", "engine/separar.py",
            '"--stdin", "--path=" + git_path,', '"--stdin",',
            ["test_defect_guards.SepararGuards"]),
+    Mutant("W3", "a Windows link target keeps its \\\\?\\ prefix", "engine/kit_io.py",
+           'return target[len("\\\\\\\\?\\\\"):]', "return target",
+           ["test_single_source.ReadLink"]),
     # Security floor held by `overrides` in the bot's package.json (1.6.3).
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",

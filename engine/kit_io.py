@@ -68,6 +68,18 @@ def exclusive_lock(lock_path: Path) -> Iterator[None]:
             yield
 
 
+def read_link(link: Path) -> str:
+    r"""The target a symlink names, as a plain path. Windows hands it back as an extended path
+    (\\?\C:\..., or \\?\UNC\server\... for a share), a form no other path the engine builds
+    carries, so a link of this store would never compare equal to the store."""
+    target = os.readlink(str(link))
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[len("\\\\?\\UNC\\"):]
+    if target.startswith("\\\\?\\"):
+        return target[len("\\\\?\\"):]
+    return target
+
+
 def atomic_write_text(target: Path, text: str) -> None:
     """Writes `text` to a temporary file next to `target`, forces it to disk, then renames it over
     `target`. A reader sees the old file or the new one, never half of one."""
