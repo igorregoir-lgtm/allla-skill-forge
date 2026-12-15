@@ -20,6 +20,9 @@
     "typescript": "6.0.3"
   },
   "overrides": {
+    "@grok/agent-sdk": {
+      "minimatch": "^11.0.13"
+    },
     "@opentelemetry/core": "^2.8.0"
   }
 }
