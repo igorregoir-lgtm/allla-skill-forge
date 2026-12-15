@@ -111,6 +111,30 @@ A trava que o agente não atravessa é a revisão humana imposta pelo servidor d
 2. Proteja o ramo padrão: exija pull request, exija revisão dos Code Owners, descarte aprovações antigas e não permita contornar a regra.
 3. Dê aos agentes de código uma conta própria no GitHub. Um agente que usa o seu login aprova como se fosse você.
 
+## O Livro de Propostas
+
+Cada passo de uma proposta (criada, aceita ou recusada, aplicada) vira uma linha em `$SKILLFORGE_DATA/state/ledger.jsonl`. Cada linha leva o hash da linha anterior, e um arquivo-âncora ao lado do livro guarda a contagem e o último hash. Os arquivos de proposta em `state/proposals/` são uma projeção do livro: `--decide` e `--applied` recusam a proposta cujo arquivo difere do livro ou que o livro nunca registrou, de modo que um arquivo editado à mão não atravessa a trava de aprovação. O `--applied` também recusa enquanto o `SKILL-LOG.md` não tiver uma linha com o identificador (slug) da proposta.
+
+```bash
+python3 engine/session_learning.py --verify-chain   # 0 íntegro, 2 achou problema, 1 nada a verificar
+```
+
+O `skills_doctor.py` roda a mesma checagem quando confere a máquina (sem `--no-globals`). As propostas anteriores à 1.4.0 entram no livro como estão, quando a primeira proposta ou decisão o inicia; cada uma fica registrada como `adopted`, e não como decisão que alguém acompanhou.
+
+Um livro danificado trava toda proposta, decisão e `--applied` até uma pessoa agir. Guarde os arquivos danificados como registro e tire `ledger.jsonl` e `ledger.jsonl.anchor.json` de `state/`; a próxima gravação inicia um livro novo, que adota os arquivos de proposta como estiverem naquele momento.
+
+O nível, dito sem rodeio: o livro revela acidente, fim cortado e edição descuidada. Quem controla a pasta de dados consegue reescrever o livro e a âncora juntos. Para um registro que resista a isso, guarde as skills num repositório cujas revisões o servidor de git imponha (veja acima).
+
+## Privacidade
+
+Por padrão, os ganchos guardam de cada pedido o tamanho e um hash curto, nunca o texto. Defina `SKILLFORGE_LOG_PROMPTS=1` para guardar também os primeiros caracteres do pedido que corrigiu uma skill ou que nenhuma skill atendeu; qualquer outro valor mantém o padrão. Para apagar o texto guardado antes, inclusive por versões anteriores à 1.4.0:
+
+```bash
+python3 engine/session_learning.py --purge-prompts
+```
+
+As notas de agente gravadas com `--observe` não são texto de pedido e ficam. Um arquivo de telemetria é trocado por um novo quando passa de um limite de tamanho; ficam algumas gerações anteriores (`ROTATED_GENERATIONS` em `engine/paths.py`) e as mais antigas são apagadas. Cada pedido lê só o fim de cada arquivo.
+
 ## Variáveis de Ambiente (Sobrescritas Opcionais)
 
 | Variável | Padrão | Finalidade |
@@ -119,6 +143,7 @@ A trava que o agente não atravessa é a revisão humana imposta pelo servidor d
 | `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
+| `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 
 ## Códigos de Saída
 

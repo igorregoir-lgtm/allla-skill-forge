@@ -40,6 +40,22 @@ def store_dir(explicit: Optional[str] = None) -> Path:
     return kit_root() / "skills"
 
 
+# How many older generations of a telemetry file are kept once it rotates (RF-31).
+ROTATED_GENERATIONS = 2
+
+
+def telemetry_files(name: str) -> List[Path]:
+    """The telemetry file `name` and its rotated generations that exist, oldest first."""
+    base = state_dir() / name
+    older = [base.with_name("%s.%d" % (base.name, i)) for i in range(ROTATED_GENERATIONS, 0, -1)]
+    return [p for p in older + [base] if p.is_file()]
+
+
+def ledger_path() -> Path:
+    """The hash-chained ledger of proposal events (RF-29); its anchor sits next to it."""
+    return state_dir() / "ledger.jsonl"
+
+
 def skill_log_path() -> Path:
     env_log = os.environ.get("SKILLFORGE_LOG")
     if env_log:

@@ -32,9 +32,22 @@ except ImportError:
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ledger  # noqa: E402
 import paths  # noqa: E402
 import skill_match  # noqa: E402
-from exitcodes import EXIT_REFUSED  # noqa: E402
+from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
+
+# Telemetry growth (RF-31): a prompt reads only the end of a file, and a file rotates past this size.
+TELEMETRY_ROTATE_BYTES = 4 * 1024 * 1024
+TAIL_BYTES = 256 * 1024
+
+# Prompt text (RF-30) stays off the disk unless the user sets this variable to exactly "1".
+LOG_PROMPTS_ENV = "SKILLFORGE_LOG_PROMPTS"
+# What a hook may have kept of a prompt, by file: the field, and which records carry it.
+PROMPT_TEXT_FIELDS: Tuple[Tuple[str, str, Callable[[Dict[str, Any]], bool]], ...] = (
+    ("observations.jsonl", "note", lambda rec: rec.get("source") == "correction_hook"),
+    ("skill-match-gaps.jsonl", "prompt_preview", lambda rec: True),
+)
 
 CORRECTION_RE = re.compile(
     r"\b(wrong|incorrect|no,\s+do|instead\s+of|that\s+failed|stop\s+doing|don't\s+do|"
@@ -117,12 +130,12 @@ def _state_lock() -> Iterator[None]:
             yield
 
 
-def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
+def _atomic_write_text(target: Path, text: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+            fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_name, target)
@@ -134,20 +147,32 @@ def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
         raise
 
 
+def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
+    _atomic_write_text(target, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+
+def _rotate(target: Path) -> None:
+    """Shifts name -> name.1 -> name.2 ...; the oldest generation past the kept count is replaced."""
+    for i in range(paths.ROTATED_GENERATIONS, 0, -1):
+        newer = target if i == 1 else target.with_name("%s.%d" % (target.name, i - 1))
+        if newer.exists():
+            os.replace(newer, target.with_name("%s.%d" % (target.name, i)))
+
+
 def _append_jsonl(filename: str, record: Dict[str, Any]) -> None:
-    line = json.dumps(record, ensure_ascii=False) + "\n"
+    line = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
     with _state_lock():
         target = paths.state_dir() / filename
-        with open(target, "a", encoding="utf-8") as fh:
+        size = target.stat().st_size if target.is_file() else 0
+        if size and size + len(line) > TELEMETRY_ROTATE_BYTES:
+            _rotate(target)
+        with open(target, "ab") as fh:
             fh.write(line)
 
 
-def _read_jsonl(filename: str) -> List[Dict[str, Any]]:
-    target = paths.state_dir() / filename
-    if not target.is_file():
-        return []
+def _parse_jsonl(text: str) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    for ln in target.read_text(encoding="utf-8", errors="replace").splitlines():
+    for ln in text.splitlines():
         ln = ln.strip()
         if not ln:
             continue
@@ -158,6 +183,36 @@ def _read_jsonl(filename: str) -> List[Dict[str, Any]]:
         except ValueError:
             continue
     return out
+
+
+def _read_jsonl(filename: str) -> List[Dict[str, Any]]:
+    """Every record of a telemetry file, its rotated generations first. For commands, not hooks."""
+    out: List[Dict[str, Any]] = []
+    for path in paths.telemetry_files(filename):
+        out.extend(_parse_jsonl(path.read_text(encoding="utf-8", errors="replace")))
+    return out
+
+
+def _read_jsonl_tail(filename: str) -> List[Dict[str, Any]]:
+    """The newest records of a telemetry file: at most TAIL_BYTES read from the end, across a rotation.
+
+    A hook runs on every prompt, so it never reads a whole file that only grows."""
+    budget = TAIL_BYTES
+    chunks: List[bytes] = []
+    for path in reversed(paths.telemetry_files(filename)):
+        if budget <= 0:
+            break
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            start = max(0, size - budget)
+            fh.seek(start)
+            data = fh.read()
+        budget -= len(data)
+        if start > 0:
+            # The window opened in the middle of a line: that partial line is not a record.
+            data = data.split(b"\n", 1)[1] if b"\n" in data else b""
+        chunks.append(data)
+    return _parse_jsonl(b"\n".join(reversed(chunks)).decode("utf-8", "replace"))
 
 
 def _proposals_dir(create: bool = False) -> Path:
@@ -183,7 +238,7 @@ def _read_stdin_json() -> Dict[str, Any]:
 def _recent_skill_for_session(session_id: str) -> Optional[str]:
     if not session_id:
         return None
-    for rec in reversed(_read_jsonl("skills-used.jsonl")):
+    for rec in reversed(_read_jsonl_tail("skills-used.jsonl")):
         if rec.get("session") == session_id and rec.get("skill"):
             return str(rec["skill"])
     return None
@@ -237,6 +292,138 @@ def _find_single_proposal(slug_query: str) -> Optional[Dict[str, Any]]:
     return matches[0]
 
 
+def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
+    """What a proposal file says, in the terms the ledger records. The text is kept as its hash."""
+    return {
+        "kind": str(prop.get("kind") or ""),
+        "skill": str(prop.get("skill") or ""),
+        "title": str(prop.get("title") or ""),
+        "text_sha": hashlib.sha256(str(prop.get("text") or "").encode("utf-8")).hexdigest(),
+        "status": prop.get("status"),
+        "applied": prop.get("applied") is True,
+        "decided_by": str(prop.get("decided_by") or ""),
+        "decision_reason": str(prop.get("decision_reason") or ""),
+    }
+
+
+def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[str], List[str]]:
+    """Each proposal's state as the ledger tells it, the slugs applied under the ledger, and problems."""
+    states: Dict[str, Dict[str, Any]] = {}
+    applied: List[str] = []
+    problems: List[str] = []
+    for number, body in enumerate(bodies):
+        event, slug = body.get("event"), body.get("slug")
+        if event in ("created", "adopted"):
+            if slug in states or not isinstance(body.get("state"), dict):
+                problems.append("ledger event %d records proposal %s a second time or without a state" % (number, slug))
+                continue
+            states[slug] = dict(body["state"])
+        elif slug not in states:
+            problems.append("ledger event %d (%s) names proposal %s, which it never created" % (number, event, slug))
+        elif event in ("accepted", "rejected"):
+            states[slug].update(status=event, decided_by=body.get("by", ""), decision_reason=body.get("reason", ""))
+        elif event == "applied":
+            states[slug]["applied"] = True
+            applied.append(str(slug))
+        else:
+            problems.append("ledger event %d has an unknown kind %r" % (number, event))
+    return states, applied, problems
+
+
+def _ledger_view(start: bool) -> Tuple[Dict[str, Dict[str, Any]], List[str], List[str]]:
+    """Verifies and replays the ledger. With `start`, and only while no ledger exists, starts it by
+    adopting the proposal files on disk: after that day a file the ledger never saw is damage."""
+    lpath = paths.ledger_path()
+    if start and not lpath.exists() and not ledger.anchor_path(lpath).exists():
+        for prop in _load_proposals():
+            slug = str(prop.get("slug") or Path(str(prop["_file"])).stem)
+            ledger.append(lpath, {"event": "adopted", "slug": slug, "ts": _now_iso(), "state": _projection(prop)})
+    problems = ledger.verify(lpath)
+    if problems:
+        return {}, [], ["the ledger is damaged: %s" % p for p in problems]
+    return _replay(ledger.read_bodies(lpath))
+
+
+def _ledger_refusal(prop: Dict[str, Any], states: Dict[str, Dict[str, Any]]) -> str:
+    """Why this proposal file cannot be trusted as the ledger's projection; empty when it can."""
+    slug = str(prop.get("slug") or "")
+    state = states.get(slug)
+    if state is None:
+        return "proposal %s is not in the ledger: its file was written by hand after the ledger started" % slug
+    differs = [field for field, value in _projection(prop).items() if state.get(field) != value]
+    if differs:
+        return "proposal %s differs from the ledger in %s: its file was edited by hand" % (
+            slug, ", ".join(field.replace("_sha", "") for field in differs))
+    return ""
+
+
+def _skill_log_names(slug: str) -> Tuple[Optional[bool], str]:
+    """Whether SKILL-LOG.md names the proposal (None when the log cannot be read), and why not."""
+    log = paths.skill_log_path()
+    try:
+        text = log.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, "SKILL-LOG.md not found at %s" % log
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, "SKILL-LOG.md cannot be read (%s)" % exc.__class__.__name__
+    # A whole slug only: "...-x" must not count as logged because "...-x-2" is.
+    if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), text):
+        return True, ""
+    return False, "proposal %s was applied, but SKILL-LOG.md has no row naming it" % slug
+
+
+def verify_chain() -> Tuple[List[str], int, int]:
+    """Problems, ledger events and proposal files checked. Read-only: it never starts the ledger."""
+    with _state_lock():
+        states, applied, problems = _ledger_view(start=False)
+        events = 0 if problems else len(ledger.read_bodies(paths.ledger_path()))
+        items, unreadable = _scan_proposals()
+    problems += ["proposal file %s cannot be read as a proposal" % name for name in unreadable]
+    if events:
+        for prop in items:
+            refusal = _ledger_refusal(prop, states)
+            if refusal:
+                problems.append(refusal)
+        on_disk = {str(prop.get("slug") or "") for prop in items}
+        problems += ["proposal %s is in the ledger, but its file is missing" % s for s in sorted(set(states) - on_disk)]
+        for slug in applied:
+            logged, why = _skill_log_names(slug)
+            if not logged:
+                problems.append(why)
+                if logged is None:
+                    break
+    return problems, events, len(items) + len(unreadable)
+
+
+def ledger_started() -> bool:
+    lpath = paths.ledger_path()
+    return lpath.exists() or ledger.anchor_path(lpath).exists()
+
+
+def cmd_verify_chain(args: argparse.Namespace) -> int:
+    if not ledger_started():
+        waiting = len(_load_proposals())
+        print("nothing to verify: no ledger yet%s" % (
+            " (the next proposal or decision starts it and adopts %d proposal files)" % waiting if waiting else ""))
+        return EXIT_ERROR
+    try:
+        problems, events, files = verify_chain()
+    except OSError as exc:
+        print("--verify-chain: cannot read the state (%s)" % exc.__class__.__name__, file=sys.stderr)
+        return EXIT_ERROR
+    print("ledger: %d events, %d proposal files, %d problems" % (events, files, len(problems)))
+    for problem in problems:
+        print("  [ERROR] %s" % problem)
+    return EXIT_REFUSED if problems else 0
+
+
+def _refuse_on_ledger(problems: List[str], command: str) -> int:
+    for problem in problems:
+        print("%s: %s" % (command, problem), file=sys.stderr)
+    print("%s: nothing was changed; run --verify-chain for the whole report" % command, file=sys.stderr)
+    return EXIT_REFUSED
+
+
 def cmd_propose(args: argparse.Namespace) -> int:
     body = args.text
     if args.text_from:
@@ -249,11 +436,14 @@ def cmd_propose(args: argparse.Namespace) -> int:
         print("--propose: the proposal text is empty", file=sys.stderr)
         return EXIT_REFUSED
     with _state_lock():
+        states, _, problems = _ledger_view(start=True)
+        if problems:
+            return _refuse_on_ledger(problems, "--propose")
         slug = "%s-%s-%s" % (_today(), _slugify(args.kind), _slugify(args.skill or args.title))
         pdir = _proposals_dir(create=True)
         target = pdir / (slug + ".json")
         n = 2
-        while target.exists():
+        while target.exists() or target.stem in states:
             target = pdir / ("%s-%d.json" % (slug, n))
             n += 1
         now = _now_iso()
@@ -268,6 +458,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
             "applied": False,
             "history": [{"ts": now, "event": "created"}],
         }
+        # The ledger first: the file is its projection, never the other way round.
+        ledger.append(paths.ledger_path(), {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
         _atomic_write_json(target, obj)
     print("proposal saved: %s (%s)" % (obj["slug"], target))
     return 0
@@ -303,10 +495,16 @@ def cmd_decide(args: argparse.Namespace) -> int:
     # Not proof of a human, only a fact worth keeping: agents usually run without a terminal.
     via = "terminal" if sys.stdin is not None and sys.stdin.isatty() else "non-interactive"
     with _state_lock():
+        states, _, problems = _ledger_view(start=True)
+        if problems:
+            return _refuse_on_ledger(problems, "--decide")
         prop = _find_single_proposal(args.slug)
         if prop is None:
             return 1
         slug = prop.get("slug", args.slug)
+        refusal = _ledger_refusal(prop, states)
+        if refusal:
+            return _refuse_on_ledger([refusal], "--decide")
         current = str(prop["status"])
         if prop.get("applied"):
             print("proposal %s was already applied; its decision is final" % slug, file=sys.stderr)
@@ -325,6 +523,9 @@ def cmd_decide(args: argparse.Namespace) -> int:
         prop.setdefault("history", []).append(
             {"ts": now, "event": args.decision, "by": by, "via": via, "reason": reason}
         )
+        ledger.append(paths.ledger_path(), {
+            "event": args.decision, "slug": slug, "ts": now, "by": by, "via": via, "reason": reason,
+        })
         _atomic_write_json(fpath, prop)
     print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
     return 0
@@ -332,9 +533,15 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
 def cmd_applied(args: argparse.Namespace) -> int:
     with _state_lock():
+        states, _, problems = _ledger_view(start=True)
+        if problems:
+            return _refuse_on_ledger(problems, "--applied")
         prop = _find_single_proposal(args.slug)
         if prop is None:
             return 1
+        refusal = _ledger_refusal(prop, states)
+        if refusal:
+            return _refuse_on_ledger([refusal], "--applied")
         if prop.get("applied"):
             print(
                 "proposal %s was already applied; the first record stands" % prop.get("slug", args.slug),
@@ -348,6 +555,12 @@ def cmd_applied(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_REFUSED
+        logged, why = _skill_log_names(str(prop.get("slug")))
+        if not logged:
+            print("--applied: %s; add its row first (skill-creator, step 3)" % (
+                why if logged is None else "SKILL-LOG.md has no row naming proposal %s" % prop.get("slug")),
+                file=sys.stderr)
+            return EXIT_ERROR if logged is None else EXIT_REFUSED
         if not prop.get("decided_by"):
             print(
                 "warning: proposal %s was accepted before decisions carried a name; it has no name on record"
@@ -360,6 +573,9 @@ def cmd_applied(args: argparse.Namespace) -> int:
         prop["applied_at"] = now
         prop["applied_note"] = args.reason or ""
         prop.setdefault("history", []).append({"ts": now, "event": "applied", "reason": args.reason or ""})
+        ledger.append(paths.ledger_path(), {
+            "event": "applied", "slug": prop["slug"], "ts": now, "note": args.reason or "",
+        })
         _atomic_write_json(fpath, prop)
     print("proposal %s marked applied" % prop["slug"])
     return 0
@@ -444,10 +660,51 @@ def cmd_evidence(args: argparse.Namespace) -> int:
 def _already_recorded_prompt(session_id: str, prompt_hash: str) -> bool:
     if not session_id:
         return False
-    for rec in reversed(_read_jsonl("prompts.jsonl")[-50:]):
+    for rec in reversed(_read_jsonl_tail("prompts.jsonl")[-50:]):
         if rec.get("session") == session_id and rec.get("prompt_sha") == prompt_hash:
             return True
     return False
+
+
+def _log_prompt_text() -> bool:
+    """Prompt text is kept only on an explicit "1": a typo or "true" keeps the default, which is off."""
+    return os.environ.get(LOG_PROMPTS_ENV) == "1"
+
+
+def cmd_purge_prompts(args: argparse.Namespace) -> int:
+    """Removes the prompt text hooks kept, current file and rotated generations. Agent notes stay."""
+    purged = dropped = files = 0
+    with _state_lock():
+        for name, field, carries_prompt in PROMPT_TEXT_FIELDS:
+            for path in paths.telemetry_files(name):
+                kept: List[str] = []
+                changed = False
+                for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not raw.strip():
+                        continue
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        rec = None
+                    if not isinstance(rec, dict):
+                        # Nothing can tell what an unreadable line holds, so it goes too.
+                        dropped += 1
+                        changed = True
+                        continue
+                    if field in rec and carries_prompt(rec):
+                        del rec[field]
+                        rec["purged"] = True
+                        purged += 1
+                        changed = True
+                        kept.append(json.dumps(rec, ensure_ascii=False))
+                    else:
+                        kept.append(raw)
+                if changed:
+                    _atomic_write_text(path, "".join(line + "\n" for line in kept))
+                    files += 1
+    print("purged prompt text from %d records in %d files (%d unreadable line%s dropped)"
+          % (purged, files, dropped, "" if dropped == 1 else "s"))
+    return 0
 
 
 def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]:
@@ -464,16 +721,21 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
         "chars": len(prompt_text),
         "prompt_sha": prompt_sha,
     })
+    keep_text = _log_prompt_text()
     last_skill = _recent_skill_for_session(session_id)
     if last_skill and CORRECTION_RE.search(prompt_text):
-        _append_jsonl("observations.jsonl", {
+        correction: Dict[str, Any] = {
             "ts": _now_iso(),
             "harness": harness,
             "session": session_id,
             "skill": last_skill,
-            "note": prompt_text[:200],
+            "prompt_sha": prompt_sha,
+            "chars": len(prompt_text),
             "source": "correction_hook",
-        })
+        }
+        if keep_text:
+            correction["note"] = prompt_text[:200]
+        _append_jsonl("observations.jsonl", correction)
         if SAFE_SKILL_NAME_RE.fullmatch(last_skill):
             notices.append(
                 "[skill-forge] Correction detected after using skill `%s`. "
@@ -481,12 +743,16 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
             )
     hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
     if not hits and len(prompt_text.split()) >= 5:
-        _append_jsonl("skill-match-gaps.jsonl", {
+        gap: Dict[str, Any] = {
             "ts": _now_iso(),
             "harness": harness,
             "session": session_id,
-            "prompt_preview": prompt_text[:160],
-        })
+            "prompt_sha": prompt_sha,
+            "chars": len(prompt_text),
+        }
+        if keep_text:
+            gap["prompt_preview"] = prompt_text[:160]
+        _append_jsonl("skill-match-gaps.jsonl", gap)
     elif hits and hits[0]["score"] >= 0.4:
         suggested = [
             str(h["name"]) for h in hits[:3]
@@ -621,6 +887,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--pending", action="store_true")
     sub.add_argument("--observe", action="store_true")
     sub.add_argument("--evidence", action="store_true")
+    sub.add_argument("--verify-chain", action="store_true",
+                     help="Recompute the proposal ledger and check the proposal files and SKILL-LOG.md against it")
+    sub.add_argument("--purge-prompts", action="store_true",
+                     help="Remove the prompt text that hooks kept (see %s)" % LOG_PROMPTS_ENV)
     sub.add_argument("--agy-invocation", action="store_true")
     sub.add_argument("--agy-tool", action="store_true")
     sub.add_argument("--agy-stop", action="store_true")
@@ -661,6 +931,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_observe(args)
     if args.evidence:
         return cmd_evidence(args)
+    if args.verify_chain:
+        return cmd_verify_chain(args)
+    if args.purge_prompts:
+        return cmd_purge_prompts(args)
     hooks = (
         ("agy_invocation", cmd_agy_invocation),
         ("agy_tool", cmd_agy_tool),

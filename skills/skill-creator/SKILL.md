@@ -15,7 +15,7 @@ Creates or modifies skills with repeatable quality gates so skills stay sharp, d
    - Place the skill at `<store>/<kebab-case-name>/SKILL.md`.
    - Start with valid YAML frontmatter containing `name` (exact directory match) and a clear third-person `description` (`>= 40` chars) stating *what* it does and *when* to trigger.
    - Keep `SKILL.md` under 450 lines; move heavy templates, catalogs, and benchmarks into linked `references/` files.
-3. **Record the change (append-only):** Add one dated row to `SKILL-LOG.md` (`~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`). If `SKILL-LOG.md` is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs:
+3. **Record the change (append-only):** Add one dated row to `SKILL-LOG.md` (`~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`). When the change applies a proposal, name its slug in the row: `--applied` refuses until the log names it. If `SKILL-LOG.md` is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs:
 
 ```bash
 SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"

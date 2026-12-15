@@ -253,6 +253,7 @@ class SkillForgeKitTests(KitEnvCase):
 
         # Exact-match priority allows deciding slug1 even when slug2 starts with slug1
         self.assertEqual(self.decide(slug1, "accepted").returncode, 0)
+        self.log_change(slug1)
         self.assertEqual(self.run_py("session_learning.py", "--applied", slug1, "--reason", "done").returncode, 0)
         self.assertEqual(self.decide(slug2, "rejected", "Duplicate of the first.").returncode, 0)
         pend_after = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)

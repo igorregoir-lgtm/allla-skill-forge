@@ -111,6 +111,30 @@ The gate an agent cannot pass is a human review enforced by the git host. If you
 2. Protect the default branch: require a pull request, require review from Code Owners, dismiss stale approvals, and do not allow bypassing.
 3. Give coding agents their own GitHub account. An agent that uses your login approves as you.
 
+## The Proposal Ledger
+
+Every step of a proposal (created, accepted or rejected, applied) is one line in `$SKILLFORGE_DATA/state/ledger.jsonl`. Each line carries the hash of the line before it, and an anchor file next to the ledger holds the count and the last hash. The proposal files in `state/proposals/` are a projection of the ledger: `--decide` and `--applied` refuse a proposal whose file differs from the ledger or that the ledger never recorded, so a file edited by hand cannot skip the approval gate. `--applied` also refuses until `SKILL-LOG.md` has a row that names the proposal's slug.
+
+```bash
+python3 engine/session_learning.py --verify-chain   # 0 intact, 2 a problem was found, 1 nothing to verify
+```
+
+`skills_doctor.py` runs the same check when it checks this machine (without `--no-globals`). Proposals made before 1.4.0 enter the ledger as they stand when the first proposal or decision starts it; each one is recorded as `adopted`, not as a decision anybody watched.
+
+A damaged ledger stops every proposal, decision and `--applied` until a person acts. Keep the damaged files for the record and move `ledger.jsonl` and `ledger.jsonl.anchor.json` out of `state/`; the next write starts a new ledger that adopts the proposal files as they stand at that moment.
+
+The level, stated plainly: the ledger reveals accidents, a cut tail and careless edits. Someone who controls the data directory can rewrite the ledger and its anchor together. For a record that resists that, keep the skills in a repository whose reviews the git host enforces (see above).
+
+## Privacy
+
+By default the hooks keep, for each prompt, its length and a short hash, never its text. Set `SKILLFORGE_LOG_PROMPTS=1` to also keep the first characters of a prompt that corrected a skill or that no skill matched; any other value keeps the default. To remove text kept earlier, including by versions before 1.4.0:
+
+```bash
+python3 engine/session_learning.py --purge-prompts
+```
+
+Agent notes recorded with `--observe` are not prompt text, and they stay. A telemetry file is replaced by a new one once it passes a size limit; a few older generations are kept (`ROTATED_GENERATIONS` in `engine/paths.py`) and anything older is deleted. A prompt reads only the end of each file.
+
 ## Environment Variables (Optional Overrides)
 
 | Variable | Default | Purpose |
@@ -119,6 +143,7 @@ The gate an agent cannot pass is a human review enforced by the git host. If you
 | `SKILLFORGE_DATA` | `~/.skillforge` (or `PLUGIN_DATA`) | Base directory for state, logs, and index |
 | `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` or `<root>/skills` | Canonical skills store |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
+| `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 
 ## Exit Codes
 
