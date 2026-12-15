@@ -55,7 +55,8 @@ def external_clis(raw: str) -> collections.Counter:
     return counts
 
 
-def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None) -> int:
+def validate_store(store: Path, check_globals: bool = True, only_skill: Optional[str] = None,
+                   ledger_counts_only: bool = False) -> int:
     errors: List[str] = []
     warns: List[str] = []
 
@@ -149,7 +150,10 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
             problems = session_learning.verify_chain()[0]
         except OSError as exc:
             problems = ["the state cannot be read (%s)" % exc.__class__.__name__]
-        errors.extend("ledger: %s" % problem for problem in problems)
+        if ledger_counts_only and problems:
+            errors.append("ledger: %d issue(s). Run --verify-chain locally for details." % len(problems))
+        else:
+            errors.extend("ledger: %s" % problem for problem in problems)
 
     print("skills_doctor: %d skills (%d errors, %d warnings)" % (len(entries), len(errors), len(warns)))
     for e in errors:
@@ -168,8 +172,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-globals", action="store_true",
                         help="Check only the store: skip global tool directories and the proposal ledger")
     parser.add_argument("--skill", help="Validate only one skill by name")
+    parser.add_argument("--ledger-counts-only", action="store_true",
+                        help="Report only the number of ledger problems when sharing diagnostics")
     args = parser.parse_args(argv)
-    return validate_store(paths.store_dir(args.store), check_globals=not args.no_globals, only_skill=args.skill)
+    return validate_store(paths.store_dir(args.store), check_globals=not args.no_globals, only_skill=args.skill,
+                          ledger_counts_only=args.ledger_counts_only)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Shared isolated environment for the kit's tests (never touches the real user HOME)."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -52,15 +54,38 @@ class KitEnvCase(unittest.TestCase):
         self.env.pop("SKILLFORGE_STATE", None)
         self.env.pop("SKILLFORGE_RESULTS", None)
 
-    def run_py(self, script: str, *args: str, stdin_text: str = "") -> subprocess.CompletedProcess:
+    def run_py(self, script: str, *args: str, stdin_text: str = "",
+               cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, str(KIT_ROOT / "engine" / script)] + list(args),
             input=stdin_text,
+            cwd=cwd,
             env=self.env,
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def invoice_repository(self) -> Path:
+        """The application under review lives outside both the kit and its data files."""
+        project = Path(self.tmp.name) / "invoice-app"
+        if not project.exists():
+            (project / ".git").mkdir(parents=True)
+            (project / "tests").mkdir()
+            (project / "README.md").write_text("# Invoice import and validation\n", encoding="utf-8")
+            (project / "tests" / "test_invoices.py").write_text(
+                "def test_import_invoices():\n    pass\n", encoding="utf-8")
+        return project
+
+    def invoice_reference(self) -> str:
+        result = self.run_py("session_learning.py", "--work-context", "--repository", str(self.invoice_repository()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        items = json.loads(result.stdout)["items"]
+        matches = [item for item in items if item["source"] == "repository" and "test_invoices" in item["hint"]]
+        self.assertTrue(matches, result.stdout)
+        ref = matches[0]["ref"]
+        self.assertRegex(ref, r"^repository-[0-9a-f]{16}$")
+        return ref
 
     def decide(
         self, slug: str, decision: str, reason: str = "Reviewed and agreed.", by: str = "Ana Reviewer"

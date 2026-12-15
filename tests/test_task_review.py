@@ -23,6 +23,7 @@ class TaskReview(KitEnvCase):
     def assert_review(self, notice):
         self.assertIn("before finishing", notice.lower())
         self.assertIn("--pending", notice)
+        self.assertIn("--work-context", notice)
         self.assertIn("--propose", notice)
         self.assertIn("approval", notice.lower())
         self.assertNotIn("/skill-end", notice)
@@ -84,13 +85,23 @@ class ProjectRules(KitEnvCase):
         self.assertIsNotNone(script)
         commands = script.group(1)
         self.assertIn("--pending", commands)
+        self.assertIn("--work-context", commands)
         self.assertIn("--propose", commands)
-        self.assertNotIn("--decide", commands)
+        for flag in ("--review-packet", "--review-from", "--context-from", "--decide"):
+            self.assertNotIn(flag, commands)
+        self.assertLess(commands.index("--work-context"), commands.index("--propose"))
+        benefit = "The invoice import tests can detect duplicates before a release."
+        reason = "The new command ran the project checks successfully."
         commands = commands.replace("<skill>", "run-tests").replace("<title>", "Update test command")
         commands = commands.replace("<cause and exact change>", "Project moved to pnpm. Use pnpm test.")
-        result = subprocess.run([BASH, "-ec", commands], env=self.env, cwd=self.home,
+        commands = commands.replace("<benefit>", benefit).replace("<approve or reject>", "approve")
+        commands = commands.replace("<reason>", reason)
+        result = subprocess.run([BASH, "-ec", commands], env=self.env, cwd=self.invoice_repository(),
                                 capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("test_invoices", result.stdout)
+        self.assertIn(benefit, result.stdout)
+        self.assertIn(reason, result.stdout)
         pending = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)
         self.assertEqual(pending["pending"], 1)
         item = pending["items"][0]

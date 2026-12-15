@@ -62,14 +62,14 @@ def _reject_constant(name: str) -> Any:
     raise ValueError("%s is not JSON" % name)
 
 
-def _loads(text: str) -> Any:
+def loads(text: str) -> Any:
     return json.loads(text, object_pairs_hook=_no_duplicate_keys, parse_constant=_reject_constant)
 
 
 def _check_record(line: str, seq: int, prev_hash: str) -> Tuple[Optional[Dict[str, Any]], str]:
     """Returns the record, or None and why it cannot be the record number `seq` of this chain."""
     try:
-        rec = _loads(line)
+        rec = loads(line)
     except ValueError as exc:
         return None, "not a JSON record (%s)" % exc
     if not isinstance(rec, dict) or set(rec) != RECORD_KEYS:
@@ -93,7 +93,7 @@ def _load_anchor(ledger: Path) -> Optional[Dict[str, Any]]:
     if not path.exists():
         return None
     try:
-        anchor = _loads(path.read_text(encoding="utf-8"))
+        anchor = loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise LedgerError("the anchor cannot be read (%s)" % exc.__class__.__name__) from exc
     if (
@@ -159,7 +159,7 @@ def read_bodies(ledger: Path) -> List[Dict[str, Any]]:
         raise LedgerError(problems[0])
     if not ledger.exists():
         return []
-    return [_loads(line)["body"] for line in _read_lines(ledger)]
+    return [loads(line)["body"] for line in _read_lines(ledger)]
 
 
 def _last_line(ledger: Path) -> Optional[str]:
@@ -189,7 +189,7 @@ def _write_anchor(ledger: Path, count: int, head_hash: str) -> None:
 def _is_anchored_tail(line: str, anchor: Dict[str, Any]) -> bool:
     """Whether `line` is a sound record whose place and hash are the ones the anchor holds."""
     try:
-        claimed = _loads(line)
+        claimed = loads(line)
     except ValueError:
         return False
     if not isinstance(claimed, dict) or set(claimed) != RECORD_KEYS:

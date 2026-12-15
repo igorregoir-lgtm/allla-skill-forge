@@ -37,13 +37,25 @@ _BLOCK_MARKERS = frozenset({">", ">-", "|", "|-", ">+", "|+"})
 
 
 @contextlib.contextmanager
-def exclusive_lock(lock_path: Path) -> Iterator[None]:
-    """Holds an exclusive lock on `lock_path` (created with its folders) for the `with` block.
-    POSIX uses flock, Windows locks the first byte; elsewhere it runs unlocked."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+b") as fh:
+def exclusive_lock(lock_path: Path, *, read_only: bool = False) -> Iterator[None]:
+    """Exclude writers for the duration of the block. POSIX readers may share a lock.
+    Windows locks the first byte. Elsewhere the block runs unlocked."""
+    if not read_only:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = open(lock_path, "rb" if read_only and lock_path.exists() else "a+b")
+    except OSError as exc:
+        # A read-only snapshot may omit the lock file. Never bypass a lock that exists.
+        if not read_only or exc.errno not in (errno.EROFS, errno.EACCES) or lock_path.exists():
+            raise
+        yield
+        return
+    with handle as fh:
         if fcntl is not None:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            if read_only:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_SH)
+            else:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:
                 yield
             finally:

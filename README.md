@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Before finishing a task, your agent checks the skills it used. If an improvement would help next time, it explains why and shows you exactly what to change. You decide what to approve.<br />
+  Each proposal explains why the change matters, how it would help the project you’re building and whether it’s worth approving. You decide.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -22,22 +22,32 @@
 
 ## Why Skill-Forge?
 
-**Ever feel like you’re teaching your agent the same thing over and over?** Say your team switched to `pnpm test`, but the testing skill still recommends `npm test`. You correct your agent and the tests pass. Next session, the old instructions are still there.
+**Your agent missed a bug. How do you keep it out of the next release?** Imagine your store receives the same order twice after a connection drops. The tests pass, but the system deducts the items from inventory twice.
 
-With **allla Skill-Forge**, your agent checks the instructions as soon as you correct it. If the skill caused the mistake and the fix will help again, **your agent proposes the change right then**, without waiting for you to ask.
+With **allla Skill-Forge 2.0**, your agent reviews the skills it uses during each task and takes a closer look whenever you correct it. When it spots a useful improvement, it prepares a proposal without waiting for you to ask. Here’s how that could look.
 
-> **Suggested improvement**
+> **Proposed change to the import testing skill**
 >
-> Replace `npm test` with `pnpm test` in the testing skill to match the team’s new workflow.
+> In the test, send the same order ID twice and check that inventory drops only once.
+>
+> **Why change this?** The skill only checks the first import. When we tried sending the order again, the system deducted the items twice.
+>
+> **How does this help your work?** Your project graph shows that importing orders updates inventory. The new test helps catch a double deduction before it reaches your store.
+>
+> **What could go wrong?** A customer might buy the same items twice. The test needs to distinguish a new purchase from a retry.
+>
+> **I recommend approval.** Reusing the same order ID reproduces the retry while keeping two legitimate purchases separate.
 
-- **You decide what changes.** If you approve the proposal, your agent uses `skill-creator` to update the instructions. You can look back at what changed, who made the decision, and why.
+**What if the agent proposed blocking orders with identical items?** The recommendation could read, “I recommend rejecting this change. Two valid purchases can contain the same items. The problem is processing one order twice.”
+
+- **You decide what changes.** You can disagree with the recommendation. Only after you approve does your agent use `skill-creator` to update the instructions. The history shows who decided, why, and what changed.
 - **Find the right skill without memorizing names.** Ask your agent to “audit my skills and retire old ones.” `skill-match` suggests `skill-stocktake` whether you ask in English or Portuguese.
 - **See the whole session at a glance.** The optional `/skill-end` recap brings together recorded corrections, requests without a matching skill, and open proposals.
 - **Catch problems before they slow you down.** Use `skill-stocktake` to see what’s changed since your last review. Run `skills_doctor.py` to spot overly long instructions, missing scripts, broken links, and unavailable commands.
 
 **Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your machine using only the Python 3.9+ standard library.
 
-**Working with a team?** The optional `steward-bot` takes a weekly inventory, reviews pull requests that change skills, and posts a summary to Slack. It asks for human approval before opening a pull request to consolidate skills.
+**Working with a team?** The optional `steward-bot` takes a weekly inventory, reviews pull requests that change skills, and posts a summary to Slack. Its proposal tool returns only counts. The bot asks for human approval before opening a pull request to consolidate skills.
 
 ## Quick Install
 
@@ -94,6 +104,8 @@ To cleanly remove only the symlinks created by this kit:
 | Dual manifests | `.claude-plugin/plugin.json` + `hooks.json` + `marketplace.json` | Native Claude Code plugin and one-step marketplace install (`${CLAUDE_PLUGIN_ROOT}`) |
 | Python 3.9+ engine | `engine/skill_match.py` | Offline TF-IDF skill router with EN/PT bridge, word roots and fingerprint cache invalidation |
 | Python 3.9+ engine | `engine/session_learning.py` | Locked JSONL telemetry, correction capture, approval-gated proposals, and hook adapters |
+| Python 3.9+ engine | `engine/work_sources.py` | Reads local graphs and repositories for evidence of what the project does |
+| Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
 | Python 3.9+ engine | `engine/stocktake.py` | Sub-second `scan`, `quick-diff`, and atomic `save-results` |
@@ -109,8 +121,19 @@ To cleanly remove only the symlinks created by this kit:
 | `rules/AGENTS.md` | Automatic (plugin) | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
 | Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
 | Automatic usage and correction tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | No native hooks | No native hooks |
-| Skill reviews and proposals during each task | Native plugin | Native plugin | Project rules | Project rules |
+| Skill assessment during each task | Native plugin | Native plugin | Project rules | Project rules |
+| Second agent for independent review | Optional | Optional | Optional | Optional |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
+
+## How a proposal reaches you
+
+1. **Your agent identifies where the change would help.** It starts with the current project’s graph, a map of how the parts of the system connect. If the graph is missing or unhelpful, it checks the local repository. It can also draw on skill usage and observations from earlier sessions. If there’s no history yet, evidence from the current task can be enough.
+2. **The agent challenges the idea.** Is a change necessary? Would it solve the problem? Which task would benefit? A second agent reviews the proposal independently when available. Otherwise, the working agent checks its own reasoning. Even a plain `--propose` command generates a local recommendation and leaves the decision open.
+3. **You review the recommendation and decide.** Run `python3 engine/session_learning.py --pending` to read open proposals or use `--show SLUG` with a full identifier to read one. The `--pending --json` option returns a summary for tools.
+
+**Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
+
+**Upgrading from 1.x?** Your existing commands still work. You can decide on pending proposals without resubmitting them and apply changes you already approved.
 
 ## The Approval Gate, and Its Limit
 
@@ -132,7 +155,7 @@ python3 engine/session_learning.py --verify-chain   # 0 intact, 2 a problem was 
 
 `skills_doctor.py` runs the same check when it checks this machine (without `--no-globals`). Proposals made before 1.4.0 enter the ledger as they stand when the first proposal or decision starts it; each one is recorded as `adopted`, not as a decision anybody watched.
 
-A damaged ledger stops every proposal, decision and `--applied` until a person acts. Keep the damaged files for the record and move `ledger.jsonl` and `ledger.jsonl.anchor.json` out of `state/`; the next write starts a new ledger that adopts the proposal files as they stand at that moment.
+A damaged ledger stops new proposals, decisions and applications. Preserve the damaged files. Restore the proposal files, `ledger.jsonl`, `ledger.jsonl.anchor.json` and the skill log from the same trusted backup, then run `--verify-chain`. Version 2.0 refuses to infer a human decision from a reviewed proposal whose history is missing.
 
 The level, stated plainly: the ledger reveals accidents, a cut tail and careless edits. Someone who controls the data directory can rewrite the ledger and its anchor together. For a record that resists that, keep the skills in a repository whose reviews the git host enforces (see above).
 
@@ -148,7 +171,11 @@ Agent notes recorded with `--observe` are not prompt text, and they stay. A tele
 
 ## Data and providers
 
-The engine sends nothing over the network. Telemetry, proposals, the ledger, the router index and the stocktake verdicts stay in `SKILLFORGE_DATA` on your machine, and a test fails if an engine file imports a network module. Only the optional steward bot talks to outside services:
+The Python engine runs offline and has no built-in model API. Telemetry, proposals, the ledger, the router index and the stocktake verdicts stay in `SKILLFORGE_DATA` on your machine. A test fails if an engine file imports a network module.
+
+Your coding environment controls which models receive tool results and where those models run. Keep the output of `--work-context` private. Send the reviewer only the proposal packet with verified facts and their references. Leave out names, private paths, secrets, messages and transcripts. Keep private files outside folders the team bot can read.
+
+The optional steward bot uses the following services.
 
 | What leaves the machine | Goes to | When |
 |---|---|---|
@@ -191,7 +218,7 @@ Every engine command answers with one of three codes, so a script or a CI step c
 
 | Code | Meaning | Examples |
 |---|---|---|
-| `0` | It ran and approved. | `skills_doctor.py` found no error; `save-results` saved the batch |
+| `0` | The command succeeded. | `--propose` saved a proposal for a human to decide. |
 | `1` | It could not run, so nothing was judged. | store not found, empty store, unreadable input file, `git` failure |
 | `2` | It ran and refused the input by rule. | a skill breaks a rule, `--check` finds a collision, an invalid batch, a decision without `--by` |
 

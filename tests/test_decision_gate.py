@@ -94,8 +94,9 @@ class NominalDecision(KitEnvCase):
         # A proposal accepted by a version that kept no name and no ledger: the ledger adopts it as it
         # stands when it starts, and applying it warns that no name is on record.
         path = self.data / "state" / "proposals" / (self.slug + ".json")
-        old = self.stored()
-        old["status"] = "accepted"
+        # Build an actual pre-ledger record. A 2.0 record without its ledger must be refused.
+        old = {"slug": self.slug, "kind": "improve", "skill": "skill-end",
+               "title": "Old change", "text": "Approved before 1.4.", "status": "accepted", "applied": False}
         state = self.data / "state"
         (state / "ledger.jsonl").unlink()
         (state / "ledger.jsonl.anchor.json").unlink()

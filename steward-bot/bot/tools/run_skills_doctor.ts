@@ -55,9 +55,7 @@ export default defineTool({
     refuseInGitHubSession("run_skills_doctor", ctx.session.continuationKey);
     const store = resolveStoreDir(storePath);
     const args: string[] = ["--store", store];
-    if (!checkGlobals) {
-      args.push("--no-globals");
-    }
+    args.push(checkGlobals ? "--ledger-counts-only" : "--no-globals");
     if (skill) {
       args.push("--skill", skill);
     }

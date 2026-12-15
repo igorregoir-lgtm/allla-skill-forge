@@ -4,26 +4,20 @@ import * as z from "zod/v4";
 import { resolveDataDir, runEngineScript } from "../lib/engine.js";
 import { refuseInGitHubSession } from "../lib/policy.js";
 
-type PendingSummary = {
-  total: number;
-  pending: number;
-  accepted_unapplied: number;
-  accepted: number;
-  rejected: number;
-  items: Array<{
-    slug: string;
-    kind: string;
-    skill: string;
-    title: string;
-    status: string;
-  }>;
-  unreadable?: string[];
-};
+const count = z.int().nonnegative();
+const summary = z.object({
+  total: count,
+  pending: count,
+  accepted_unapplied: count,
+  accepted: count,
+  rejected: count,
+  unreadable: z.array(z.string()),
+});
 
 export default defineTool({
   description: prompt`
-    List pending and accepted-but-unapplied skill improvement proposals from
-    Skill-Forge session_learning.py. Not available in GitHub sessions.
+    Count proposals by status and report the number of unreadable files.
+    Proposal details stay local. Not available in GitHub sessions.
   `,
   effect: "read",
   inputSchema: z.object({
@@ -34,38 +28,34 @@ export default defineTool({
   }),
   async execute({ dataDir }, ctx) {
     refuseInGitHubSession("list_pending_proposals", ctx.session.continuationKey);
-    const resolvedData = resolveDataDir(dataDir);
-    const res = await runEngineScript(
-      "session_learning.py",
-      ["--pending", "--json"],
-      { dataDir: resolvedData },
-    );
-    // Exit code 1 with a JSON summary means some proposal files could not be read. The
-    // counts still hold for the readable ones, so report the damage instead of failing blind.
-    let parsed: PendingSummary | undefined;
-    if (res.exitCode === 0 || res.exitCode === 1) {
-      try {
-        parsed = JSON.parse(res.stdout) as PendingSummary;
-      } catch {
-        parsed = undefined;
-      }
-    }
-    if (parsed === undefined || typeof parsed.total !== "number") {
-      throw new Error(
-        `session_learning --pending failed (exit ${res.exitCode}): ${res.stderr.trim() || res.stdout.trim()}`,
+    try {
+      const res = await runEngineScript(
+        "session_learning.py",
+        ["--pending", "--json"],
+        { dataDir: resolveDataDir(dataDir) },
       );
+      const parsed = summary.parse(JSON.parse(res.stdout));
+      // Unreadable files are outside the status counts and cause exit 1.
+      const unreadableCount = parsed.unreadable.length;
+      if (
+        res.exitCode !== (unreadableCount > 0 ? 1 : 0) ||
+        parsed.total !== parsed.pending + parsed.accepted + parsed.rejected ||
+        parsed.accepted_unapplied > parsed.accepted
+      ) {
+        throw new Error("Inconsistent summary");
+      }
+      // The local JSON also contains personal decisions and proposal titles.
+      return {
+        total: parsed.total,
+        pending: parsed.pending,
+        acceptedUnapplied: parsed.accepted_unapplied,
+        accepted: parsed.accepted,
+        rejected: parsed.rejected,
+        unreadableCount,
+      };
+    } catch {
+      // Raw engine errors, including validation failures, can contain private paths or text.
+      throw new Error("Could not verify proposal counts. Check the local Skill-Forge queue and engine configuration.");
     }
-    const unreadable = Array.isArray(parsed.unreadable) ? parsed.unreadable : [];
-    return {
-      dataDir: resolvedData,
-      total: parsed.total,
-      pending: parsed.pending,
-      acceptedUnapplied: parsed.accepted_unapplied,
-      accepted: parsed.accepted,
-      rejected: parsed.rejected,
-      items: parsed.items,
-      unreadableCount: unreadable.length,
-      unreadable,
-    };
   },
 });

@@ -252,6 +252,7 @@ class ProposalLedger(KitEnvCase):
         self.assertEqual(json.loads(self.proposal_file(slug).read_text(encoding="utf-8"))["status"], "pending")
         refused = self.run_py("session_learning.py", "--propose", "--title", "More", "--text", "Another change.")
         self.assertEqual(refused.returncode, EXIT_REFUSED, refused.stdout + refused.stderr)
+        self.assertIn("ledger", refused.stderr)
 
     def test_nothing_to_verify_is_missing_data(self):
         res = self.verify_chain()
