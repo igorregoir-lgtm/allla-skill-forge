@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Cada proposta explica por que mudar, o que você ganha no projeto que está desenvolvendo e se vale a pena aprovar. Você decide.<br />
+  Ele explica o que mudaria, como isso ajudaria no seu projeto e por que recomenda aprovar ou rejeitar a proposta. Você decide.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -22,32 +22,33 @@
 
 ## O que este kit resolve
 
-**Seu agente deixou passar um erro. Como evitar que ele se repita na próxima entrega?** Imagine que sua loja receba o mesmo pedido duas vezes depois de uma falha de conexão. Os testes passam, mas o sistema desconta os itens do estoque em dobro.
+**Seu agente procura maneiras de melhorar o próprio trabalho, mesmo quando tudo dá certo.**
 
-Com o **allla Skill-Forge 2.0**, o agente avalia as skills que usou durante cada tarefa e volta a examiná-las assim que você aponta um erro. Se encontra uma melhoria útil, ele prepara a proposta sem esperar que você peça. Veja como seria o parecer nesse exemplo.
+Com o **allla Skill-Forge**, o agente revisa por conta própria as *skills* que usa em cada tarefa. São as instruções que orientam o trabalho dele. Quando encontra uma forma de melhorar o resultado, **ele propõe a mudança sem que você precise pedir**.
 
-> **Proposta para a skill de testes de importação**
+Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que usou, o agente percebe que uma situação ficou de fora. E se a conexão cair e a loja receber o mesmo pedido duas vezes?
+
+> **Sugestão do agente**
 >
-> No teste, envie duas vezes um pedido com o mesmo identificador e confira se houve uma única baixa no estoque.
+> **O que mudar?** Incluir um teste que envie duas vezes o mesmo pedido e confira se o estoque diminui uma única vez.
 >
-> **Por que mudar?** A skill só verifica a primeira importação. Quando repetimos o envio no teste, o sistema deu baixa duas vezes no estoque.
+> **Como isso ajuda a loja?** Se há 10 camisetas e o cliente compra uma, devem sobrar 9. Se o estoque cair para 8, o teste avisa que o sistema contou a mesma venda duas vezes.
 >
-> **Para que serve no seu trabalho?** O grafo do projeto mostra que a importação de pedidos atualiza o estoque. O novo teste ajuda a identificar uma baixa em dobro antes que o erro chegue à loja.
->
-> **O que poderia dar errado?** Um cliente pode fazer dois pedidos iguais. O teste precisa distinguir uma nova compra de um reenvio.
->
-> **Recomendo aprovar.** Ao repetir o mesmo identificador de pedido, o teste reproduz o reenvio sem confundir duas compras legítimas.
+> **Recomendo aprovar.** O teste usa o número do pedido para distinguir um reenvio de uma nova compra.
 
-**E se a proposta fosse bloquear compras com os mesmos itens?** O parecer poderia ser “Recomendo rejeitar. Duas compras legítimas podem ter os mesmos itens. O problema é processar duas vezes o mesmo pedido.”
+E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-- **Você decide o que muda.** Você pode discordar da recomendação. Só depois da sua aprovação o agente usa a `skill-creator` para atualizar a instrução. O histórico mostra quem decidiu, por quê e o que mudou.
-- **Encontre a skill certa sem decorar nomes.** Ao ler “auditar o inventário de skills e aposentar as antigas”, o `skill-match` sugere a `skill-stocktake`, mesmo com a descrição em inglês.
-- **Veja o balanço da sessão.** O comando opcional `/skill-end` reúne as correções registradas, os pedidos que ficaram sem uma skill correspondente e as propostas em aberto.
-- **Descubra problemas antes que atrapalhem o trabalho.** A `skill-stocktake` mostra o que mudou desde a última revisão. O `skills_doctor.py` aponta instruções longas demais, scripts ausentes, atalhos quebrados e comandos indisponíveis.
+**Você decide o que muda.** O agente só atualiza a skill com a sua aprovação. O histórico mostra o que mudou, quem decidiu e por quê.
 
-**Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor roda na sua máquina, funciona sem internet e usa apenas a biblioteca padrão do Python 3.9 ou superior.
+### O que mais o kit faz por você
 
-**Trabalha em equipe?** O robô opcional `steward-bot` faz o inventário semanal, revisa pull requests que alteram skills e publica um resumo no Slack. A ferramenta que consulta a fila de propostas devolve apenas contagens. O robô pede aprovação humana antes de abrir um pull request para consolidar skills.
+- **Encontra a skill certa.** Descreva a tarefa em português ou inglês. O `skill-match` sugere uma skill mesmo que você não saiba o nome dela.
+- **Ajuda a manter as skills em dia.** A `skill-stocktake` mostra o que mudou. O `skills_doctor.py` encontra instruções longas demais, scripts ausentes, atalhos quebrados e comandos indisponíveis.
+- **Resume a sessão quando você quiser.** O comando opcional `/skill-end` reúne as propostas em aberto, as correções registradas e os pedidos que ficaram sem uma skill adequada.
+
+**Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor funciona no seu computador, sem internet, e usa apenas a biblioteca padrão do Python 3.9 ou superior.
+
+**Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes.
 
 ## Instalação Rápida
 
