@@ -96,6 +96,7 @@ fi
 
 echo
 echo "Done. Kit root persisted at $DATA_DIR/root."
-echo "For agents without automatic rule loading (Claude Code, Codex, Cursor, Grok CLI, Hermes), include rules/AGENTS.md in your project AGENTS.md or CLAUDE.md."
+echo "For automatic skill review during tasks, include the contents of $KIT_ROOT/rules/AGENTS.md"
+echo "in your agent's project instructions (AGENTS.md, CLAUDE.md or equivalent) unless already loaded."
 echo "For Antigravity native plugin mode: agy plugin install \"$KIT_ROOT\""
 echo "For Claude Code local plugin mode : claude --plugin-dir \"$KIT_ROOT\""

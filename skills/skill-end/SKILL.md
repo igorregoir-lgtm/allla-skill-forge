@@ -6,20 +6,20 @@ description: >-
 
 # skill-end
 
-Turns real session friction into governed, high-signal skill improvements instead of forgotten chat history.
+Optional recap. The agent reviews skills during each task. Use this wrap-up to revisit unresolved findings and catch anything missed.
 
 ## Procedure
 
 1. **Inspect session evidence** (deterministic, read-only):
 
 ```bash
-SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)}}}"
 python3 "$SF_ROOT/engine/session_learning.py" --evidence
 python3 "$SF_ROOT/engine/session_learning.py" --pending
 ```
 
 2. **Ask the learning question:** Did this session reveal a recurring mistake, missing guardrail, broken command, or reusable workflow that deserves a new skill or an update to an existing one?
-3. **Register a proposal** (never edit `SKILL.md` silently without approval):
+3. **Register only new findings.** Reuse matching pending or accepted proposals from the task review. For a new finding, verify the cause against the skill and omit private details. Never edit `SKILL.md` without approval.
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --propose \

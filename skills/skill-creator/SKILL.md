@@ -18,7 +18,7 @@ Creates or modifies skills with repeatable quality gates so skills stay sharp, d
 3. **Record the change (append-only):** Add one dated row to `SKILL-LOG.md` (`~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`). When the change applies a proposal, name its slug in the row: `--applied` refuses until the log names it. If `SKILL-LOG.md` is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs:
 
 ```bash
-SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)}}}"
 python3 "$SF_ROOT/engine/separar.py" --append --prepare "<repo>" "<relpath/to/SKILL-LOG.md>" "<my_lines.txt>"
 git -C "<repo>" commit -m "chore(skills): log update to <skill-name>"
 ```
@@ -34,7 +34,7 @@ printf '{"<skill-name>": {"verdict": "Keep", "reason": "Verified after governed 
 python3 "$SF_ROOT/engine/stocktake.py" quick-diff
 ```
 
-5. **Mark accepted proposal applied** (if driven by `/skill-end`):
+5. **Mark the accepted proposal applied** after verification, whether proposed during the task or at wrap-up.
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<summary>"

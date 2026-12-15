@@ -1,6 +1,6 @@
 {
   "name": "allla-skill-forge-marketplace",
-  "description": "Official marketplace for allla Skill-Forge: upgrade your agent skills automatically, every session.",
+  "description": "Official marketplace for allla Skill-Forge. As you work, your agent reviews its skills and proposes improvements automatically.",
   "owner": {
     "name": "allla.ai"
   },
@@ -8,7 +8,7 @@
     {
       "name": "allla-skill-forge",
       "source": "./",
-      "description": "Upgrade your agent skills automatically, every session. Skill-Forge catches where a skill failed, drafts the fix and applies it only with your yes. Zero-dependency engine for Antigravity, Claude Code, Codex, Cursor, Grok CLI and Hermes."
+      "description": "Your agent reviews its skills and proposes improvements automatically. See what needs fixing as you work and decide what to approve. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes."
     }
   ]
 }

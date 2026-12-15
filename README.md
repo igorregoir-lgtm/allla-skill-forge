@@ -5,9 +5,9 @@
 <h1 align="center">allla Skill-Forge</h1>
 
 <p align="center">
-  <strong>Upgrade your agent skills automatically, every session.</strong><br />
-  Skill-Forge watches each session, catches where a skill failed and drafts the fix. You approve it with one command, and no agent ever rewrites a skill without your yes.<br />
-  One install, a zero-dependency engine, and it runs across <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
+  <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
+  Before finishing a task, your agent checks the skills it used. If an improvement would help next time, it explains why and shows you exactly what to change. You decide what to approve.<br />
+  Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
 <p align="center">
@@ -22,15 +22,22 @@
 
 ## Why Skill-Forge?
 
-Coding-agent skill libraries decay fast: skills keep growing until they are too long to load, scripts break silently, agents forget which skills exist, and lessons learned in real sessions vanish when the chat ends.
+**Ever feel like you’re teaching your agent the same thing over and over?** Say your team switched to `pnpm test`, but the testing skill still recommends `npm test`. You correct your agent and the tests pass. Next session, the old instructions are still there.
 
-**allla Skill-Forge** turns skill maintenance into a closed, governed, zero-dependency loop:
+With **allla Skill-Forge**, your agent checks the instructions as soon as you correct it. If the skill caused the mistake and the fix will help again, **your agent proposes the change right then**, without waiting for you to ask.
 
-1. **Pre-step routing (`skill-match`):** Offline TF-IDF discovery with an English and Portuguese lexical bridge and automatic cache invalidation.
-2. **Real-time telemetry & correction detection (`session_learning.py`):** Captures which skills are used, detects user corrections immediately after a skill runs, and logs routing gaps into locked JSONL files.
-3. **Governed session wrap-up (`skill-end` & `skill-creator`):** Converts friction into approval-gated proposals (`--propose` → `--decide` → `--applied`) so agents never silently rewrite your skills.
-4. **Sub-second periodic audits (`skill-stocktake` & `skills_doctor.py`):** Tracks mtimes across every file of a skill for incremental diffs ([measured on 300 skills](docs/claims.md)), validates YAML frontmatter, bundled scripts and links, warns when a command a skill calls often is not on `PATH`, and enforces collision-free per-skill symlinks.
-5. **Optional Team Steward Bot (`steward-bot/`, `@grok/agent-sdk`):** Runs weekly stocktake schedules, reviews pull requests touching `skills/`, posts Slack digests, and prepares approval-gated consolidation pull requests.
+> **Suggested improvement**
+>
+> Replace `npm test` with `pnpm test` in the testing skill to match the team’s new workflow.
+
+- **You decide what changes.** If you approve the proposal, your agent uses `skill-creator` to update the instructions. You can look back at what changed, who made the decision, and why.
+- **Find the right skill without memorizing names.** Ask your agent to “audit my skills and retire old ones.” `skill-match` suggests `skill-stocktake` whether you ask in English or Portuguese.
+- **See the whole session at a glance.** The optional `/skill-end` recap brings together recorded corrections, requests without a matching skill, and open proposals.
+- **Catch problems before they slow you down.** Use `skill-stocktake` to see what’s changed since your last review. Run `skills_doctor.py` to spot overly long instructions, missing scripts, broken links, and unavailable commands.
+
+**Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your machine using only the Python 3.9+ standard library.
+
+**Working with a team?** The optional `steward-bot` takes a weekly inventory, reviews pull requests that change skills, and posts a summary to Slack. It asks for human approval before opening a pull request to consolidate skills.
 
 ## Quick Install
 
@@ -41,7 +48,7 @@ git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 agy plugin install ./allla-skill-forge
 ```
 
-Hooks (`PreInvocation`, `PostToolUse`, `Stop`), rules (`rules/AGENTS.md`), and all 4 skills load automatically on the next turn.
+Hooks (`PreInvocation`, `PostToolUse`, `Stop`), rules (`rules/AGENTS.md`), and all 4 skills load automatically on the next turn. The hooks record skill use and alert your agent to possible corrections during the task.
 
 ### Option B — Claude Code Native Plugin
 
@@ -58,7 +65,7 @@ git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 claude --plugin-dir ./allla-skill-forge
 ```
 
-Activates `SessionStart`, `UserPromptSubmit`, `PostToolUse(Skill)`, and `SessionEnd` hooks automatically.
+The plugin activates the `SessionStart`, `UserPromptSubmit`, `PostToolUse(Skill)`, and `SessionEnd` hooks automatically. They record skill use and alert your agent to possible corrections during the task. Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to your project’s `CLAUDE.md` for the full review and approval workflow.
 
 ### Option C — Universal Multi-Agent Setup (Codex, Cursor, Grok CLI, Hermes, or Mixed)
 
@@ -68,6 +75,8 @@ cd allla-skill-forge
 ./install.sh --dry-run
 ./install.sh
 ```
+
+**Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills as you work, without a separate command. The installer leaves project files untouched and doesn’t install hooks to track skill use.
 
 `install.sh` creates safe per-skill symlinks (never replaces whole directories, never overwrites your own local skills, and surfaces name collisions loudly) and persists the install root in `~/.skillforge/root`. It exits with code `2` while a collision remains, after finishing every other step. When the kit folder moves, run it again from the new place: it relinks the links it left at the old one. On Windows, run it from Git Bash, with Developer Mode on or as an administrator, because Windows lets only those create symlinks.
 
@@ -99,7 +108,8 @@ To cleanly remove only the symlinks created by this kit:
 | 4 core skills | Automatic (plugin) | Automatic (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Automatic (plugin) | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
 | Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
-| Telemetry & correction hooks | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Manual via `/skill-end` | Manual via `/skill-end` |
+| Automatic usage and correction tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | No native hooks | No native hooks |
+| Skill reviews and proposals during each task | Native plugin | Native plugin | Project rules | Project rules |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
 ## The Approval Gate, and Its Limit

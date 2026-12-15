@@ -48,6 +48,16 @@ SKILL_PATH_RE = re.compile(r"skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md$", re.IGNORE
 # because the host agent reads hook output as part of its own context.
 SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
+# A hook can observe a read or a possible correction. Only the working agent
+# has both the skill instructions and the outcome needed to justify a proposal.
+TASK_REVIEW = (
+    "Before finishing this task, check each skill actually used against retries, corrections and verified results. "
+    "Skip incidental reads. For a confirmed reusable fix, use the installed Skill-Forge engine/session_learning.py "
+    "with --pending --json to avoid duplicates, then --propose --skill NAME --title TITLE --text FIX for a new "
+    "finding. Present the cause and exact change for human approval. Omit private details. Never approve or edit "
+    "skills during review."
+)
+
 # Blocks a host pastes into the prompt (T-32): reminders and messages from the host or from other
 # sessions, and automatic notices. None of it is what the user asked, so none of it routes or reads as
 # a correction. A tag name ends at a space, ">" or "/", so "<system-reminder-x>" is not one of them.
@@ -626,7 +636,8 @@ def cmd_observe(args: argparse.Namespace) -> int:
         "note": args.note,
         "source": "agent",
     })
-    print("observation recorded for %s" % args.skill)
+    print(f"observation recorded for {args.skill}" if SAFE_SKILL_NAME_RE.fullmatch(args.skill) else "observation recorded")
+    print(TASK_REVIEW)
     return 0
 
 
@@ -703,7 +714,7 @@ def cmd_purge_prompts(args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]:
+def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_invocation: bool = False) -> list[str]:
     notices: List[str] = []
     prompt_text, own_words = user_text(prompt_text)
     if not prompt_text:
@@ -735,9 +746,13 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str) -> List[str]
         _append_jsonl("observations.jsonl", correction)
         if SAFE_SKILL_NAME_RE.fullmatch(last_skill):
             notices.append(
-                "[skill-forge] Correction detected after using skill `%s`. "
-                "If the skill caused the error, capture a proposal during `/skill-end`." % last_skill
+                f"[skill-forge] Correction detected after using skill `{last_skill}`. "
+                f"Check now whether the skill caused the problem. {TASK_REVIEW}"
             )
+    # Antigravity can inject context before inference. Its PostToolUse only records reads.
+    # Host-only input and repeated invocations already returned above.
+    if first_invocation and not notices:
+        notices.append("[skill-forge] " + TASK_REVIEW)
     hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
     if not hits and len(prompt_text.split()) >= 5:
         gap: Dict[str, Any] = {
@@ -778,7 +793,7 @@ def cmd_agy_invocation() -> int:
 
     notices: List[str] = []
     # Deduplicate across repeated PreInvocation calls within the same turn.
-    notices.extend(_handle_prompt(session_id, prompt_text, "antigravity"))
+    notices.extend(_handle_prompt(session_id, prompt_text, "antigravity", first_invocation=inv_num == 0))
     if inv_num == 0:
         pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
         if pending_n:
@@ -825,7 +840,7 @@ def cmd_agy_stop() -> int:
 def cmd_cc_start() -> int:
     pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
     if pending_n:
-        print("[skill-forge] %d pending skill proposal(s). Run `/skill-end` or `session_learning.py --pending`." % pending_n)
+        print(f"[skill-forge] {pending_n} pending skill proposal(s). Run `session_learning.py --pending`.")
     return 0
 
 
@@ -852,6 +867,11 @@ def cmd_cc_skill() -> int:
             "skill": skill_name,
             "via": "invoke",
         })
+        if SAFE_SKILL_NAME_RE.fullmatch(skill_name):
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PostToolUse",
+                "additionalContext": f"[skill-forge] Used skill `{skill_name}`. {TASK_REVIEW}",
+            }}))
     return 0
 
 
