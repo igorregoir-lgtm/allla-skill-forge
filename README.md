@@ -121,7 +121,15 @@ For any installation, use `--rules-only` to set up another project without chang
 
 From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
 
-In our [workshop registration test](docs/automatic-review.md), Antigravity, Claude Code, Codex and Grok CLI returned the right answer and suggested an improvement on their own. We couldn't verify this behavior in Cursor or Hermes because we lacked access.
+#### New in 2.4.0 · Check every review, even when there’s no proposal
+
+Run `python3 engine/session_learning.py --reviews` from the kit directory. Each row shows the skill, task and time. A recorded review includes the agent’s reason and any linked proposal. A missing assessment shows **no review recorded**. If no use was recorded, the kit reports that it has no data.
+
+The weekly report highlights skills with missing reviews. Add `--task ID` to the command to inspect one task. Counts cover observed or declared uses. You can read the agent’s conclusion and decide whether you agree.
+
+**For Cursor and Hermes**, add the [optional integrations](docs/review-coverage.md) to capture use directly in the app. This makes skipped reviews visible. With just the project rules, usage tracking depends on the agent reporting each skill.
+
+In our [workshop registration test](docs/automatic-review.md), Antigravity, Claude Code, Codex and Grok CLI independently suggested improvements. Cursor proposed a change to one skill and explained why another needed none in the same task. Hermes recorded reviews without suggestions in interactive chats, but missed an outdated instruction.
 
 To remove only the rules added by the installer, use the same path as during setup. To remove only the links created by option C, run `./install.sh --remove`.
 
@@ -196,8 +204,9 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | 4 core skills | Automatic (plugin) | Automatic (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin or `AGENTS.md` | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
 | Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
-| Automatic usage and correction tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | No native hooks | No native hooks |
-| Skill assessment during each task | Rules and plugin reminders | Rules and plugin reminders | Project rules | Project rules |
+| Usage tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Optional hook | Optional Hermes plugin. Agent declarations elsewhere |
+| Correction detection via hooks | Yes | Yes | No | No |
+| Skill assessment during each task | Rules and plugin reminders | Rules and plugin reminders | Rules and optional reminder | Rules and optional Hermes reminder |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 

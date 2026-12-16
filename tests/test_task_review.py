@@ -167,6 +167,10 @@ class ProjectRules(KitEnvCase):
         skill.parent.mkdir(parents=True, exist_ok=True)
         skill.write_text("---\nname: run-tests\ndescription: Run the test suite when checking invoices before release.\n---\n# Tests\n")
         self.env["SKILLFORGE_STORE"] = str(store)
+        started = self.run_py("session_learning.py", "--use", "--skill", "run-tests", "--json")
+        task = json.loads(started.stdout)["task"]
+        self.assertIn("<task-id>", commands)
+        commands = commands.replace("<task-id>", task)
         commands = commands.replace("<exact new instruction>", "Use pnpm test for the invoice project.")
         commands = commands.replace("<skill>", "run-tests").replace("<title>", "Update test command")
         commands = commands.replace("<cause and exact change>", "Project moved to pnpm. Use pnpm test.")
@@ -185,6 +189,9 @@ class ProjectRules(KitEnvCase):
         refused = self.run_py("session_learning.py", "--applied", item["slug"], "--reason", "premature")
         self.assertEqual(refused.returncode, 2)
         self.assertTrue(item["automatic"])
+        coverage = self.run_py("session_learning.py", "--reviews", "--task", task, "--json")
+        row = json.loads(coverage.stdout)["items"][0]
+        self.assertEqual((row["status"], row["proposal"]), ("proposed", item["slug"]))
         self.assertNotIn("pnpm test", skill.read_text())
         accepted = self.decide(item["slug"], "accepted")
         self.assertEqual(accepted.returncode, 0, accepted.stderr)

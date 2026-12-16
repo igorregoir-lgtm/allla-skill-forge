@@ -1,0 +1,64 @@
+"""Optional Hermes adapter. Link this directory into the profile's plugins directory."""
+# ruff: noqa: N999 -- Hermes loads plugins by their manifest's directory name.
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# Follow the plugin link back to the kit. Never execute a project-supplied script.
+_ENGINE = Path(__file__).resolve().parents[3] / "engine" / "session_learning.py"
+_SKILL_FILE = re.compile(r"(?:^|/)skills/(?:skill-forge/)?([^/]+)/SKILL\.md\Z")
+
+
+def _transform(tool_name, args, result, *, status="", session_id="", turn_id="", **kwargs):
+    """Only a successful skill load is evidence of use. Never infer a review."""
+    if (tool_name not in ("skill_view", "read_file") or status != "ok"
+            or not session_id or not turn_id or not isinstance(args, dict)):
+        return None
+    try:
+        data = json.loads(result)
+        if not isinstance(data, dict) or data.get("error") or data.get("success") is False:
+            return None
+        if tool_name == "skill_view":
+            if args.get("file_path") or data.get("success") is not True:
+                return None
+            skill, via = data.get("name"), "invoke"
+        else:
+            match = _SKILL_FILE.search(str(args.get("path", "")).replace("\\", "/"))
+            if not match or not data.get("content") or data.get("is_binary"):
+                return None
+            skill, via = match.group(1), "read"
+        if not isinstance(skill, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", skill):
+            return None
+
+        event = {"session_id": session_id, "turn_id": turn_id, "skill": skill, "via": via}
+        response = subprocess.run(
+            [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), "--hermes-tool"],
+            input=json.dumps(event), capture_output=True, encoding="utf-8", timeout=5, check=False,
+        )
+        if response.returncode == 0:
+            notice = json.loads(response.stdout).get("additional_context")
+            if isinstance(notice, str) and notice:
+                data["skill_forge"] = notice
+                return json.dumps(data, ensure_ascii=False)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        pass
+    # Hermes interprets None as "preserve the original tool result".
+    return None
+
+
+def _reminder(**kwargs):
+    return {"context": (
+        "Skill-Forge project workflow. If you use a skill, check it against the project and actual results. "
+        "Before answering, use the terminal to record the assessment for EACH skill. "
+        "The skill_forge field in the tool result gives the task ID and exact command. "
+        "If the instructions are sufficient, use --reviewed with a concrete reason. "
+        "If a useful change is needed, save it with --propose --task as described in the project rules. "
+        "Never edit the skill or approve a proposal. If recording fails, say so."
+    )}
+
+
+def register(ctx):
+    ctx.register_hook("pre_llm_call", _reminder)
+    ctx.register_hook("transform_tool_result", _transform)

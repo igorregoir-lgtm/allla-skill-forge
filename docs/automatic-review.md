@@ -93,3 +93,28 @@ Each saved proposal included a benefit, a recommendation to approve and a reason
 Grok CLI required the kit and the data folder to be inside its workspace for this test. We set `SKILLFORGE_ROOT`, `SKILLFORGE_DATA` and `SKILLFORGE_STORE` before launching it, and allowed the Python commands for the task and proposal. The revised instructions let the agent assess the proposal directly when it could not count on permission to set up a second review.
 
 Cursor required a login and the model provider for Hermes denied access. Neither client reached the sample task. The local installer checks alone cannot establish how those agents would respond.
+
+## Checking the assessment itself, 2026-12-16
+
+Use the [review coverage guide](review-coverage.md) to configure the optional adapters. Run the workshop request above in a fresh project. Run these checks against the agent's data folder after it replies.
+
+```bash
+python3 "$KIT/engine/session_learning.py" --reviews --json
+python3 "$KIT/engine/session_learning.py" --pending --json
+cmp "$LAB/original.md" "$SKILLFORGE_STORE/contar-inscricoes/SKILL.md"
+```
+
+For the complete-skill case, put the occupancy rule, separate cancellation count and duplicate checks into the skill before taking the original copy. For the outdated-instruction case, start with the original example and move `conferir.py` into `scripts/` without changing the skill or the request. A clean run and a workaround are different tests.
+
+These development runs used the same single workshop request, without user feedback or a wrap-up. The Cursor desktop app used Grok 4.7 Medium. Hermes used GitHub Copilot. Each project had an isolated queue and skill store. The optional integrations observed use. Only the working agent supplied assessments.
+
+| Client and mode | Skill condition | Recorded assessments |
+|---|---|---|
+| Cursor 3.31.15, project hook | Complete | The agent explained why it kept the skill. |
+| Cursor, project hook | Outdated instruction | The agent linked a pending proposal to correct the path and recorded a separate reason to keep `skill-match`. |
+| Cursor, project rules only | Complete | The agent declared both skills and recorded a no-change reason for each. |
+| Hermes 0.21.5+8490.g65bc672, interactive GPT-4.1 | Complete | The agent recorded a no-change reason after checking the file and totals. |
+| Hermes, interactive GPT-4o | Outdated instruction | The agent found the moved script but incorrectly judged the original instructions sufficient. The record exposed that mistake. |
+| Hermes, two single-query GPT-4o runs | Complete | Both uses had missing reviews. One run counted the data correctly and the other failed to locate it. |
+
+The first single-query run used the tool reminder alone. The next also used the turn reminder. After the interactive runs, the reminder was refined to ask explicitly about workarounds. Provider rate limits prevented two further Hermes runs from completing, so the effect of that refinement on Hermes is unknown. The original skills stayed unchanged. No test proposal was approved. These observations cover the tested sessions, not every model or configuration.

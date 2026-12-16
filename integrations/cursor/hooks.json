@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "matcher": "^(Read|Skill)$",
+        "command": "root=${SKILLFORGE_ROOT:-$(cat \"${SKILLFORGE_DATA:-$HOME/.skillforge}/root\" 2>/dev/null)}; if [ -n \"$root\" ] && [ -f \"$root/engine/session_learning.py\" ]; then python3 -I \"$root/engine/session_learning.py\" --cursor-tool; else echo '{}'; fi",
+        "timeout": 5
+      }
+    ]
+  }
+}
