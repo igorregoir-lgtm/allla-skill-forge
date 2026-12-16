@@ -5,7 +5,7 @@ __pycache__/
 state/
 stocktake-results.json
 skill-match-index.json
-*.json.tmp
+.tmp-*
 .ruff_cache/
 .pytest_cache/
 steward-bot/node_modules/

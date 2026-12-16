@@ -114,6 +114,7 @@ def run_link(
     total_collisions = 0
     total_broken = 0
     total_moved = 0
+    refused: List[str] = []  # why the system would not create a link, one entry per skill and tool
 
     print("store: %d skills (%s)" % (len(skills), store))
     if dry:
@@ -162,7 +163,7 @@ def run_link(
                     moved.append(child.name)
 
         existing = {p.name for p in target.iterdir()} - set(broken) - set(moved) if target.is_dir() else set()
-        made, already, collided = [], [], []
+        made, already, collided, unlinked = [], [], [], []
         for name in skills:
             dst = target / name
             if _points_into(dst, store_real, expected_name=name):
@@ -179,6 +180,12 @@ def run_link(
                         already.append(name)
                     else:
                         collided.append(name)
+                    continue
+                except OSError as exc:
+                    # Windows without Developer Mode or administrator rights, a read-only folder,
+                    # a full disk. The other skills and tools are still linked.
+                    unlinked.append(name)
+                    refused.append(exc.strerror or exc.__class__.__name__)
                     continue
             made.append(name)
 
@@ -199,6 +206,8 @@ def run_link(
             print("      links at a previous location of the store (%d): %s" % (len(moved), ", ".join(moved)))
         if collided:
             print("      COLLISIONS (local wins, no link): %s" % ", ".join(collided))
+        if unlinked:
+            print("      NOT LINKED (the system refused the link): %s" % ", ".join(unlinked))
 
     if not dry and remembered is not None:
         if remove:
@@ -214,6 +223,11 @@ def run_link(
         print("check failed: %d collision(s), %d broken symlink(s), %d link(s) at a previous location of the store "
               "(run install.sh to relink them)" % (total_collisions, total_broken, total_moved), file=sys.stderr)
         return EXIT_REFUSED
+    if refused:
+        hint = " On Windows, turn on Developer Mode or run as administrator." if os.name == "nt" else ""
+        print("skills_link: %d link(s) could not be created (%s).%s Fix the cause and run install.sh again."
+              % (len(refused), "; ".join(sorted(set(refused))), hint), file=sys.stderr)
+        return EXIT_ERROR
     if not dry and not remove and total_collisions:
         print("skills_link: %d collision(s) remain; those skills were not linked" % total_collisions, file=sys.stderr)
         return EXIT_REFUSED

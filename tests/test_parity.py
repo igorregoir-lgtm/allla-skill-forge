@@ -283,6 +283,48 @@ class LockfileGuard(unittest.TestCase):
             )
 
 
+SF_ROOT_RE = re.compile(r"^SF_ROOT=.*$", re.M)
+
+
+def _env_order(function: str) -> list:
+    """The environment variables a resolver of engine/paths.py reads, in the order it reads them."""
+    source = (ENGINE / "paths.py").read_text(encoding="utf-8")
+    body = re.search(r"^def %s\(.*?(?=^def |\Z)" % function, source, re.S | re.M).group(0)
+    return re.findall(r'os\.environ\.get\("([A-Z_]+)"\)', body)
+
+
+class KitRootSnippet(unittest.TestCase):
+    """The shell line an agent copies to find the kit reads what engine/paths.py reads, in the same
+    order, wherever it is printed. Two skills used to look only in ~/.skillforge/root, so a data
+    folder set by SKILLFORGE_DATA or by the plugin host sent them to the wrong kit or to none."""
+
+    def lines(self) -> dict:
+        files = sorted((KIT_ROOT / "skills").glob("*/SKILL.md")) + [KIT_ROOT / "rules" / "AGENTS.md"]
+        found = {}
+        for path in files:
+            matches = SF_ROOT_RE.findall(path.read_text(encoding="utf-8"))
+            self.assertEqual(len(matches), 1, "%s: expected one SF_ROOT line" % path)
+            found[path.relative_to(KIT_ROOT).as_posix()] = matches[0]
+        return found
+
+    def test_every_copy_reads_the_variables_of_the_engine_in_its_order(self):
+        expected = _env_order("kit_root") + _env_order("data_dir")
+        self.assertEqual(len(expected), 5, "engine/paths.py no longer reads three roots and two data folders")
+        for where, line in self.lines().items():
+            self.assertEqual(re.findall(r"\$\{([A-Z_]+):-", line), expected, where)
+            self.assertIn('$HOME/.skillforge}}/root"', line, where)
+
+    def test_the_four_skills_print_the_same_line(self):
+        skills = {where: line for where, line in self.lines().items() if where.startswith("skills/")}
+        self.assertEqual(len(skills), 4)
+        self.assertEqual(len(set(skills.values())), 1, skills)
+
+    def test_no_instruction_places_the_log_in_a_fixed_folder(self):
+        # The log lives in the data folder, which SKILLFORGE_DATA or the plugin host can move.
+        for where in list(self.lines()):
+            self.assertNotIn("~/.skillforge/SKILL-LOG.md", (KIT_ROOT / where).read_text(encoding="utf-8"), where)
+
+
 class SingleSource(unittest.TestCase):
     def _engine_files_matching(self, pattern: str) -> list:
         rx = re.compile(pattern, re.M)

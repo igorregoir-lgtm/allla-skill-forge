@@ -152,9 +152,14 @@ python3 "$KIT_ROOT/engine/skills_doctor.py" --store "$STORE"
 if [ "$LINK_STATUS" -ne 0 ]; then
   # A partial first install still gives the linked skills a root. A failed replacement
   # must leave the previous kit and its selected store together.
-  if [ "$LINK_STATUS" -eq 2 ] && [ ! -e "$DATA_DIR/root" ]; then record_kit_root; fi
+  # A link the system refused (exit 1) also leaves some skills linked.
+  if [ ! -e "$DATA_DIR/root" ]; then record_kit_root; fi
   echo >&2
-  echo "Install finished, but collisions remain: the skills listed under COLLISIONS were not linked. Move or rename those local copies and run install.sh again." >&2
+  if [ "$LINK_STATUS" -eq 2 ]; then
+    echo "Install finished, but collisions remain: the skills listed under COLLISIONS were not linked. Move or rename those local copies and run install.sh again." >&2
+  else
+    echo "Install finished, but some skills could not be linked: see the messages above, fix the cause and run install.sh again." >&2
+  fi
   exit "$LINK_STATUS"
 fi
 

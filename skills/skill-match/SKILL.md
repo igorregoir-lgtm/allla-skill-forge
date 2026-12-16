@@ -13,7 +13,7 @@ Fast, offline-first skill discovery before starting non-trivial work. Prevents g
 1. **Query the local TF-IDF router** with the user's actual wording:
 
 ```bash
-SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)}}}"
 python3 "$SF_ROOT/engine/skill_match.py" --top 8 "<user request>"
 ```
 

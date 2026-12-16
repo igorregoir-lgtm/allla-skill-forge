@@ -53,7 +53,20 @@ def job(store: Path, language: str, extra=()) -> dict:
 
 def launch(action: str, plist: Path):
     domain = f"gui/{os.getuid()}"
-    subprocess.run(["/bin/launchctl", action, domain, str(plist)], check=True, timeout=30)
+    done = subprocess.run(["/bin/launchctl", action, domain, str(plist)], check=False, timeout=30)
+    if done.returncode == 0:
+        return
+    # launchctl also fails to unload a job that is not loaded (unloaded by hand, or left behind by a
+    # failed start). That is the state bootout was asked for, so the schedule can still be removed.
+    if action == "bootout" and not _loaded(domain):
+        return
+    raise subprocess.CalledProcessError(done.returncode, done.args)
+
+
+def _loaded(domain: str) -> bool:
+    probe = subprocess.run(["/bin/launchctl", "print", f"{domain}/{LABEL}"], check=False, timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return probe.returncode == 0
 
 
 def configure(plist: Path, store: Path, language: str, remove: bool, *, extra=(), migrate=False):
@@ -62,8 +75,13 @@ def configure(plist: Path, store: Path, language: str, remove: bool, *, extra=()
         raise ValueError("Refusing to replace a linked LaunchAgent.")
     old = None
     if plist.exists():
-        old = plist.read_text(encoding="utf-8")
-        current = plistlib.loads(old.encode())
+        try:
+            old = plist.read_text(encoding="utf-8")
+            current = plistlib.loads(old.encode())
+        except Exception as exc:  # plistlib raises its own error or the XML parser's, which is no ValueError
+            raise ValueError("The existing schedule cannot be read. It was left untouched.") from exc
+        if not isinstance(current, dict):
+            raise ValueError("The existing schedule cannot be read. It was left untouched.")
         args = current.get("ProgramArguments", [])
         home = paths.data_dir() / "local-steward"
         legacy = [
