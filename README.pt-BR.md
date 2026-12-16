@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Você vê a mudança, o benefício para o seu projeto e a recomendação do agente. Ao aprovar, o Skill-Forge verifica, aplica e sincroniza a melhoria automaticamente. Tudo fica registrado.<br />
+  Veja a mudança, o benefício para o seu projeto e a recomendação do agente. Decida no seu ritmo enquanto o Skill-Forge verifica, aplica, sincroniza e registra as melhorias aprovadas em segundo plano.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -125,7 +125,21 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
-#### Novidade da versão 2.5.0 · Aprove uma vez e veja o que mudou
+#### Novidade da versão 2.6.0 · Decida em sequência, sem esperar pela aplicação
+
+**Tem três propostas à sua espera? Aprove a primeira, rejeite a segunda e deixe a terceira para depois.** Cada decisão fica salva antes de você passar à próxima. Pode fechar a janela e voltar ao seu trabalho enquanto o Skill-Forge verifica e instala as mudanças aprovadas.
+
+Na pasta do kit, em **macOS, Windows ou Linux**, execute
+
+```bash
+python3 engine/session_learning.py --review
+```
+
+No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo.
+
+Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
+
+#### Aprove uma vez e veja o que mudou
 
 Ao aprovar uma alteração já preparada, o Skill-Forge instala a melhoria, atualiza a busca e confere os atalhos das suas ferramentas. O [comprovante da aplicação](#o-que-acontece-quando-você-aprova) mostra quais arquivos mudaram e quais verificações passaram. Você pode encerrar a sessão original e aprovar depois.
 

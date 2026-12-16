@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  See the exact change, how it helps your project and what your agent recommends. Approve once and Skill-Forge automatically checks, applies, syncs and records the update.<br />
+  See the exact change, how it helps your project and what your agent recommends. Decide at your own pace while Skill-Forge checks, applies, syncs and records approved edits in the background.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -125,7 +125,21 @@ For any installation, use `--rules-only` to set up another project without chang
 
 From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
 
-#### New in 2.5.0 · Approve once and see what changed
+#### New in 2.6.0 · Keep reviewing while approved edits run
+
+**Three proposals waiting? Approve the first, reject the second and save the third for later.** Each choice is saved before you move on. You can close the review window and get back to work while Skill-Forge checks and installs the edits you approved.
+
+From the kit folder on **macOS, Windows or Linux**, run
+
+```bash
+python3 engine/session_learning.py --review
+```
+
+On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
+
+Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
+
+#### Approve once and see what changed
 
 When you approve a prepared edit, Skill-Forge installs it, refreshes search and checks the links to your tools. The [application receipt](#what-happens-when-you-approve) shows which files changed and which checks passed. You can close the original session and approve later.
 
