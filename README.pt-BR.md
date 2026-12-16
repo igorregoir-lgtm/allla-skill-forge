@@ -121,7 +121,15 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
-No [teste com um relatório de inscrições](docs/automatic-review.md), Antigravity, Claude Code, Codex e Grok CLI deram a resposta certa e propuseram uma melhoria por conta própria. A validação no Cursor e no Hermes ficou pendente por falta de acesso.
+#### Novidade da versão 2.4.0 · Confira cada avaliação, mesmo sem proposta
+
+Na pasta do kit, execute `python3 engine/session_learning.py --reviews --language pt-BR`. Cada linha mostra a skill, a tarefa e a hora. Se o agente a avaliou, você vê a justificativa e a proposta, quando houver. Se faltou a avaliação, aparece **sem avaliação registrada**. Sem registro de uso, o kit avisa que faltam dados.
+
+O relatório semanal destaca as skills com avaliações em aberto. Para ver só uma tarefa, acrescente `--task ID` à consulta. A contagem inclui os usos observados ou declarados pelo agente. Uma avaliação registrada permite conferir a conclusão do agente e discordar dela.
+
+**No Cursor e no Hermes**, use as [integrações opcionais](docs/review-coverage.md) para registrar o uso diretamente no aplicativo. Assim, se o agente pular a avaliação, você verá a lacuna. Com apenas as regras, o registro do uso depende do próprio agente.
+
+No [teste com um relatório de inscrições](docs/automatic-review.md), Antigravity, Claude Code, Codex e Grok CLI sugeriram melhorias por conta própria. O Cursor registrou uma proposta para uma skill e justificou manter outra na mesma tarefa. O Hermes registrou avaliações sem sugestão em conversas interativas, mas deixou passar uma instrução desatualizada.
 
 Para remover somente as regras que o instalador incluiu, use o mesmo caminho da instalação. Para remover somente os atalhos da opção C, use `./install.sh --remove`.
 
@@ -196,8 +204,9 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | 4 skills centrais | Automático (plugin) | Automático (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin ou `AGENTS.md` | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
 | Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
-| Registro automático de uso e correções | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Sem hooks nativos | Sem hooks nativos |
-| Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras do projeto | Regras do projeto |
+| Registro de uso | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Hook opcional | Plugin opcional no Hermes. Nos demais, declaração do agente |
+| Detecção de correções por hook | Sim | Sim | Não | Não |
+| Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras e lembrete opcional | Regras e lembrete opcional no Hermes |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 

@@ -1,0 +1,198 @@
+"""Per-task skill use and explicit assessments, independent of human proposal decisions.
+
+The review journal uses the kit's local tamper-evident chain. It can detect damaged
+records, not prove the quality of a review or detect a host that reported nothing.
+Callers serialize changes with the state lock, including use/review ordering.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import ledger
+import paths
+import usage
+import work_sources
+
+SAFE_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+TASK = re.compile(r"[a-f0-9]{32}")
+
+
+def journal() -> Path:
+    return paths.state_dir() / "reviews.jsonl"
+
+
+def _checked_journal() -> Path:
+    path = journal()
+    for file in (path, ledger.anchor_path(path), path.with_name(path.name + ".lock")):
+        if file.is_symlink() or (file.exists() and not file.is_file()):
+            raise ledger.LedgerError("Expected regular review history files.")
+    return path
+
+
+def check_names(task: str, skill: str) -> None:
+    if not TASK.fullmatch(task) or not SAFE_SKILL_NAME_RE.fullmatch(skill):
+        raise ValueError(
+            "Use a valid --skill and the --task ID returned for this task."
+        )
+
+
+def record_use(
+    task: str, skill: str, session: str, harness: str, via: str, ts: str
+) -> dict:
+    check_names(task, skill)
+    event = {
+        "event": "use",
+        "task": task,
+        "skill": skill,
+        "session": session,
+        "harness": harness,
+        "via": via,
+        "ts": ts,
+    }
+    ledger.append(_checked_journal(), event)
+    return event
+
+
+def _rows() -> dict:
+    # Sequence in the journal, rather than wall-clock precision, determines which
+    # assessment follows which use. A later use reopens just that skill.
+    rows = {}
+    audits = set()
+    for event in ledger.read_bodies(_checked_journal()):
+        key = task, skill = event["task"], event["skill"]
+        if event["event"] == "use":
+            if skill in usage.AUDIT_SKILLS:
+                audits.add(task)
+            previous = rows.pop(key, None)
+            row = {
+                "task": task,
+                "skill": skill,
+                "session": event["session"],
+                "harness": event["harness"],
+                "via": event["via"],
+                "used_at": event["ts"],
+                "status": "missing",
+            }
+            if previous and previous["via"] != "read" and row["via"] == "read":
+                row["via"] = previous["via"]
+            rows[key] = row
+        elif event["event"] == "review" and key in rows:
+            rows[key].update(
+                reviewed_at=event["ts"],
+                status=event["status"],
+                reason=event["reason"],
+                proposal=event.get("proposal", ""),
+            )
+        else:
+            raise ledger.LedgerError("Unexpected review record.")
+    return {
+        key: row
+        for key, row in rows.items()
+        if not (
+            row["task"] in audits
+            and row["via"] == "read"
+            and row["skill"] not in usage.AUDIT_SKILLS
+        )
+    }
+
+
+def task_context(task: str, session: str) -> tuple:
+    if not TASK.fullmatch(task):
+        raise ValueError("Use the task ID returned by --use.")
+    context = next((r for r in _rows().values() if r["task"] == task), None)
+    if not context or (session and session != context["session"]):
+        raise ValueError("Unknown task or session mismatch.")
+    return context["session"], context["harness"]
+
+
+def safe_reason(reason: str) -> bool:
+    return (10 <= len(reason) <= 500 and any(c.isalpha() for c in reason)
+            and reason.casefold() != "specific check and observed result"
+            and not work_sources.SENSITIVE.search(reason.replace("=", " "))
+            and not re.search(r"[\x00-\x1f\x7f]", reason))
+
+
+def assess(
+    task: str, skill: str, session: str, reason: str, proposal: str, ts: str
+) -> dict:
+    check_names(task, skill)
+    reason = " ".join(reason.split())
+    if not safe_reason(reason):
+        raise ValueError(
+            "Give a concrete --reason (10 to 500 characters), without private details."
+        )
+    row = _rows().get((task, skill))
+    if not row or (session and row["session"] != session):
+        raise ValueError(
+            "No matching use for this task, skill and session. Check --reviews."
+        )
+    if row["status"] == "proposed" and not proposal:
+        raise ValueError("A proposal already records the assessment for this use.")
+    entry = {
+        "event": "review",
+        "ts": ts,
+        "task": task,
+        "skill": skill,
+        "status": "proposed" if proposal else "no_change",
+        "reason": reason,
+        "proposal": proposal,
+    }
+    ledger.append(_checked_journal(), entry)
+    return entry
+
+
+def report(session: str = "", task: str = "", skill: str = "") -> dict:
+    rows = list(reversed(_rows().values()))
+    items = [
+        r
+        for r in rows
+        if (not session or r["session"] == session)
+        and (not task or r["task"] == task)
+        and (not skill or r["skill"] == skill)
+    ]
+    missing = sum(r["status"] == "missing" for r in items)
+    return {
+        "status": "no_data" if not items else "incomplete" if missing else "complete",
+        "total": len(items),
+        "reviewed": len(items) - missing,
+        "missing": missing,
+        "items": items,
+    }
+
+
+def render(result: dict, language: str) -> str:
+    pt = language == "pt-BR"
+    if not result["items"]:
+        return (
+            "Sem dados de uso. Não é possível confirmar a avaliação."
+            if pt
+            else "No usage data. Cannot confirm any assessment."
+        )
+    labels = (
+        {
+            "missing": "sem avaliação registrada",
+            "no_change": "avaliada, sem melhoria sugerida",
+            "proposed": "avaliada, com proposta",
+        }
+        if pt
+        else {
+            "missing": "no review recorded",
+            "no_change": "reviewed, no change suggested",
+            "proposed": "reviewed, proposal saved",
+        }
+    )
+    title = "Avaliações registradas" if pt else "Recorded reviews"
+    sources = {"read": "leitura", "invoke": "invocação", "declared": "uso declarado"} if pt else {}
+    lines = [f"{title}  {result['reviewed']}/{result['total']}"]
+    for r in result["items"]:
+        lines.append(
+            f"{r['used_at']}  {r['skill']}  ·  {labels[r['status']]}  ·  "
+            f"{r['harness']} ({sources.get(r['via'], r['via'])})  ·  {r['task']}"
+        )
+        if "reason" in r:
+            lines.append(
+                f"  {r['reviewed_at']}  {r['reason']}  {r['proposal']}".rstrip()
+            )
+    return "\n".join(lines)

@@ -220,6 +220,26 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
     if activity["incomplete"]:
         activity_text += "<p>" + tr("Some records were incomplete. Totals may be partial.",
                                     "Há registros incompletos. As contagens podem ser parciais.") + f' · {activity["incomplete"]}</p>'
+    if activity["source"] == "kit":
+        activity_text += "<h3>" + tr("Skill reviews in the last 7 days", "Avaliações de skills nos últimos 7 dias") + "</h3>"
+        reviews = activity["reviews"]
+        if reviews is None:
+            activity_text += tr("Could not verify the review history. Check the local records.",
+                                "Não foi possível verificar o histórico de avaliações. Confira os registros locais.")
+        elif not items.keys() & reviews.keys():
+            activity_text += tr("No task records for these skills. Review coverage is unknown.",
+                                "Não há registros de tarefas para essas skills. Não é possível confirmar as avaliações.")
+        else:
+            activity_text += "<p>" + tr("Each skill counts once per recorded task. Missing reviews appear first.",
+                                       "Cada skill conta uma vez por tarefa registrada. As que têm avaliações em aberto aparecem primeiro.") + "</p>"
+            headings = ["Skill", tr("No change suggested", "Sem melhoria sugerida"),
+                        tr("With proposal", "Com proposta"), tr("No review recorded", "Sem avaliação registrada")]
+            names = sorted(items.keys() & reviews.keys(), key=lambda n: (-reviews[n]["missing"], n))
+            rows = [(n, reviews[n]["no_change"], reviews[n]["proposed"], reviews[n]["missing"]) for n in names]
+            activity_text += table(headings, rows[:8])
+            if len(rows) > 8:
+                activity_text += ("<details><summary>" + tr("Other skills", "Outras skills")
+                                  + f" · {len(rows) - 8}</summary>" + table(headings, rows[8:]) + "</details>")
     lengths = tr(f"Review files with {limit} lines or more. Length alone does not indicate a defect.",
                  f"Revise arquivos com {limit} linhas ou mais. O tamanho por si só não indica defeito.")
     if long_files:

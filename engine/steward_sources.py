@@ -16,6 +16,7 @@ import kit_io
 import ledger
 import paths
 import session_learning as learning
+import task_reviews
 import usage
 import work_sources
 
@@ -190,12 +191,29 @@ def _native(now, result):
         }
 
 
+def _weekly_reviews(now):
+    """Read under the kit state lock. Pass only per-skill counts to the renderer."""
+    journal = task_reviews.journal()
+    counts = {}
+    try:
+        if any(not allowed(p) or (p.exists() and not p.is_file()) for p in (journal, ledger.anchor_path(journal))):
+            return None
+        for row in task_reviews.report()["items"]:
+            if now - WEEK <= _stamp(row["used_at"], now) <= now:
+                by_status = counts.setdefault(row["skill"], {"no_change": 0, "proposed": 0, "missing": 0})
+                by_status[row["status"]] += 1
+    except (ledger.LedgerError, OSError, ValueError, KeyError, TypeError, OverflowError, AttributeError, RecursionError):
+        return None
+    return counts
+
+
 def activity(now, store, source):
     allla = source == "allla"
     state = store.parent / FOLDER if allla else paths.state_dir()
     result = {
         "source": source,
         "usage": None,
+        "reviews": {},
         "incomplete": 0,
         "invalid": 0,
         "queue": None,
@@ -205,6 +223,8 @@ def activity(now, store, source):
     if not allowed(state) or not state.is_dir():
         result["unavailable"] = allla
         result["damaged"] = not allla and not allowed(state)
+        if result["damaged"]:
+            result["reviews"] = None
         return result
     if not allla and not all(
         allowed(path)
@@ -216,6 +236,7 @@ def activity(now, store, source):
         )
     ):
         result["damaged"] = True
+        result["reviews"] = None
         return result
     lock = state / "propostas.lock"
     if allla:
@@ -224,7 +245,9 @@ def activity(now, store, source):
             return result
         guard = kit_io.exclusive_lock(lock, read_only=True) if lock.is_file() else nullcontext()
     else:
-        guard = learning._state_lock(read_only=True)
+        # On a fresh installation or a read-only snapshot there may be no lock
+        # yet. The report must not create one. Writers create it before use.
+        guard = learning._state_lock(read_only=True) if (state / ".lock").exists() else nullcontext()
     with guard:
         records = []
         name = "skills-usadas.jsonl" if allla else "skills-used.jsonl"
@@ -263,5 +286,6 @@ def activity(now, store, source):
         if allla:
             _markdown(state / "propostas", now, result)
         else:
+            result["reviews"] = _weekly_reviews(now)
             _native(now, result)
     return result
