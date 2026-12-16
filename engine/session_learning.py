@@ -66,9 +66,12 @@ TASK_REVIEW = (
     "Check --pending --json with Skill-Forge's engine/session_learning.py to avoid duplicates. "
     "Consult --work-context for the project graph, repository and relevant sessions. Explain the change in "
     "plain language and what a real task gains. Challenge the idea, using a second agent when available. "
-    "Prepare the exact edit using --instruction or --change-from for automatic checks and application after human approval. Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
+    "Test an isolated candidate and include the case and result in --tested. Prepare the exact edit with "
+    "--instruction or --change-from for automatic checks, application and sync after human approval. "
+    "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
     "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
-    "Omit private details. Never approve or edit skills during review."
+    "Omit private details. Never approve or edit skills during review. Use --suggestion-only for ideas "
+    "without an edit. After a human accepts, check the receipt without repeating a completed edit."
 )
 
 # Blocks a host pastes into the prompt (T-32): reminders and messages from the host or from other
@@ -617,8 +620,29 @@ def cmd_propose(args: argparse.Namespace) -> int:
         return EXIT_REFUSED
     proposal = {"kind": args.kind, "skill": args.skill, "title": args.title, "text": body}
     try:
-        if args.instruction is not None or args.change_from is not None:
-            proposal["change"] = auto_apply.prepare(args.skill, args.kind, args.instruction, args.change_from)
+        instruction = args.instruction
+        # The short form is a literal paragraph, previewed and bound to the original skill
+        # before the vote. Never reinterpret prose from a previously saved proposal.
+        if (not args.suggestion_only and instruction is None and args.change_from is None
+                and args.kind == "improve" and auto_apply.NAME.fullmatch(args.skill)
+                and (paths.store_dir() / args.skill / "SKILL.md").is_file()):
+            instruction = body
+        if instruction is not None or args.change_from is not None:
+            plan = auto_apply.prepare(args.skill, args.kind, instruction, args.change_from)
+            proposal["change"] = plan
+            if args.tested is not None:
+                case = " ".join(args.tested.split())
+                if not case or len(case) > 1000 or not case.isprintable():
+                    raise ValueError("provide a short test case and observed result in --tested")
+                plan["tested"] = case
+            for key in ("must_contain", "must_not_contain"):
+                values = getattr(args, key)
+                if values:
+                    if len(values) > 32 or any(not v.strip() or len(v) > 1024 for v in values):
+                        raise ValueError("expected up to 32 nonempty checks of at most 1024 characters each")
+                    plan[key] = values
+        elif args.must_contain or args.must_not_contain or args.tested is not None:
+            raise ValueError("checks require an edit to an existing skill or --change-from")
         details = _proposal_details(args, proposal)
         if args.review_packet:
             print(json.dumps(details, ensure_ascii=False, indent=2))
@@ -772,7 +796,8 @@ def _apply_accepted(fpath: Path, prop: dict) -> int:
             print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
             return EXIT_ERROR
         return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
-    print("Checked and applied %s. Recorded in SKILL-LOG.md." % prop["slug"])
+    print("Checked and applied %s. Search index refreshed. Verified %d linked destination(s). "
+          "Recorded in SKILL-LOG.md." % (prop["slug"], len(report["links"])))
     return 0
 
 
@@ -950,12 +975,13 @@ def _review_notice(task: str, skill: str) -> str:
         "the project requirements and the steps that actually worked. Did you need a workaround? "
         "A successful result can still reveal a reusable fix. Record the outcome in the user's language. "
         f"For a useful fix, follow the project rules and run --propose --task {task} --skill {skill} "
-        "with the evidence, change, benefit, recommendation and reason. "
+        "with the evidence, change, benefit, recommendation and reason. Prepare the exact edit with "
+        "--instruction or --change-from and report the test in --tested. Use --suggestion-only for ideas. "
         "Only if the skill needs no improvement, run python3 "
         '"${SKILLFORGE_ROOT:-$(cat "${SKILLFORGE_DATA:-$HOME/.skillforge}/root")}/engine/session_learning.py" '
         f"--reviewed --skill {skill} --task {task} --reason \"<what you checked and why it suffices>\". "
         "For an existing matching proposal add --proposal SLUG to --reviewed. "
-        "Never approve or edit the skill. Omit private data."
+        "Never approve or edit the skill during review. Omit private data."
     )
 
 
@@ -1328,11 +1354,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--kind", choices=("new", "improve", "retire"), default="improve")
     p.add_argument("--skill", default="")
     p.add_argument("--title", default="")
-    p.add_argument("--text", default="")
+    p.add_argument("--text", default="", help="Exact paragraph for an existing skill, or explanation with an explicit edit or --suggestion-only")
     p.add_argument("--text-from", default="")
     edits = p.add_mutually_exclusive_group()
     edits.add_argument("--instruction", help="Exact new paragraph to append to SKILL.md upon approval")
     edits.add_argument("--change-from", metavar="FILE", help="JSON containing the proposed files and their full text")
+    edits.add_argument("--suggestion-only", action="store_true", help="Save an idea without a file edit")
+    p.add_argument("--tested", help="Agent-reported example and observed result for the proposed edit")
+    p.add_argument("--must-contain", action="append", default=[], help="Required SKILL.md text, repeatable")
+    p.add_argument("--must-not-contain", action="append", default=[], help="Forbidden SKILL.md text, repeatable")
     p.add_argument("--repository", action="append", default=[], metavar="PATH", help="Project to consult (repeatable)")
     p.add_argument("--graph", action="append", default=[], metavar="FILE", help="Local project graph (repeatable)")
     p.add_argument("--language", choices=("en", "pt-BR"), default="")
@@ -1352,7 +1382,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--json", action="store_true", dest="as_json")
     args = p.parse_args(argv)
 
-    if (args.instruction is not None or args.change_from is not None) and not (args.propose or args.review_packet):
+    if (args.instruction is not None or args.change_from is not None or args.suggestion_only
+            or args.tested is not None or args.must_contain or args.must_not_contain) and not (args.propose or args.review_packet):
         p.error("attach the change before the decision using --propose or --review-packet")
     if args.proposal and not args.reviewed:
         p.error("--proposal belongs to --reviewed")

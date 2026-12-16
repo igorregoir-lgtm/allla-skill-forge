@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  It explains what would change, how it would help your project, and why it recommends approving or rejecting the proposal. Approve once and Skill-Forge checks, applies and records the prepared update.<br />
+  See the exact change, how it helps your project and what your agent recommends. Approve once and Skill-Forge automatically checks, applies, syncs and records the update.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,9 @@ Imagine every test for your online store has passed. As your agent reviews the s
 
 What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-**One approval is enough.** Your agent shows the exact instruction it wants to add. Approve it and Skill-Forge checks the update, saves it and records the result. Reject it and your skill stays as it was. If another person has edited the same file, you keep their work and see why the update stopped.
+**One approval is enough.** Your agent shows the new instruction and how it tested it. As soon as you approve, Skill-Forge checks and saves the edit, refreshes search and verifies the links to your tools. The next time your agent uses this skill, it knows to test the repeated order. You can check the result in the history without having to say “now apply it.”
+
+Reject the suggestion and your skill stays as it was. If someone else has edited the same file, Skill-Forge protects their work and explains why the update stopped.
 
 ### What else can Skill-Forge do for you?
 
@@ -56,7 +58,7 @@ What if the idea were to block orders with identical items? The recommendation w
 
 Choose one of the three options. Replace `/path/to/project` with your project folder. After setup, start a new session in that folder so your agent loads the rules.
 
-**Reviews happen during the task.** Even when everything goes right, your agent checks the skills it used. If it finds a useful improvement, it proposes the change without waiting for a correction or the `/skill-end` command. Applying the change requires your approval.
+**All three installation options include automatic application.** With the project rules active, your agent looks for improvements during each task, even when everything goes right. It prepares and tests the edit, explains how it helps and waits for your decision. Once you approve, Skill-Forge applies the change. You don’t need to point out a mistake, run `/skill-end` or enable a separate setting.
 
 ### Option A — Antigravity Native Plugin
 
@@ -107,7 +109,9 @@ cd allla-skill-forge
 ./install.sh --project-rules "/path/to/project/AGENTS.md"
 ```
 
-Without `--project-rules`, the installer links skills and records the kit location. Your project files stay unchanged. The universal setup does not install hooks to track skill use.
+**Already have a skills folder?** Add `--store "/path/to/skills"` to the install command. The kit remembers your selection across sessions. Choose a writable folder. If your host manages the files of a plugin, keep your own skills in a separate folder.
+
+Without `--project-rules`, the installer links skills and saves the locations of the kit and store. You can still approve prepared edits in the terminal. Load the project rules to get automatic suggestions in chat. The universal setup does not install hooks to track skill use.
 
 If a skill conflicts with a local copy, the installer preserves that copy, finishes the other steps, and exits with code `2`. Run the installer again if you move the kit. On Windows, use Git Bash with Developer Mode enabled or run it as administrator to allow symbolic links.
 
@@ -121,7 +125,11 @@ For any installation, use `--rules-only` to set up another project without chang
 
 From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
 
-#### New in 2.4.0 · Check every review, even when there’s no proposal
+#### New in 2.5.0 · Approve once and see what changed
+
+When you approve a prepared edit, Skill-Forge installs it, refreshes search and checks the links to your tools. The [application receipt](#what-happens-when-you-approve) shows which files changed and which checks passed. You can close the original session and approve later.
+
+#### Check every review, even when there’s no proposal
 
 Run `python3 engine/session_learning.py --reviews` from the kit directory. Each row shows the skill, task and time. A recorded review includes the agent’s reason and any linked proposal. A missing assessment shows **no review recorded**. If no use was recorded, the kit reports that it has no data.
 
@@ -218,23 +226,28 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 **Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
 
-**Upgrading from 1.x?** Your existing commands still work. You can decide on pending proposals without resubmitting them and apply changes you already approved.
+**Have proposals from an earlier version?** You can still review them. The kit preserves their original contents and any decisions you already made.
 
-## New in 2.3.0 · Approve once
+## What happens when you approve
 
-The current [project rules](rules/AGENTS.md) ask your agent to attach the exact edit to each suggestion. Refresh installed rules with `--rules-only` as described above. The agent uses `--instruction` for a new paragraph or `--change-from` for a [set of files](docs/automatic-application.md). Review the actual contents before accepting. Use the same skills folder and queue throughout.
+**1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
-You can decide in a conversation with an agent following those rules. If you prefer the terminal, replace the placeholders and run the decision line only for an edit you approve.
+**2. Approve once.** In chat, identify the proposal and give your name and reason for the decision. Your agent records your choice and checks the result. In the terminal, review the proposal and run the decision line only if you approve. That command applies the edit. The other lines below let you inspect the result.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --show "<slug>" --json
 python3 engine/session_learning.py --verify-chain
 ```
 
-Skill-Forge checks the original version, the skill header, script references, Python syntax and JSON in the changed files. It reads the saved files back before logging success in `SKILL-LOG.md` and the proposal history. It never runs code supplied in a proposal. The agent runs relevant trusted behavior tests separately.
+**3. Check the result.** Skill-Forge verifies the original version, skill header, script references, Python syntax and JSON files. It tests the proposal’s text conditions before and after saving, refreshes the search index and verifies the skill’s links to connected tools. Native installations use the skill’s own folder. Inspect the receipt with `--show` and `--json`. The proposal history and `SKILL-LOG.md` record completion once.
 
-**If a check fails**, `--pending` shows the accepted change and the problem. After fixing the cause, `--retry "<slug>"` tries the same edit without another vote. If the edit itself needs to change, review a new proposal. For older text-only suggestions, the active agent carries out your decision, tests the change and records it. The standalone command cannot turn a description into file contents. The weekly report reads the queue and never approves or applies anything.
+**Writing proposals in the terminal?** For an existing skill, `--text` alone or `--text-from` now supplies the exact paragraph to append. To keep your explanation separate, use `--text` to explain and `--instruction` for the new paragraph. Use `--change-from` to replace a conflicting instruction, update supporting files or create a skill. The [automatic application guide](docs/automatic-application.md) shows how to include the agent’s example with `--tested` and automatic checks with `--must-contain` and `--must-not-contain`. The engine runs locally and never executes code supplied in a proposal.
+
+**If a check fails**, your approval stands. See the reason in `--pending`. After fixing the problem, the agent can use `--retry "<slug>"` to finish the same edit without another vote. If the contents need to change, you get a new proposal. A conflicting link never replaces a local skill.
+
+**Ideas without an edit.** Use `--suggestion-only` to save an idea. For these ideas, older proposals without edits or a skill the kit can’t locate, the active agent should implement, test and log the change immediately after approval. A standalone terminal records the decision and keeps the work open. The weekly report only reads the queue.
 
 ## The Approval Gate, and Its Limit
 
@@ -299,7 +312,7 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 |---|---|---|
 | `SKILLFORGE_ROOT` | the kit folder that holds `engine/` | Path to the kit root. The engine never reads `~/.skillforge/root`; that file is the last fallback of the shell snippets inside the skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (or `PLUGIN_DATA`) | Base directory for state, logs, and index |
-| `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` or `<root>/skills` | Canonical skills store |
+| `SKILLFORGE_STORE` | Installed store, then a populated `$SKILLFORGE_DATA/skills` or `<root>/skills` | Selects the store for this session. An explicit `--store` takes priority. The universal installer saves the choice in `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |

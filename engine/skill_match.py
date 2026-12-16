@@ -146,6 +146,10 @@ def _idf(n_docs: int, doc_freq: float) -> float:
     return math.log(1.0 + (n_docs + 1.0) / (1.0 + float(doc_freq)))
 
 
+def serialize_index(index: Dict[str, object]) -> str:
+    return json.dumps(index, ensure_ascii=False, indent=2) + "\n"
+
+
 def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
     """Builds the index and saves it. With strict=False a failed save is tolerated."""
     docs: List[Dict[str, object]] = []
@@ -181,7 +185,7 @@ def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
         "docs": docs,
     }
     try:
-        kit_io.atomic_write_text(paths.match_index_path(), json.dumps(idx, ensure_ascii=False, indent=2) + "\n")
+        kit_io.atomic_write_text(paths.match_index_path(), serialize_index(idx), newline="")
     except OSError:
         # The saved index is only a cache: a query still answers when it cannot be written.
         if strict:

@@ -2,7 +2,9 @@
 """Canonical path resolver for Skill-Forge Kit (zero hardcoded user paths)."""
 from __future__ import annotations
 
+import json
 import os
+import stat
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -28,16 +30,41 @@ def state_dir() -> Path:
     return data_dir() / "state"
 
 
+def _installed_store() -> Optional[Path]:
+    """A universal installation selects one store. Other kit roots retain their own defaults."""
+    record = data_dir() / "active-store.json"
+    try:
+        info = record.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+        raise ValueError("Unsafe active-store.json. Run install.sh again with --store.")
+    saved = json.loads(record.read_text(encoding="utf-8"))
+    if (not isinstance(saved, dict) or set(saved) != {"root", "store"}
+            or not all(isinstance(v, str) and Path(v).is_absolute() for v in saved.values())):
+        raise ValueError("Invalid active-store.json. Run install.sh again with --store.")
+    if Path(saved["root"]) != kit_root():
+        return None
+    store = Path(saved["store"])
+    # A missing store is still the intended destination. Never fall through to another one.
+    if store.resolve() != store:
+        raise ValueError("The installed store was redirected. Run install.sh again with --store.")
+    return store
+
+
 def store_dir(explicit: Optional[str] = None) -> Path:
     if explicit:
         return Path(explicit).expanduser().resolve()
     env_store = os.environ.get("SKILLFORGE_STORE")
     if env_store:
         return Path(env_store).expanduser().resolve()
+    installed = _installed_store()
+    if installed is not None:
+        return installed
     user_store = data_dir() / "skills"
     if user_store.is_dir() and any((user_store / d / "SKILL.md").is_file() for d in os.listdir(user_store)):
-        return user_store
-    return kit_root() / "skills"
+        return user_store.resolve()
+    return (kit_root() / "skills").resolve()
 
 
 # How many older generations of a telemetry file are kept once it rotates (RF-31).
@@ -90,3 +117,32 @@ def global_tool_targets(home: Optional[Path] = None) -> List[Tuple[Path, str]]:
         (h / ".gemini" / "config" / "skills", "Antigravity"),
         (h / ".hermes" / "skills" / "skill-forge", "Hermes"),
     ]
+
+
+if __name__ == "__main__":
+    # install.sh passes native arguments on Windows too. Record the canonical directory only
+    # after a successful installation, independently of the linker's multi-store history.
+    import argparse
+    import kit_io
+
+    parser = argparse.ArgumentParser(description="Remember the store selected by install.sh.")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--select", metavar="STORE")
+    action.add_argument("--forget", metavar="STORE")
+    action.add_argument("--forget-all", action="store_true")
+    args = parser.parse_args()
+    target = data_dir() / "active-store.json"
+    if args.select == "" or args.forget == "":
+        parser.error("Supply a nonempty store path.")
+    try:
+        if target.is_symlink():
+            parser.error("Refusing to change a linked active-store.json.")
+        if args.select:
+            store = store_dir(args.select)
+            if not store.is_dir():
+                parser.error("Cannot save the selected store. Check the directory and active-store.json.")
+            kit_io.atomic_write_text(target, json.dumps({"root": str(kit_root()), "store": str(store)}) + "\n")
+        elif args.forget_all or _installed_store() == store_dir(args.forget):
+            target.unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        parser.error("Cannot update active-store.json (%s)" % exc)

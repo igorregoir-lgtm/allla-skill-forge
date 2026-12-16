@@ -157,6 +157,7 @@ class ProjectRules(KitEnvCase):
         self.assertIn("--pending", commands)
         self.assertIn("--work-context", commands)
         self.assertIn("--propose", commands)
+        self.assertIn('--tested "<test case and observed result>"', commands)
         for flag in ("--review-packet", "--review-from", "--context-from", "--decide"):
             self.assertNotIn(flag, commands)
         self.assertLess(commands.index("--work-context"), commands.index("--propose"))
@@ -172,6 +173,8 @@ class ProjectRules(KitEnvCase):
         self.assertIn("<task-id>", commands)
         commands = commands.replace("<task-id>", task)
         commands = commands.replace("<exact new instruction>", "Use pnpm test for the invoice project.")
+        tested = "Simulated an invoice test request. The draft selected pnpm test once."
+        commands = commands.replace("<test case and observed result>", tested)
         commands = commands.replace("<skill>", "run-tests").replace("<title>", "Update test command")
         commands = commands.replace("<cause and exact change>", "Project moved to pnpm. Use pnpm test.")
         commands = commands.replace("<benefit>", benefit).replace("<approve or reject>", "approve")
@@ -195,6 +198,11 @@ class ProjectRules(KitEnvCase):
         self.assertNotIn("pnpm test", skill.read_text())
         accepted = self.decide(item["slug"], "accepted")
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        receipt = self.run_py("session_learning.py", "--show", item["slug"], "--json")
+        self.assertEqual(receipt.returncode, 0, receipt.stderr)
+        record = json.loads(receipt.stdout)
+        self.assertTrue(record["applied"])
+        self.assertEqual(record["change"]["tested"], tested)
         self.assertEqual(skill.read_text().count("pnpm test"), 1)
         self.assertEqual((self.data / "SKILL-LOG.md").read_text().count(item["slug"]), 1)
         self.assertEqual(self.run_py("session_learning.py", "--verify-chain").returncode, 0)

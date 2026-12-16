@@ -27,6 +27,9 @@ class HermesPlugin(KitEnvCase):
         with mock.patch("subprocess.run") as run:
             text = self.reminder(user_message="private phrase")["context"]
             self.assertIn("--reviewed", text)
+            for flag in ("--instruction", "--change-from", "--tested", "--verify-chain"):
+                self.assertIn(flag, text)
+            self.assertNotIn("--decide", text)
             self.assertNotIn("private phrase", text)
             run.assert_not_called()
 

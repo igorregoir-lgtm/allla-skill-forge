@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,25 +48,51 @@ def _skills_in(store: Path) -> List[str]:
     )
 
 
-def _load_remembered() -> Tuple[Optional[List[str]], str]:
+def _load_remembered() -> Tuple[Optional[List[str]], Dict[str, List[str]], str]:
     """The stores linked from before, or None and why when the record cannot be read. An unreadable
     record recognises nothing: a link it would have named stays where it is, as a collision."""
     record = paths.linked_stores_path()
     if not record.exists():
-        return [], ""
+        return [], {}, ""
     try:
         data = json.loads(record.read_text(encoding="utf-8"))
         stores = data.get("stores") if isinstance(data, dict) else None
         if not isinstance(stores, list) or not all(isinstance(s, str) for s in stores):
             raise ValueError("not {stores: [...]}")
-        return stores, ""
+        targets = data.get("targets", {})
+        if not isinstance(targets, dict) or any(
+                not isinstance(labels, list) or not all(isinstance(v, str) for v in labels)
+                for labels in targets.values()):
+            raise ValueError("invalid installation targets")
+        return stores, targets, ""
     except (OSError, ValueError) as exc:
-        return None, "%s cannot be read (%s): fix or delete it; until then no link left at a previous location is recognised" % (
+        return None, {}, "%s cannot be read (%s): fix or delete it; until then no link left at a previous location is recognised" % (
             record, exc.__class__.__name__)
 
 
-def _save_remembered(stores: List[str]) -> None:
-    kit_io.atomic_write_text(paths.linked_stores_path(), json.dumps({"stores": stores}, indent=2) + "\n")
+def _save_remembered(stores: List[str], targets: Dict[str, List[str]]) -> None:
+    registry = {"stores": stores, "targets": {k: v for k, v in targets.items() if k in stores}}
+    kit_io.atomic_write_text(paths.linked_stores_path(), json.dumps(registry, indent=2) + "\n")
+
+
+def linked_destinations(store: Path) -> List[Tuple[Path, str]]:
+    """Use only linked hosts. A registry label never supplies a filesystem path."""
+    stores, targets, error = _load_remembered()
+    if error:
+        raise ValueError("cannot verify linked-stores.json")
+    key = os.path.realpath(str(store))
+    if key not in stores:
+        return []  # Native plugins and unlinked stores have no global links to create.
+    destinations = []
+    for target, label in paths.global_tool_targets():
+        if key in targets:
+            if label in targets[key]:
+                destinations.append((target, label))
+        elif (not target.is_symlink() and target.is_dir()
+              and any(_points_into(child, key) for child in target.iterdir())):
+            # A previous version recorded the store but not the tools. Require a live link.
+            destinations.append((target, label))
+    return destinations
 
 
 def run_link(
@@ -78,7 +104,8 @@ def run_link(
     store_real = os.path.realpath(str(store))
     skills = _skills_in(store)
     dry = dry_run or check_only
-    remembered, record_problem = _load_remembered()
+    remembered, targets, record_problem = _load_remembered()
+    installed = []
     if record_problem:
         print("skills_link: %s" % record_problem, file=sys.stderr)
     # A store this machine linked from that is gone from the disk was moved or deleted: its links are
@@ -119,6 +146,7 @@ def run_link(
 
         if not dry:
             target.mkdir(parents=True, exist_ok=True)
+            installed.append(label)
 
         broken: List[str] = []
         moved: List[str] = []
@@ -177,8 +205,10 @@ def run_link(
             keep = [] if every_store else [s for s in remembered if s != store_real and s not in stale]
         else:
             keep = [s for s in remembered if s not in stale and s != store_real] + [store_real]
-        if keep != remembered:
-            _save_remembered(keep)
+        if keep != remembered or (not remove and targets.get(store_real) != installed):
+            if not remove:
+                targets[store_real] = installed
+            _save_remembered(keep, targets)
 
     if check_only and (total_collisions or total_broken or total_moved):
         print("check failed: %d collision(s), %d broken symlink(s), %d link(s) at a previous location of the store "
