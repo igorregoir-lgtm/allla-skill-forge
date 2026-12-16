@@ -1,6 +1,24 @@
 # Approve once, then check the result
 
-Your agent prepares the exact edit while it still has the task context. It tries the edit on a copy with a concrete example and shares the outcome. You decide. A named acceptance runs the checks, installs the approved contents, refreshes search, verifies links and records the result in the same command. This works offline, even after the agent session ends. A recommendation or a request to see the queue leaves the skill unchanged.
+Your agent prepares the exact edit while it still has the task context. It tries the edit on a copy with a concrete example and shares the outcome. You decide. The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. The interactive `--review` command runs those steps in the background. Both work offline, even after the agent session ends. A recommendation or a request to see the queue leaves the skill unchanged.
+
+## Review in sequence
+
+Run `python3 engine/session_learning.py --review` on macOS or Linux, or `py -3 engine/session_learning.py --review` on Windows. Without IDs the review shows all proposals pending at the start. To pick the order, pass full IDs after `--review`. Repeated, nonpending or unknown IDs stop the review before it starts. Use `--language en` or `--language pt-BR` for labels. The proposed text stays in its original language.
+
+Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ideas without an attached edit still need the working agent.
+
+The local process starts on approval. It can finish after the review closes. Each prepared edit waits its turn, even if two approvals land in the same second. Two paragraphs for the same original skill can be appended in one review if the current file exactly matches the verified output of the preceding append. A full replacement based on an older file stops for inspection. An unrelated edit never gets silently merged.
+
+| To check | Use with `engine/session_learning.py` |
+|---|---|
+| Decisions and outstanding edits | `--pending --json` shows `background` as `queued` or `running`, and `application_error` on failure. |
+| A specific result | `--show SLUG --json` shows the receipt. Only `applied: true` confirms installation. |
+| Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. |
+| A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
+| History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
+
+Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs Python with Tk and a desktop. On machines without either, use an interactive terminal.
 
 ## What the agent tests and what the engine checks
 

@@ -236,8 +236,8 @@ def _log_path(folder: Path) -> Path:
 
 
 @contextlib.contextmanager
-def apply(proposal: dict, now: str):
-    """Caller holds the queue lock. Keep originals until the application event is durable."""
+def apply(proposal: dict, now: str, *, previous=None):
+    """Caller serializes installations. Keep originals until the application event is durable."""
     plan = proposal["change"]
     store = paths.store_dir()
     if plan["store"] != _store_id(store):
@@ -245,8 +245,13 @@ def apply(proposal: dict, now: str):
     folder = _folder(store, proposal["skill"], proposal["kind"])
     _validate_files(plan["files"])
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
+    if previous and digest(before["SKILL.md"]) != previous:
+        raise ValueError("target changed after the preceding approved append")
     if {k: None if v is None else digest(v) for k, v in before.items()} != plan["base"]:
-        raise ValueError("target changed since proposal")
+        # Concurrent approvals may append to the exact verified output of the preceding
+        # append in this review. A replacement or an external edit never qualifies.
+        if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not previous:
+            raise ValueError("target changed since proposal")
     candidate = _result(plan, before)
     _check(folder, candidate)
     _check_assertions(plan, candidate)

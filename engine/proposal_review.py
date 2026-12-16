@@ -193,12 +193,14 @@ def _display(value: str) -> str:
     return "\n    | ".join("".join(c if c.isprintable() else " " for c in line) for line in value.splitlines())
 
 
-def card(proposal: dict) -> str:
+def card(proposal: dict, language: str = "") -> str:
     if "review" not in proposal and "advice" not in proposal:
+        if language == "pt-BR":
+            return "1.x — Sem recomendação registrada. A decisão continua com você."
         return "1.x — No recommendation recorded. The original human decision process still applies."
     independent = "review" in proposal
     review = proposal["review"] if independent else proposal["advice"]
-    pt = (proposal["context"] if independent else review)["language"] == "pt-BR"
+    pt = (language or (proposal["context"] if independent else review)["language"]) == "pt-BR"
     yes = review["recommendation"] == "approve"
     verdict = ("APROVAR" if yes else "REJEITAR") if pt else ("APPROVE" if yes else "REJECT")
     if independent:
@@ -227,6 +229,10 @@ def card(proposal: dict) -> str:
         report = proposal.get("application", {})
         if proposal.get("applied"):
             rows.append(("Aplicada" if pt else "Applied", ", ".join(report["files"])))
+        elif report.get("state") in ("queued", "running"):
+            state = report["state"]
+            rows.append(("Segundo plano" if pt else "Background",
+                         {"queued": "na fila", "running": "em execução"}[state] if pt else state))
         elif "error" in report:
             rows.append(("Falha na aplicação" if pt else "Application failed", report["error"]))
         if "links" in report and proposal.get("applied"):

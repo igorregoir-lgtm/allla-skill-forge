@@ -8,10 +8,12 @@ Zero external dependencies; pure Python 3.9+ stdlib (POSIX + Windows lock fallba
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -30,6 +32,7 @@ import skill_match  # noqa: E402
 import task_reviews  # noqa: E402
 import usage  # noqa: E402
 import work_sources  # noqa: E402
+from review_window import ask as _ask_review  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 # Telemetry growth (RF-31): a prompt reads only the end of a file, and a file rotates past this size.
@@ -169,6 +172,11 @@ def _slugify(text: str) -> str:
 def _state_lock(*, read_only: bool = False) -> ContextManager[None]:
     """The lock every writer of the state folder holds: telemetry, proposals and the ledger."""
     return kit_io.exclusive_lock(paths.state_dir() / ".lock", read_only=read_only)
+
+
+def _application_lock():
+    # Installers acquire this before the state lock. Reviewing another card never needs it.
+    return kit_io.exclusive_lock(paths.state_dir() / ".application.lock")
 
 
 def _atomic_write_json(target: Path, payload: Dict[str, Any]) -> None:
@@ -365,7 +373,11 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
             problems.append("ledger event %d (%s) names proposal %s, which it never created" % (number, event, slug))
         elif event in ("accepted", "rejected"):
             states[slug].update(status=event, decided_by=body.get("by", ""), decision_reason=body.get("reason", ""))
-        elif event in ("applied", "application_failed"):
+            if "application_sha" in body:
+                states[slug]["application_sha"] = body["application_sha"]
+            if body.get("withdrawn_job"):
+                states[slug].pop("application_sha", None)
+        elif event in ("applied", "application_failed", "application_started"):
             if "change_sha" in states[slug]:
                 states[slug]["application_sha"] = body.get("application_sha", "")
             if event == "applied":
@@ -703,7 +715,7 @@ def _decision_problems(by: str, reason: str) -> List[str]:
     return problems
 
 
-def cmd_decide(args: argparse.Namespace) -> int:
+def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
     by = " ".join(args.by.split())
     reason = args.reason.strip()
     problems = _decision_problems(by, reason)
@@ -713,7 +725,10 @@ def cmd_decide(args: argparse.Namespace) -> int:
         return EXIT_REFUSED
     # Not proof of a human, only a fact worth keeping: agents usually run without a terminal.
     via = "terminal" if sys.stdin is not None and sys.stdin.isatty() else "non-interactive"
-    with _state_lock():
+    if shown is not None:
+        via = "interactive-review"
+    inline = args.decision == "accepted" and not batch
+    with (_application_lock() if inline else contextlib.nullcontext()), _state_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--decide")
@@ -724,6 +739,9 @@ def cmd_decide(args: argparse.Namespace) -> int:
         refusal = _ledger_refusal(prop, states)
         if refusal:
             return _refuse_on_ledger([refusal], "--decide")
+        if shown is not None and (prop != shown or prop["status"] != "pending"):
+            print("The displayed proposal changed. No decision recorded for %s." % slug, file=sys.stderr)
+            return EXIT_REFUSED
         current = str(prop["status"])
         if prop.get("applied"):
             print("proposal %s was already applied; its decision is final" % slug, file=sys.stderr)
@@ -742,48 +760,76 @@ def cmd_decide(args: argparse.Namespace) -> int:
         prop.setdefault("history", []).append(
             {"ts": now, "event": args.decision, "by": by, "via": via, "reason": reason}
         )
-        ledger.append(paths.ledger_path(), {
-            "event": args.decision, "slug": slug, "ts": now, "by": by, "via": via, "reason": reason,
-        })
+        event = {"event": args.decision, "slug": slug, "ts": now, "by": by, "via": via, "reason": reason}
+        queued = bool(batch and args.decision == "accepted" and "change" in prop)
+        if queued:
+            prop["application"] = {"state": "queued", "batch": batch, "destination": _destination()}
+            event["application_sha"] = _projection(prop)["application_sha"]
+        elif args.decision == "rejected" and prop.get("application", {}).get("state") in ("queued", "running"):
+            prop.pop("application")
+            event["withdrawn_job"] = True
+        ledger.append(paths.ledger_path(), event)
         _atomic_write_json(fpath, prop)
         print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
-        if args.decision == "accepted" and "change" in prop:
+        if queued:
+            print("Queued for background checks. Use --pending to follow progress.", flush=True)
+        elif args.decision == "accepted" and "change" in prop:
             return _apply_accepted(fpath, prop)
-        if args.decision == "accepted":
+        elif args.decision == "accepted":
             print("No file edit attached. The active agent should implement, test and record this decision now.")
+    if queued:
+        try:
+            _launch_worker()
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Approval saved. Could not start the worker (%s). Run --resume." % type(exc).__name__, file=sys.stderr)
+            return EXIT_ERROR
     return 0
 
 
-def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: bool) -> None:
-    event = "applied" if success else "application_failed"
+def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool]) -> dict:
+    event = "application_started" if success is None else "applied" if success else "application_failed"
     updated = dict(prop, application=report)
     if success:
         updated.update(applied=True, applied_at=now, applied_note="Checked and applied automatically")
     updated["history"] = prop.get("history", []) + [{"ts": now, "event": event, **report}]
     body = {"event": event, "slug": prop["slug"], "ts": now,
             "application_sha": _projection(updated)["application_sha"]}
-    if not success:
+    if success is False:
         body["error"] = report["error"]
-    else:
+    elif success:
         body.update(report)
     # The queue lock hides the intermediate projection. A failed write can still undo the edit.
     _atomic_write_json(fpath, updated)
     try:
         ledger.append(paths.ledger_path(), body)
+        return updated
     except (OSError, ledger.LedgerError):
         _atomic_write_json(fpath, prop)
         raise
 
 
-def _apply_accepted(fpath: Path, prop: dict) -> int:
+def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None) -> int:
     if (prop["status"] != "accepted" or prop.get("applied") or "change" not in prop
             or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
         print("Expected an accepted, unapplied edit with a named decision", file=sys.stderr)
         return EXIT_REFUSED
+    def record(report, success):
+        if not background:
+            return _record_attempt(fpath, prop, now, report, success)
+        with _state_lock():
+            # The log and file writes are still reversible here. A withdrawal or a changed
+            # version during checks must not be overwritten by a late receipt.
+            current = _find_single_proposal(prop["slug"])
+            states, _, problems = _ledger_view(start=False)
+            if (problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states)):
+                raise ledger.LedgerError("proposal changed during application")
+            report = dict(report, batch=prop["application"]["batch"])
+            _record_attempt(fpath, prop, _now_iso(), report, success)
+
     now = _now_iso()
     try:
-        with auto_apply.apply(prop, now) as report:
-            _record_attempt(fpath, prop, now, report, True)
+        with auto_apply.apply(prop, now, previous=previous) as report:
+            record(report, True)
     except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
         reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
                   else "restoration incomplete, inspect files" if "restoration incomplete" in str(exc)
@@ -791,7 +837,7 @@ def _apply_accepted(fpath: Path, prop: dict) -> int:
         print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
               file=sys.stderr)
         try:
-            _record_attempt(fpath, prop, now, {"error": reason}, False)
+            record({"error": reason}, False)
         except (OSError, ledger.LedgerError):
             print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
             return EXIT_ERROR
@@ -801,8 +847,120 @@ def _apply_accepted(fpath: Path, prop: dict) -> int:
     return 0
 
 
-def cmd_retry(slug: str) -> int:
+def _destination():
+    # A shared queue must never redirect a job to another installation or its log.
+    return auto_apply.digest(ledger.canon({"paths": [os.path.normcase(str(path)) for path in
+                              (paths.store_dir(), paths.data_dir(), paths.skill_log_path())]}))
+
+
+def _launch_worker():
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+               if os.name == "nt" else {"start_new_session": True})
+    subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--resume"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     close_fds=True, **options)
+
+
+def _previous_append(prop, states, applied):
+    """Only an authenticated receipt from this review may extend an append's base."""
+    if prop["change"]["mode"] != "append":
+        return None
+    for slug in reversed(applied):
+        if states[slug]["skill"] != prop["skill"]:
+            continue
+        prior = _find_single_proposal(slug)
+        if not prior or _ledger_refusal(prior, states):
+            return None
+        plan, receipt = prior.get("change", {}), prior.get("application", {})
+        if (receipt.get("batch") == prop["application"]["batch"] and plan.get("mode") == "append"
+                and plan["store"] == prop["change"]["store"] and plan["base"] == prop["change"]["base"]):
+            return receipt["files"]["SKILL.md"]
+        return None
+    return None
+
+
+def cmd_resume():
+    """The verified acceptances are the durable queue. A wake-up never carries an edit."""
+    result = 0
+    with _application_lock():
+        with _state_lock():
+            problems = ledger.verify(paths.ledger_path())
+            if problems:
+                return _refuse_on_ledger(problems, "--resume")
+            # Approval order, even for two clicks during the same second.
+            jobs = [b["slug"] for b in ledger.read_bodies(paths.ledger_path())
+                    if b.get("event") == "accepted" and "application_sha" in b]
+            pending = {p["slug"] for p in _load_proposals() if p["status"] == "accepted" and not p.get("applied")}
+        for slug in jobs:
+            if slug not in pending:
+                continue
+            with _state_lock():
+                states, applied, problems = _ledger_view(start=False)
+                if problems:
+                    return _refuse_on_ledger(problems, "--resume")
+                prop = _find_single_proposal(slug)
+                if not prop or _ledger_refusal(prop, states):
+                    result = _refuse_on_ledger(["Missing or changed approval: " + slug], "--resume")
+                    continue
+                progress = prop.get("application", {})
+                if (prop["status"] != "accepted" or prop.get("applied") or "change" not in prop
+                        or progress.get("state") not in ("queued", "running")):
+                    continue
+                if progress["destination"] != _destination():
+                    print("Use the original data folder, store and log for " + slug, file=sys.stderr)
+                    result = EXIT_REFUSED
+                    continue
+                previous = _previous_append(prop, states, applied)
+                path = Path(prop.pop("_file"))
+                if progress["state"] == "queued":
+                    prop = _record_attempt(path, prop, _now_iso(), dict(progress, state="running"), None)
+            # No queue lock across file checks, synchronization, log I/O or rollback.
+            code = _apply_accepted(path, prop, background=True, previous=previous)
+            result = code or result
+    return result
+
+
+def cmd_review(args):
     with _state_lock():
+        items, unreadable = _scan_proposals()
+        states, _, problems = _ledger_view(start=False)
+        problems += _queue_problems(items, unreadable, states)
+        if problems or unreadable:
+            return _refuse_on_ledger(problems + unreadable, "--review")
+        pending = {p["slug"]: p for p in items if p["status"] == "pending"}
+    # Replay preserves creation order even when numeric suffixes sort before ".json".
+    ids = args.review or [slug for slug in (states or pending) if slug in pending]
+    if len(set(ids)) != len(ids) or not all(slug in pending for slug in ids):
+        print("Choose each full pending ID once. See --pending.", file=sys.stderr)
+        return EXIT_REFUSED
+    if not ids:
+        print("Nenhuma proposta pendente." if args.language == "pt-BR" else "No pending proposals.")
+        return 0
+    batch, name, result = uuid.uuid4().hex, args.by, 0
+    for number, slug in enumerate(ids, 1):
+        prop = pending[slug]
+        language = args.language or prop.get("context", {}).get("language") or prop.get("advice", {}).get("language", "en")
+        try:
+            reply = _ask_review(prop, number, len(ids), name, language, args.terminal, _decision_problems)
+        except (KeyboardInterrupt, EOFError):
+            break
+        except (OSError, RuntimeError) as exc:
+            print("Review stopped. %s" % exc, file=sys.stderr)
+            return EXIT_ERROR
+        if reply == "quit":
+            break
+        if reply is None:
+            continue
+        decision, name, reason = reply
+        vote = argparse.Namespace(slug=slug, decision=decision, by=name, reason=reason)
+        result = cmd_decide(vote, batch=batch, shown=prop) or result
+    print("Revisão encerrada. Confira o andamento em --pending." if args.language == "pt-BR" else
+          "Review closed. Check --pending for progress.")
+    return result
+
+
+def cmd_retry(slug: str) -> int:
+    with _application_lock(), _state_lock():
         states, _, problems = _ledger_view(start=False)
         if problems:
             return _refuse_on_ledger(problems, "--retry")
@@ -812,6 +970,9 @@ def cmd_retry(slug: str) -> int:
         refusal = _ledger_refusal(prop, states)
         if refusal:
             return _refuse_on_ledger([refusal], "--retry")
+        if prop.get("application", {}).get("state") in ("queued", "running"):
+            print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
+            return EXIT_REFUSED
         return _apply_accepted(Path(prop.pop("_file")), prop)
 
 
@@ -919,6 +1080,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "status": str(p.get("status") or "pending"),
                 "decided_by": str(p.get("decided_by") or ""),
                 **({"automatic": True} if "change" in p else {}),
+                **({"background": p["application"]["state"]} if "state" in p.get("application", {}) else {}),
                 **({"application_error": p["application"]["error"]}
                    if "error" in p.get("application", {}) else {}),
             }
@@ -1329,6 +1491,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--review-packet", action="store_true", help="Prepare an independent review without saving a proposal")
     sub.add_argument("--show", metavar="SLUG", help="Show one proposal and its local review")
     sub.add_argument("--decide", metavar="SLUG")
+    sub.add_argument("--review", nargs="*", metavar="SLUG", help="Decide in sequence, apply prepared edits in the background")
+    sub.add_argument("--resume", action="store_true", help="Drain queued and interrupted background applications")
     sub.add_argument("--applied", metavar="SLUG")
     sub.add_argument("--retry", metavar="SLUG", help="Retry the original, already accepted change")
     sub.add_argument("--pending", action="store_true")
@@ -1380,13 +1544,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--task", default="", help="Task ID from the use record or hook")
     p.add_argument("--proposal", default="", help="Full ID of an existing matching proposal for --reviewed")
     p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--terminal", action="store_true", help="Review in an interactive terminal instead of a window")
     args = p.parse_args(argv)
+
+    if args.terminal and args.review is None:
+        p.error("--terminal belongs to --review")
+    if (args.review is not None or args.resume) and (args.decision or args.reason or args.as_json):
+        p.error("The interactive review takes decisions only from the person reviewing each card")
 
     if (args.instruction is not None or args.change_from is not None or args.suggestion_only
             or args.tested is not None or args.must_contain or args.must_not_contain) and not (args.propose or args.review_packet):
         p.error("attach the change before the decision using --propose or --review-packet")
     if args.proposal and not args.reviewed:
         p.error("--proposal belongs to --reviewed")
+    if args.review is not None:
+        return cmd_review(args)
+    if args.resume:
+        return cmd_resume()
     if args.use or args.reviewed or args.reviews:
         return cmd_reviews(args)
     if args.retry is not None:
