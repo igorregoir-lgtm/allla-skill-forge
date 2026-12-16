@@ -189,8 +189,8 @@ Decisions and deviations:
 | T-37 Schedule races, `force` semantics, branch reset guard | `weekly-stocktake.ts`, `post_slack_digest.ts`, `open_stocktake_pr.ts` | RF-22 | `cd steward-bot && node --test tests/` |
 | T-38 Documentation backlog: undocumented variables, host binary wording, minimum version claim, parity between the two READMEs | `README.md`, `README.pt-BR.md` | RF-26 | `python3 -m pytest tests/test_claims.py -q` |
 
-T-36 edits a hook file that is live on the maintainer's machine, so the maintainer applies it.
-The change wraps each command so a missing plugin root exits 0:
+T-36 edited a hook file that was live on the maintainer's machine, so it waited for the maintainer
+(applied on 2026-12-15, released as 1.6.1). The change wraps each command so a missing plugin root exits 0:
 
 ```json
 "command": "sh -c 'f=\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-prompt || exit 0'"

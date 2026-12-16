@@ -119,7 +119,7 @@ when the maintainer approved their release, and the later ones when the maintain
 
 Every finding of the 2026-12-12 audit, where it was seen at the baseline, the requirement
 that covers it and the task that closes it. `C` findings were fixed in wave 0; `A` findings
-are open.
+were closed by the task named in the last column.
 
 | Finding | Where at the baseline | Requirement | Task |
 |---|---|---|---|
