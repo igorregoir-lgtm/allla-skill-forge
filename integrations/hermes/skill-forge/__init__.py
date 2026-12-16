@@ -54,8 +54,12 @@ def _reminder(**kwargs):
         "Before answering, use the terminal to record the assessment for EACH skill. "
         "The skill_forge field in the tool result gives the task ID and exact command. "
         "If the instructions are sufficient, use --reviewed with a concrete reason. "
-        "If a useful change is needed, save it with --propose --task as described in the project rules. "
-        "Never edit the skill or approve a proposal. If recording fails, say so."
+        "Test useful edits on a disposable copy with a concrete case. Use --propose --task with "
+        "--instruction or --change-from and report the result with --tested. If preparation fails, "
+        "use --suggestion-only and explain why. Only a person can approve. Keep the live skill "
+        "unchanged until approval. The engine applies prepared edits on acceptance. Verify with "
+        "--show and --verify-chain. For an accepted suggestion without an attached edit, follow "
+        "skill-creator in the same task. If recording fails, say so."
     )}
 
 

@@ -1,6 +1,14 @@
 # Approve once, then check the result
 
-An agent prepares the exact edit while it still has the task context. Only the person decides. A named acceptance of a prepared edit triggers checks and installation in that same command, even without a running agent or a network connection. A recommendation has no effect on the files.
+Your agent prepares the exact edit while it still has the task context. It tries the edit on a copy with a concrete example and shares the outcome. You decide. A named acceptance runs the checks, installs the approved contents, refreshes search, verifies links and records the result in the same command. This works offline, even after the agent session ends. A recommendation or a request to see the queue leaves the skill unchanged.
+
+## What the agent tests and what the engine checks
+
+The agent can include a short, non-sensitive example and the observed result with `--tested`. For an instruction tested by walking through an example, label it a simulation. The card and `change.tested` in the local proposal keep this report. The engine does not independently certify it. Use trusted project tests for actual behavior. Never run commands taken from a suggestion.
+
+On approval the engine checks the exact candidate and the files read back from disk. Repeat `--must-contain` and `--must-not-contain` to check required wording and catch obsolete instructions left in `SKILL.md`. Checks use case-sensitive literal text, without interpreting shell commands or regular expressions. A failed check leaves the acceptance on record and the work open. To use the optional independent reviewer, supply the same files, test report and conditions to both `--review-packet` and `--propose`.
+
+**Short form for an existing skill.** A new improvement with `--text` or `--text-from` alone now previews that exact paragraph for addition to the skill. If you are upgrading an integration that sends explanations, use `--instruction` for the separate paragraph or `--suggestion-only` for an idea. Stored proposals from previous versions keep their original meaning. The engine never turns a saved explanation into an edit at decision time.
 
 ## A small rehearsal
 
@@ -23,6 +31,9 @@ EOF
 python3 engine/session_learning.py --propose --skill orders --title "Check retries" \
   --text "A network retry can count a single sale twice." \
   --instruction "Resend the same order number. Stock should drop exactly once." \
+  --tested "Simulation with one sale and a retry. Starting with ten left nine in stock." \
+  --must-contain "Stock should drop exactly once." \
+  --must-not-contain "Count every retry as a new sale." \
   --benefit "Keep the inventory accurate when a payment request is retried." \
   --recommendation approve --reason "The current check only covers the first request."
 python3 engine/session_learning.py --pending
@@ -33,6 +44,7 @@ Copy the full identifier. The file is still unchanged. Check the proposed paragr
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --show "<slug>" --json
 python3 engine/session_learning.py --verify-chain
 cat "$SKILLFORGE_STORE/orders/SKILL.md"
 cat "$SKILLFORGE_DATA/SKILL-LOG.md"
@@ -55,10 +67,22 @@ For a correction or a new skill use `--change-from change.json` instead of `--in
 
 For `--kind new` include `SKILL.md` and choose an unused name in an existing store. The supported paths are `SKILL.md`, `references/*.md`, `evals/*.json` and `scripts/*.py`, one directory deep. Use letters, digits, underscores and hyphens for supporting file names. No links, deletions, command fields or paths outside the selected skill. A change may include up to 32 files and 1 MiB of encoded contents. The queue contains the proposed text and files. Keep secrets and unrelated data out of it.
 
+## Where the update goes
+
+Universal installation remembers its store in `$SKILLFORGE_DATA/active-store.json`. A later terminal can approve the proposal from the same kit without exporting `SKILLFORGE_STORE` again. Explicit overrides still win. A decision cannot redirect a prepared edit to a different store. Reinstall after moving the kit. For a native plugin with no tool links, use a writable store that your host loads. The kit refreshes the local search index without creating global links.
+
+For linked stores the installer remembers tool names in `linked-stores.json`. Only the approved skill may get a missing link restored. A conflicting local copy stays intact. Older installations that recorded only the store use existing links to identify connected tools. Rerun the installer to register all destinations if those links have disappeared.
+
+## What happened in a clean install
+
+In a macOS rehearsal on 16 December 2026, a Codex session used an isolated project with a custom skills directory and project rules. A workshop skill counted every row. With A, A and B confirmed and C cancelled, its old rule counted four seats. The agent tested a copy, proposed a replacement that counts unique confirmed codes, and left the original untouched. The test harness simulated one human decision in a separate process.
+
+The result was one applied proposal, one log row, three matching history events and five links to the same file in temporary tool folders. A fresh Codex session then saw seven different records and correctly counted three occupied seats, D, E and G. The link check verified the destinations on disk. The only agent used in these two conversations was Codex.
+
 ## Checks and recovery
 
-- Before writing, the engine verifies the queue and the selected store, the original `SKILL.md` and the affected files. It checks the candidate's header, size, bundled script references, Python syntax and JSON. It repeats the checks on the saved bytes. No commands from proposals are run. The active agent separately tests the actual behavior with trusted project tests. A new skill may still need linking in the host.
-- `--show "<slug>" --json` includes the receipt under `application`. It records checks, file hashes and the log row fingerprint. `--verify-chain` checks the proposal history and matching log rows. It does not certify that later edits to installed skills were authorized. Local file access and names alone do not authenticate a human. Keep the host's required reviews for shared repositories.
+- Before writing, the engine verifies the queue and the selected store, the original `SKILL.md` and the affected files. It checks the candidate's header, size, bundled script references, Python syntax and JSON. It repeats the checks on the saved bytes. No commands from proposals are run. The approved files must still match after synchronization.
+- `--show "<slug>" --json` includes the receipt under `application`. It records checks, verified tool names in `links`, file hashes and the log row fingerprint. `--verify-chain` checks the proposal history and matching log rows. It does not certify that later edits to installed skills were authorized. Local file access and names alone do not authenticate a human. Keep the host's required reviews for shared repositories.
 - On an ordinary failed check or write the engine keeps the acceptance, attempts to restore its own writes and records the problem. It will not overwrite a concurrent edit while restoring. Inspect any incomplete restoration and the history before retrying. Each individual file replacement is atomic. A power loss, a failed ledger write or a competing editor can require restoring matching backups. Keep backups of the store, log and queue.
 - After resolving a temporary problem, run `python3 engine/session_learning.py --retry "<slug>"`. This reuses the recorded decision and cannot take a different edit. To withdraw an unapplied acceptance, record a rejection. If the proposed contents or base version must change, make a fresh proposal. A recorded automatic plan cannot be closed manually with `--applied`.
-- Text-only records, retirements and other formats still use the active agent and [skill-creator](../skills/skill-creator/SKILL.md). A standalone legacy decision records the vote and leaves the work visible until implemented and verified. The weekly report is read-only with respect to both queues. Selecting the allla history in that report does not convert Markdown records to native Skill-Forge proposals.
+- Explicit ideas without edits, missing targets, legacy text-only records and retirements still use the active agent and [skill-creator](../skills/skill-creator/SKILL.md). A standalone legacy decision records the vote and leaves the work visible until implemented and verified. The weekly report is read-only with respect to both queues. Selecting the allla history in that report does not convert Markdown records to native Skill-Forge proposals.

@@ -8,19 +8,19 @@ without a row here, when a row is over its bound, or when a row no longer matche
 - Machine: Darwin, arm64, Python 3.9.6
 - Store: 300 synthetic skills (SKILL.md, one script, one reference each), 7 timed runs per command
 - Time: wall clock of a fresh process, interpreter startup included
-- Engine fingerprint: `68ac984b8704e64e` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, work_sources.py)
+- Engine fingerprint: `775eae3b72e1236b` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, work_sources.py)
 
 ## Commands
 
 | Command | Median (s) | Slowest (s) |
 |---|---|---|
-| `doctor` | 0.092 | 0.098 |
-| `quick-diff` | 0.094 | 0.097 |
-| `save-results` | 0.097 | 0.103 |
-| `scan` | 0.095 | 0.109 |
+| `doctor` | 0.177 | 0.189 |
+| `quick-diff` | 0.225 | 0.233 |
+| `save-results` | 0.253 | 0.270 |
+| `scan` | 0.223 | 0.234 |
 
 ## Claims
 
 | Claim | Bound (s) | Slowest covered run (s) | Holds | Published in |
 |---|---|---|---|---|
-| `audit-sub-second` | 1.0 | 0.109 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |
+| `audit-sub-second` | 1.0 | 0.234 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |

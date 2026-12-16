@@ -22,7 +22,7 @@ class NominalDecision(KitEnvCase):
     def setUp(self):
         super().setUp()
         self.assertEqual(self.run_py(
-            "session_learning.py", "--propose", "--skill", "skill-end",
+            "session_learning.py", "--propose", "--suggestion-only", "--skill", "skill-end",
             "--title", "A change", "--text", "What changes and why.",
         ).returncode, 0)
         self.slug = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)["items"][0]["slug"]

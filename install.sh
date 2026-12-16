@@ -5,14 +5,14 @@
 #   ./install.sh                  Install symlinks, initialize ~/.skillforge, rebuild index, run doctor
 #   ./install.sh --dry-run        Preview actions without modifying files
 #   ./install.sh --remove         Remove symlinks created by this kit (user skills untouched)
-#   ./install.sh --store <dir>    Link skills from a custom store directory instead of ./skills
+#   ./install.sh --store <dir>    Link and remember a custom skills store for subsequent sessions
 #   ./install.sh --project-rules FILE    Also add automatic review to a project's instruction file
 #   ./install.sh --rules-only FILE       Set up review for a native plugin or an existing install
 #   ./install.sh --rules-only FILE --remove   Remove only the managed rules from FILE
 set -euo pipefail
 
 KIT_ROOT="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-STORE="$KIT_ROOT/skills"
+STORE="${SKILLFORGE_STORE:-$KIT_ROOT/skills}"
 DATA_DIR="${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}"
 DRY=0
 REMOVE=0
@@ -34,7 +34,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --store)
-      if [ "$#" -lt 2 ] || [[ "$2" == -* ]]; then
+      if [ "$#" -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
         echo "missing directory argument for --store" >&2
         exit 2
       fi
@@ -66,6 +66,11 @@ if [ "$REMOVE" -eq 0 ]; then
     exit 2
   fi
 fi
+STORE_RECORD="$DATA_DIR/active-store.json"
+if [ "$RULES_ONLY" -eq 0 ] && [[ -L "$STORE_RECORD" || ( -e "$STORE_RECORD" && ! -f "$STORE_RECORD" ) ]]; then
+  echo "Cannot record the active skills store. Expected a regular file at $STORE_RECORD." >&2
+  exit 2
+fi
 
 if [ -n "$RULES_FILE" ]; then
   set -- "$KIT_ROOT/engine/project_rules.py"
@@ -77,10 +82,17 @@ fi
 
 if [ "$REMOVE" -eq 1 ]; then
   # Without --store, take back the links of every store this machine linked from, wherever they live.
-  set -- --store "$STORE" --remove
-  if [ "$STORE_GIVEN" -eq 0 ]; then set -- "$@" --all; fi
+  if [ "$STORE_GIVEN" -eq 0 ]; then
+    set -- --store "$KIT_ROOT/skills" --remove --all
+  else
+    set -- --store "$STORE" --remove
+  fi
   if [ "$DRY" -eq 1 ]; then set -- "$@" --dry-run; fi
   python3 "$KIT_ROOT/engine/skills_link.py" "$@"
+  if [ "$DRY" -eq 0 ]; then
+    if [ "$STORE_GIVEN" -eq 0 ]; then set -- --forget-all; else set -- --forget "$STORE"; fi
+    python3 -B "$KIT_ROOT/engine/paths.py" "$@"
+  fi
   exit 0
 fi
 
@@ -89,17 +101,18 @@ echo "    kit  : $KIT_ROOT"
 echo "    store: $STORE"
 echo "    data : $DATA_DIR"
 
-if [ "$DRY" -eq 0 ]; then
+record_kit_root() {
   mkdir -p "$DATA_DIR"
   # Git Bash on Windows names this folder /d/...; native Windows programs read the file too, so it
   # gets the form both understand (D:/...). Without cygpath (macOS, Linux) the path is already native.
-  ROOT_RECORD="$KIT_ROOT"
-  if command -v cygpath >/dev/null 2>&1; then ROOT_RECORD="$(cygpath -m "$KIT_ROOT")"; fi
-  printf '%s\n' "$ROOT_RECORD" > "$DATA_DIR/root"
-fi
+  local root_record="$KIT_ROOT"
+  if command -v cygpath >/dev/null 2>&1; then root_record="$(cygpath -m "$KIT_ROOT")"; fi
+  printf '%s\n' "$root_record" > "$DATA_DIR/root"
+}
 
 if [ "$RULES_ONLY" -eq 1 ]; then
   if [ "$DRY" -eq 0 ]; then
+    record_kit_root
     echo "Automatic review rules ready. Start a new session in the project to load them."
   fi
   exit 0
@@ -137,6 +150,9 @@ fi
 python3 "$KIT_ROOT/engine/skills_doctor.py" --store "$STORE"
 
 if [ "$LINK_STATUS" -ne 0 ]; then
+  # A partial first install still gives the linked skills a root. A failed replacement
+  # must leave the previous kit and its selected store together.
+  if [ "$LINK_STATUS" -eq 2 ] && [ ! -e "$DATA_DIR/root" ]; then record_kit_root; fi
   echo >&2
   echo "Install finished, but collisions remain: the skills listed under COLLISIONS were not linked. Move or rename those local copies and run install.sh again." >&2
   exit "$LINK_STATUS"
@@ -147,7 +163,9 @@ if [ "$DRY" -eq 1 ]; then
   echo "Preview only. No installation or project changes were made."
   exit 0
 fi
-echo "Done. Kit root persisted at $DATA_DIR/root."
+python3 -B "$KIT_ROOT/engine/paths.py" --select "$STORE"
+record_kit_root
+echo "Done. Kit root persisted at $DATA_DIR/root. Store recorded in $STORE_RECORD."
 if [ -n "$RULES_FILE" ]; then
   echo "Automatic review rules ready. Start a new session in the project to load them."
 else

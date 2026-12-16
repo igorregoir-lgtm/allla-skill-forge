@@ -13,6 +13,8 @@ from typing import Optional
 import kit_io
 import ledger
 import paths
+import skill_match
+import skills_link
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 FILE = re.compile(r"SKILL\.md|(?:scripts/[a-zA-Z0-9_-]+\.py|references/[a-zA-Z0-9_-]+\.md|evals/[a-zA-Z0-9_-]+\.json)")
@@ -24,8 +26,8 @@ def digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _store_id() -> str:
-    return digest(os.fsencode(os.path.normcase(str(paths.store_dir()))))
+def _store_id(store: Path) -> str:
+    return digest(os.fsencode(os.path.normcase(str(store))))
 
 
 def _regular(path: Path, *, directory=False) -> bool:
@@ -53,10 +55,10 @@ def _snapshot(folder: Path, rel: str) -> Optional[bytes]:
     return raw
 
 
-def _folder(name: str, kind: str) -> Path:
+def _folder(store: Path, name: str, kind: str) -> Path:
     if kind not in ("improve", "new") or not NAME.fullmatch(name) or DEVICE.fullmatch(name):
         raise ValueError("expected a single skill name and an improvement or new skill")
-    folder = paths.store_dir() / name
+    folder = store / name
     exists = _regular(folder, directory=True)
     if kind == "new" and exists:
         raise ValueError("new skill directory already exists")
@@ -80,7 +82,7 @@ def _validate_files(files: dict) -> None:
 
 
 def prepare(name: str, kind: str, instruction: Optional[str], source: Optional[str]) -> dict:
-    folder = _folder(name, kind)
+    folder = _folder(paths.store_dir(), name, kind)
     if instruction is not None:
         if kind != "improve" or not instruction.strip():
             raise ValueError("provide a nonempty instruction for an existing skill")
@@ -100,7 +102,7 @@ def prepare(name: str, kind: str, instruction: Optional[str], source: Optional[s
     for rel in sorted(set(files) | {"SKILL.md"}):
         data = _snapshot(folder, rel)
         base[rel] = None if data is None else digest(data)
-    return {"store": _store_id(), "base": base, "files": files,
+    return {"store": _store_id(folder.parent), "base": base, "files": files,
             "mode": "append" if instruction is not None else "replace"}
 
 
@@ -153,16 +155,58 @@ def _check(folder: Path, contents: dict) -> list:
     return checks
 
 
+def _check_assertions(plan: dict, contents: dict) -> list:
+    """Literal checks are part of the approved plan. No expressions or commands."""
+    text = contents["SKILL.md"].decode("utf-8-sig").replace("\r\n", "\n")
+    required, forbidden = plan.get("must_contain", []), plan.get("must_not_contain", [])
+    for key, values, expected in (("--must-contain", required, True), ("--must-not-contain", forbidden, False)):
+        for n, value in enumerate(values, 1):
+            if (value.replace("\r\n", "\n") in text) != expected:
+                raise ValueError("SKILL.md failed %s check %d" % (key, n))
+    return ["content assertions"] if required or forbidden else []
+
+
+def _sync(folder: Path, created_links: list, originals: dict) -> list:
+    """Refresh discovery and check only the approved skill in already linked tools."""
+    store = folder.parent
+    labels = []
+    for target, label in skills_link.linked_destinations(store):
+        if not _regular(target, directory=True) or target.resolve() != target:
+            raise ValueError("linked folder unavailable or redirected for " + label)
+        link = target / folder.name
+        if not link.is_symlink():
+            if link.exists():
+                raise ValueError("local skill collision in " + label)
+            link.symlink_to(folder, target_is_directory=True)
+            created_links.append(link)
+        if (not skills_link._points_into(link, str(store), folder.name)
+                or not (link / "SKILL.md").samefile(folder / "SKILL.md")):
+            raise ValueError("unexpected skill link in " + label)
+        labels.append(label)
+    index = paths.match_index_path()
+    previous = index.read_bytes() if _regular(index) else None
+    if previous is not None:
+        previous.decode("utf-8")  # Rollback must be able to restore the previous bytes.
+    mode = _mode(index)
+    built = skill_match.build_index(store, strict=True)
+    written = skill_match.serialize_index(built).encode("utf-8")
+    originals[index] = previous, mode, written
+    if (not _regular(index) or index.read_bytes() != written
+            or not any(d["dir"] == folder.name and d["name"] == folder.name for d in built["docs"])):
+        raise ValueError("could not verify the skill in the search index")
+    return labels
+
+
 def _result(plan: dict, before: dict) -> dict:
     result = dict(before)
     if plan["mode"] == "append":
         raw = before["SKILL.md"]
-        line = plan["files"]["SKILL.md"].encode()
-        if line in raw:
+        line = plan["files"]["SKILL.md"].encode().replace(b"\r\n", b"\n")
+        if line in raw.replace(b"\r\n", b"\n"):
             raise ValueError("instruction already present")
         newline = b"\r\n" if b"\r\n" in raw else b"\n"
         result["SKILL.md"] = (raw + (newline if raw.endswith(b"\n") else newline * 2)
-                              + line.replace(b"\r\n", b"\n").replace(b"\n", newline) + newline)
+                              + line.replace(b"\n", newline) + newline)
     elif plan["mode"] == "replace":
         result.update({k: v.encode() for k, v in plan["files"].items()})
     else:
@@ -195,17 +239,21 @@ def _log_path(folder: Path) -> Path:
 def apply(proposal: dict, now: str):
     """Caller holds the queue lock. Keep originals until the application event is durable."""
     plan = proposal["change"]
-    if plan["store"] != _store_id():
+    store = paths.store_dir()
+    if plan["store"] != _store_id(store):
         raise ValueError("target store changed since proposal")
-    folder = _folder(proposal["skill"], proposal["kind"])
+    folder = _folder(store, proposal["skill"], proposal["kind"])
     _validate_files(plan["files"])
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
     if {k: None if v is None else digest(v) for k, v in before.items()} != plan["base"]:
         raise ValueError("target changed since proposal")
     candidate = _result(plan, before)
     _check(folder, candidate)
+    _check_assertions(plan, candidate)
     changed = {k: v for k, v in candidate.items() if v != before[k]}
     log = _log_path(folder)
+    if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json"):
+        raise ValueError("change log overlaps an installation file")
     with kit_io.exclusive_lock(log.with_name(log.name + ".lock")):
         prior = log.read_bytes() if _regular(log) else None
         log_mode = _mode(log)
@@ -220,6 +268,7 @@ def apply(proposal: dict, now: str):
         updated = (previous + ("" if previous.endswith("\n") else "\n") + row).encode()
         originals = {}
         created = []
+        created_links = []
         try:
             # The lock serializes engine writes. Recheck for an editor outside this process.
             if not folder.exists():
@@ -238,17 +287,31 @@ def apply(proposal: dict, now: str):
             actual = {k: _snapshot(folder, k) for k in candidate}
             if actual != candidate:
                 raise ValueError("installed content differs from the proposal")
-            checks = _check(folder, actual)
+            checks = _check(folder, actual) + _check_assertions(plan, actual)
+            links = _sync(folder, created_links, originals)
+            checks.append("search index")
+            if links:
+                checks.append("linked destinations")
+            if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
+                raise ValueError("skill changed during synchronization")
             if (log.read_bytes() if _regular(log) else None) != prior:
                 raise ValueError("change log changed during application")
             _write(log, updated, log_mode)
             originals[log] = prior, log_mode, updated
             if log.read_bytes() != updated:
                 raise ValueError("change log verification failed")
-            yield {"checks": checks, "files": {k: digest(v) for k, v in changed.items()},
+            yield {"checks": checks, "links": links, "files": {k: digest(v) for k, v in changed.items()},
                    "log_sha": digest(row.encode())}
         except BaseException as failure:
             incomplete = False
+            for link in reversed(created_links):
+                try:
+                    if skills_link._points_into(link, str(folder.parent), folder.name):
+                        link.unlink()
+                    else:
+                        incomplete = True
+                except OSError:
+                    incomplete = True
             for file, (old, mode, written) in reversed(list(originals.items())):
                 try:
                     if not _regular(file) or file.read_bytes() != written:

@@ -195,7 +195,7 @@ class ProposalCase(KitEnvCase):
 
     def propose(self, title: str = "First proposal") -> str:
         res = self.run_py(
-            "session_learning.py", "--propose", "--kind", "improve", "--skill", "skill-stocktake",
+            "session_learning.py", "--propose", "--suggestion-only", "--kind", "improve", "--skill", "skill-stocktake",
             "--title", title, "--text", "Concrete change with its root cause.",
         )
         self.assertEqual(res.returncode, 0, res.stderr)

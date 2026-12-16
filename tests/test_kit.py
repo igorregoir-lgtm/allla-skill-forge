@@ -239,11 +239,11 @@ class SkillForgeKitTests(KitEnvCase):
 
         # Proposal lifecycle: two same-day proposals (<slug> and <slug>-2), exact match, approval gate, empty slug
         self.assertEqual(self.run_py(
-            "session_learning.py", "--propose", "--kind", "improve", "--skill", "skill-stocktake",
+            "session_learning.py", "--propose", "--suggestion-only", "--kind", "improve", "--skill", "skill-stocktake",
             "--title", "First proposal", "--text", "First change.",
         ).returncode, 0)
         self.assertEqual(self.run_py(
-            "session_learning.py", "--propose", "--kind", "improve", "--skill", "skill-stocktake",
+            "session_learning.py", "--propose", "--suggestion-only", "--kind", "improve", "--skill", "skill-stocktake",
             "--title", "Second proposal", "--text", "Second change.",
         ).returncode, 0)
         pend = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)

@@ -237,3 +237,133 @@ class Automatic(KitEnvCase):
         self.assertEqual(self.file.read_text().count(LINE), 1)
         self.assertEqual(self.log.read_text().count(self.slug), 1)
         self.run_engine("--verify-chain")
+
+    def link(self):
+        r = self.run_py("skills_link.py")
+        if r.returncode and os.name == "nt" and "privilege" in r.stderr:
+            self.skipTest("symlink permission required")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.home / ".codex/skills/invoices"
+
+    def test_short_form_freezes_and_previews_the_instruction(self):
+        out = self.run_engine("--propose", "--skill", "invoices", "--title", "Retries", "--text", LINE)
+        self.assertIn("Append", out)
+        slug = out.split("proposal saved: ")[1].split(" ")[0]
+        self.assertEqual(self.file.read_text(), BODY)
+        self.run_engine("--decide", slug, *DECISION)
+        self.assertEqual(self.file.read_text().count(LINE), 1)
+        self.assertEqual(self.events(), ["created", "accepted", "applied"])
+        self.run_engine("--verify-chain")
+
+    def test_verified_agent_example_and_automatic_content_checks(self):
+        case = "Two confirmed rows with ID A gave one invoice."
+        out = self.propose("--instruction", LINE, "--tested", case, "--must-contain", "confirmed invoice",
+                           "--must-not-contain", "Count all rows")
+        self.assertIn(case, out)
+        self.run_engine("--decide", self.slug, *DECISION)
+        p = self.stored()
+        self.assertEqual(p["change"]["tested"], case)
+        self.assertNotIn(case, (self.data / "state/ledger.jsonl").read_text())
+        self.assertIn("content assertions", p["application"]["checks"])
+        self.assertIn("search index", p["application"]["checks"])
+        self.assertEqual(p["application"]["links"], [])
+        index = json.loads((self.data/"skill-match-index.json").read_text())
+        self.assertEqual(index["docs"][0]["dir"], "invoices")
+        self.assertFalse((self.home / ".codex/skills").exists())
+        self.run_engine("--verify-chain")
+
+    def test_failed_expectation_keeps_acceptance_and_never_publishes(self):
+        for flag, phrase in (("--must-contain", "not in the new skill"), ("--must-not-contain", "Count each")):
+            self.propose("--instruction", LINE, flag, phrase)
+            self.run_engine("--decide", self.slug, *DECISION, code=2)
+            self.assertEqual(self.stored()["status"], "accepted")
+            self.assertFalse(self.stored()["applied"])
+            self.assertEqual(self.file.read_text(), BODY)
+            self.assertFalse(self.log.exists())
+            self.run_engine("--retry", self.slug, "--tested", "Replace the original check", code=2)
+            self.run_engine("--verify-chain")
+
+    def test_sync_restores_only_the_approved_skills_links(self):
+        link = self.link()
+        link.unlink()
+        other = link.parent / "unrelated"
+        other.symlink_to(self.root / "missing", target_is_directory=True)
+        self.propose()
+        self.run_engine("--decide", self.slug, *DECISION)
+        self.assertEqual(link.resolve(), self.file.parent.resolve())
+        self.assertTrue(other.is_symlink())
+        self.assertIn("Codex", self.stored()["application"]["links"])
+        self.assertIn(LINE, (link/"SKILL.md").read_text())
+        self.run_engine("--verify-chain")
+
+    def test_collision_preserves_local_copy_and_retry_reuses_acceptance(self):
+        link = self.link()
+        link.unlink()
+        link.mkdir()
+        local = link/"SKILL.md"
+        local.write_text("private")
+        self.propose()
+        self.run_engine("--decide", self.slug, *DECISION, code=2)
+        self.assertEqual(local.read_text(), "private")
+        self.assertEqual(self.file.read_text(), BODY)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.events(), ["created", "accepted", "application_failed"])
+        link.rename(link.with_name("personal"))
+        self.run_engine("--retry", self.slug)
+        self.assertEqual(self.events().count("accepted"), 1)
+        self.assertEqual(self.log.read_text().count(self.slug), 1)
+        self.assertIn(LINE, (link/"SKILL.md").read_text())
+
+    def test_sync_undoes_links_and_index_on_receipt_failure(self):
+        link = self.link()
+        link.unlink()
+        index = self.data/"skill-match-index.json"
+        index.write_bytes(b'{"old": true}\n')
+        self.propose()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(
+                learning, "_record_attempt", side_effect=[OSError("disk full"), None]):
+            self.assertEqual(learning.main(["--decide", self.slug, *DECISION]), 1)
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(index.read_bytes(), b'{"old": true}\n')
+        self.assertEqual(self.file.read_text(), BODY)
+        self.assertFalse(self.log.exists())
+
+    def test_index_write_failure_is_not_success(self):
+        self.propose()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(
+                learning.skill_match, "build_index", side_effect=OSError("disk full")):
+            self.assertEqual(learning.main(["--decide", self.slug, *DECISION]), 1)
+        self.assertEqual(self.file.read_text(), BODY)
+        self.assertEqual(self.events(), ["created", "accepted", "application_failed"])
+        self.run_engine("--retry", self.slug)
+        self.run_engine("--verify-chain")
+
+    def test_short_form_does_not_duplicate_a_windows_paragraph(self):
+        paragraph = "Check the count.\nCompare each ID."
+        self.file.write_bytes((BODY + paragraph + "\n").replace("\n", "\r\n").encode())
+        before = self.file.read_bytes()
+        proposed = self.home / "paragraph.txt"
+        proposed.write_text(paragraph)
+        out = self.run_engine("--propose", "--skill", "invoices", "--title", "Check IDs",
+                              "--text-from", str(proposed))
+        slug = out.split("proposal saved: ")[1].split(" ")[0]
+        self.run_engine("--decide", slug, *DECISION, code=2)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertFalse(self.log.exists())
+
+    def test_old_suggestions_and_explicit_notes_do_not_turn_into_instructions(self):
+        self.propose("--suggestion-only")
+        self.run_engine("--decide", self.slug, *DECISION)
+        self.assertNotIn("change", self.stored())
+        self.assertFalse(self.stored()["applied"])
+        self.assertEqual(self.file.read_text(), BODY)
+
+    def test_new_skill_linked_to_configured_tools_only(self):
+        self.link()
+        spec = self.change({"SKILL.md": BODY.replace("invoices", "orders")})
+        out = self.run_engine("--propose", "--kind", "new", "--skill", "orders", "--title", "Orders",
+                              "--text", "Inspect the whole batch.", *spec)
+        slug = out.split("proposal saved: ")[1].split(" ")[0]
+        self.run_engine("--decide", slug, *DECISION)
+        self.assertTrue((self.home / ".codex/skills/orders/SKILL.md").samefile(self.root/"orders/SKILL.md"))
+        self.run_engine("--verify-chain")

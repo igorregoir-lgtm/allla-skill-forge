@@ -218,11 +218,24 @@ def card(proposal: dict) -> str:
                 ("Gravar conteúdo completo" if pt else "Write full contents"))
         for path, text in sorted(plan["files"].items()):
             rows.append((mode + " · " + proposal["skill"] + "/" + path, text))
+        if plan.get("tested"):
+            rows.append(("Teste relatado pelo agente" if pt else "Test reported by the agent", plan["tested"]))
+        for text in plan.get("must_contain", []):
+            rows.append(("Deve conter" if pt else "Must contain", text))
+        for text in plan.get("must_not_contain", []):
+            rows.append(("Não deve conter" if pt else "Must not contain", text))
         report = proposal.get("application", {})
         if proposal.get("applied"):
             rows.append(("Aplicada" if pt else "Applied", ", ".join(report["files"])))
         elif "error" in report:
             rows.append(("Falha na aplicação" if pt else "Application failed", report["error"]))
+        if "links" in report and proposal.get("applied"):
+            rows.append(("Busca atualizada e atalhos conferidos" if pt else "Search refreshed and links verified",
+                             ", ".join(report["links"]) or ("sem atalhos" if pt else "no links configured")))
+    else:
+        rows.append(("Aplicação" if pt else "Application",
+                     "Sem edição anexada. O agente precisa implementar a ideia após o aceite." if pt else
+                     "No edit attached. The active agent must implement this idea after approval."))
     names = {"repository": "repositório", "graph": "grafo", "session": "sessão", "task": "tarefa"}
     refs = review.get("based_on", [item["ref"] for item in proposal.get("context", {}).get("work", [])])
     sources = list(dict.fromkeys(ref.split("-")[0] for ref in refs)) or review.get("mentions", [])

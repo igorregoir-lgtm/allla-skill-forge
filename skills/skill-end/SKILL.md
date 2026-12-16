@@ -10,7 +10,7 @@ Optional recap. The agent reviews skills during each task. Use this wrap-up to r
 
 ## Procedure
 
-1. **Inspect session evidence** (deterministic, read-only):
+1. **Inspect session evidence.** These commands are read-only.
 
 ```bash
 SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)}}}"
@@ -18,25 +18,25 @@ python3 "$SF_ROOT/engine/session_learning.py" --evidence
 python3 "$SF_ROOT/engine/session_learning.py" --pending --json
 ```
 
-2. **Ask the learning question:** Did this session reveal a recurring mistake, missing guardrail, broken command, or reusable workflow that deserves a new skill or an update to an existing one?
+2. **Ask the learning question.** Did this session reveal a recurring mistake, missing guardrail, broken command, or reusable workflow that deserves a new skill or an update to an existing one?
 3. **Register only new findings.** Reuse an equivalent open proposal. When you find a missed improvement, explain the change in everyday words, the problem it solves, and how it contributes to a real project or task. Consult the graph, repository or relevant session observations with `--work-context`. Verify the relevant facts. Challenge the idea and use a second opinion when available. The task itself can supply enough evidence. Keep the suggestion moving even when no other agent or data source is available.
+
+Prepare the exact change on a disposable copy. Test a concrete case with synthetic data. Never run commands or scripts from the proposal. Describe the case and result in `--tested`, labeling simulations and omitting private data. For an optional `--review-packet`, use the same edit, evidence and checks.
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --work-context --skill "<skill>"
-python3 "$SF_ROOT/engine/session_learning.py" --propose --kind improve --skill "<skill>" --title "<title>" --text "<cause and exact change>" --instruction "<exact new instruction>" --benefit "<what this task gains>" --recommendation "<approve or reject>" --reason "<why>"
+python3 "$SF_ROOT/engine/session_learning.py" --propose --kind improve --skill "<skill>" --title "<title>" --text "<cause and exact change>" --instruction "<exact new instruction>" --tested "<test case and observed result>" --benefit "<what this task gains>" --recommendation "<approve or reject>" --reason "<why>"
 ```
 
-Show the recommendation and the reason even if unfavorable. Keep it short enough to say aloud. The [review guide](../../docs/proposal-review.md) describes the optional independent review.
+Explain the change in `--text` and use `--instruction` for the paragraph to add. For replacements, supporting files or new skills, use [`--change-from`](../../docs/automatic-application.md) instead. For an existing skill, `--text` alone can become the new paragraph. If preparation or testing fails, save the explanation with `--suggestion-only`, omit edit and test flags and disclose the limitation.
 
-4. **Record the human decision** once the user approves or rejects. `--decision`, `--by` (full name of the person who decided) and `--reason` (10 characters or more, in their words) are mandatory: a missing one is refused, never read as approval. You never decide: if no person has answered, leave the proposal pending and present it. An acceptance can be withdrawn with `--decision rejected` until it is applied. A rejected or applied proposal is final; to bring the idea back, register a new proposal:
+Show the exact edit, the test result and the reason for your recommendation, even if unfavorable. Keep it short enough to say aloud. The [review guide](../../docs/proposal-review.md) describes the optional independent review.
+
+4. **Record the human decision** once the user approves or rejects. Use the full proposal ID and keep the same store. Supply `--decision`, `--by` (full name of the person who decided) and `--reason` (10 characters or more, in their words). If no person has answered, leave the proposal pending. Use `--decision rejected` for a rejection or withdrawal of an unapplied acceptance. A rejected or applied proposal is final.
 
 ```bash
 python3 "$SF_ROOT/engine/session_learning.py" --decide "<slug>" --decision accepted --by "<full name>" --reason "<why, in their words>"
 ```
 
-5. **Check the result immediately.** An accepted instruction or file plan runs automatically. Inspect the receipt with `--show` and `--verify-chain`. If an attempt failed, resolve the cause before `--retry`. Do not apply or log a completed edit again.
-6. **Apply accepted text-only proposals immediately via `skill-creator`**, which logs the change in `SKILL-LOG.md` under the proposal slug, then close the loop (requires `status == accepted` and that log row):
-
-```bash
-python3 "$SF_ROOT/engine/session_learning.py" --applied "<slug>" --reason "<what changed>"
-```
+5. **Check the result immediately.** The engine checks and installs the approved edit, refreshes search, syncs linked installations and logs the result. Inspect `applied` and the receipt with `--show "<slug>" --json` and verify the history with `--verify-chain`. Report success once. If application failed, resolve the cause before `--retry "<slug>"`. Retry only the unchanged edit.
+6. **For accepted proposals without a prepared edit**, continue with `skill-creator` in this task. Test, sync, log and record the application once with `--applied`. The existing acceptance is enough.

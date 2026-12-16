@@ -129,7 +129,7 @@ class LedgerChain(unittest.TestCase):
 class ProposalLedger(KitEnvCase):
     def propose(self, title: str = "Tighten the stocktake") -> str:
         res = self.run_py(
-            "session_learning.py", "--propose", "--kind", "improve", "--skill", "skill-stocktake",
+            "session_learning.py", "--propose", "--suggestion-only", "--kind", "improve", "--skill", "skill-stocktake",
             "--title", title, "--text", "Root cause and the exact change.",
         )
         self.assertEqual(res.returncode, 0, res.stderr)

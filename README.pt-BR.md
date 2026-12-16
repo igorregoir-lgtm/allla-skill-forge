@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Ele explica o que mudaria, como isso ajudaria no seu projeto e por que recomenda aprovar ou rejeitar a proposta. Você aprova uma vez e o Skill-Forge verifica, aplica e registra a atualização preparada.<br />
+  Você vê a mudança, o benefício para o seu projeto e a recomendação do agente. Ao aprovar, o Skill-Forge verifica, aplica e sincroniza a melhoria automaticamente. Tudo fica registrado.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,9 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Basta aprovar uma vez.** O agente mostra a instrução exata que deseja incluir. Ao receber sua aprovação, o Skill-Forge verifica a mudança, salva a nova versão e registra o resultado. Se você rejeitar, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que parou.
+**Basta aprovar uma vez.** O agente mostra a nova instrução e como a testou. Assim que você aprova, o Skill-Forge confere e salva a alteração, atualiza a busca e verifica os atalhos das ferramentas vinculadas. Na próxima tarefa, a skill já orienta o agente a testar o reenvio do pedido. Você pode conferir o resultado no histórico, sem precisar pedir “agora aplique”.
+
+Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
 
 ### O que mais o kit faz por você
 
@@ -56,7 +58,7 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Escolha uma das três opções. Substitua `/path/to/project` pela pasta do seu projeto. Depois da configuração, abra uma nova sessão nessa pasta para o agente carregar as regras.
 
-**A avaliação faz parte da tarefa.** Mesmo quando tudo dá certo, o agente confere as skills que usou. Se encontrar uma melhoria útil, ele propõe a mudança sem esperar uma correção sua ou o comando `/skill-end`. Só a aplicação depende da sua aprovação.
+**A aplicação automática já vem nas três opções de instalação.** Com as regras do projeto ativas, o agente procura melhorias durante cada tarefa, mesmo quando tudo dá certo. Ele prepara e testa a alteração, explica como ela ajuda e espera sua decisão. Assim que você aprova, o Skill-Forge aplica a mudança. Você não precisa apontar um erro, usar `/skill-end` ou ativar outra configuração.
 
 ### Opção A — Plugin Nativo no Antigravity
 
@@ -107,7 +109,9 @@ cd allla-skill-forge
 ./install.sh --project-rules "/path/to/project/AGENTS.md"
 ```
 
-Sem `--project-rules`, o instalador cria os atalhos das skills e registra a pasta do kit. Os arquivos do projeto permanecem como estão. A instalação universal não instala hooks para registrar o uso das skills.
+**Já tem uma pasta de skills?** Acrescente `--store "/path/to/skills"` ao comando de instalação. O kit guarda a pasta escolhida para as próximas sessões. Use uma pasta na qual você possa gravar. Se a ferramenta gerencia os arquivos de uma extensão, mantenha suas próprias skills em uma pasta separada.
+
+Sem `--project-rules`, o instalador cria os atalhos e registra a localização do kit e do acervo. A aprovação de uma edição preparada continua funcionando pelo terminal. Para receber sugestões automáticas na conversa, carregue as regras do projeto. A instalação universal não instala hooks para registrar o uso das skills.
 
 Se houver conflito com uma skill local, o instalador preserva a cópia existente, conclui os demais passos e retorna o código `2`. Se mover o kit, rode o instalador novamente. No Windows, use o Git Bash com o Modo de Desenvolvedor ativo ou como administrador para permitir atalhos simbólicos.
 
@@ -121,7 +125,11 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
-#### Novidade da versão 2.4.0 · Confira cada avaliação, mesmo sem proposta
+#### Novidade da versão 2.5.0 · Aprove uma vez e veja o que mudou
+
+Ao aprovar uma alteração já preparada, o Skill-Forge instala a melhoria, atualiza a busca e confere os atalhos das suas ferramentas. O [comprovante da aplicação](#o-que-acontece-quando-você-aprova) mostra quais arquivos mudaram e quais verificações passaram. Você pode encerrar a sessão original e aprovar depois.
+
+#### Confira cada avaliação, mesmo sem proposta
 
 Na pasta do kit, execute `python3 engine/session_learning.py --reviews --language pt-BR`. Cada linha mostra a skill, a tarefa e a hora. Se o agente a avaliou, você vê a justificativa e a proposta, quando houver. Se faltou a avaliação, aparece **sem avaliação registrada**. Sem registro de uso, o kit avisa que faltam dados.
 
@@ -218,23 +226,28 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 **Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
 
-**Já usa a versão 1.x?** Seus comandos continuam funcionando. Você pode decidir sobre as propostas pendentes sem reapresentá-las e aplicar as mudanças já aprovadas.
+**Já tem propostas de uma versão anterior?** O histórico continua disponível. O kit preserva o conteúdo original e as decisões que você já tomou.
 
-## Novidade da versão 2.3.0 · Aprove uma vez
+## O que acontece quando você aprova
 
-As [regras do projeto](rules/AGENTS.md) agora orientam o agente a incluir a edição exata na sugestão. Atualize as regras instaladas com `--rules-only`, conforme explicado acima. O agente usa `--instruction` para acrescentar um parágrafo ou `--change-from` para preparar um [conjunto de arquivos](docs/automatic-application.md). Confira o conteúdo antes de aceitar. Use a mesma pasta de skills e a mesma fila em todas as etapas.
+**1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. A recomendação é apenas um conselho. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
-Você pode decidir na conversa com um agente que segue essas regras. Se preferir o terminal, substitua os campos entre sinais de menor e maior e execute a linha de decisão apenas para uma mudança que você aprova.
+**2. Aprove uma vez.** Na conversa, identifique a proposta e informe seu nome e o motivo da decisão. O agente registra a escolha e confere o resultado. Pelo terminal, consulte a proposta e execute a linha de decisão somente se quiser aprová-la. O próprio comando de decisão aplica a mudança. As demais linhas abaixo servem para consulta.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --show "<slug>" --json
 python3 engine/session_learning.py --verify-chain
 ```
 
-O Skill-Forge confere a versão original, o cabeçalho da skill, as referências a scripts, a sintaxe do Python e o conteúdo JSON dos arquivos alterados. Relê o que salvou antes de registrar o sucesso em `SKILL-LOG.md` e no histórico da proposta. O motor nunca executa código recebido na proposta. O agente roda à parte os testes de comportamento em que confia.
+**3. Confira o resultado.** O Skill-Forge verifica a versão original, o cabeçalho, as referências a scripts, a sintaxe do Python e os arquivos JSON. Testa as condições de texto da proposta antes e depois de salvar. Em seguida, atualiza o índice de busca e verifica os atalhos da skill nas ferramentas vinculadas. Instalações nativas usam a pasta da própria skill. Consulte o comprovante pelo comando `--show` com `--json`. O histórico e o `SKILL-LOG.md` registram a conclusão uma única vez.
 
-**Se uma verificação falhar**, `--pending` mostra a mudança aprovada e o problema. Resolvida a causa, `--retry "<slug>"` repete a mesma edição sem pedir outro voto. Se a edição precisar mudar, revise uma nova proposta. Para sugestões antigas que trazem só a descrição, o agente ativo executa sua decisão, testa e registra o resultado. O comando isolado precisa do conteúdo exato para editar os arquivos. O relatório semanal apenas consulta a fila.
+**Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor funciona localmente e nunca executa código enviado na proposta.
+
+**Se uma verificação falhar**, a aprovação fica preservada. A proposta aparece em `--pending` com o motivo. Depois de resolver o problema, o agente pode usar `--retry "<slug>"` para concluir a mesma edição sem outro voto. Se o conteúdo precisar mudar, você recebe uma nova proposta. Um atalho em conflito nunca substitui uma skill local.
+
+**Ideias sem edição pronta.** Use `--suggestion-only` para registrar apenas uma ideia. Nesse caso, em propostas antigas sem edição ou quando o kit não encontra a skill, o agente da conversa deve implementar, testar e registrar a melhoria após o aceite. O terminal sozinho registra a decisão e mantém a aplicação em aberto. O relatório semanal apenas consulta a fila.
 
 ## A Trava de Aprovação e o Limite Dela
 
@@ -299,7 +312,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 |---|---|---|
 | `SKILLFORGE_ROOT` | pasta do kit que contém `engine/` | Raiz da instalação do kit. O motor nunca lê `~/.skillforge/root`; esse arquivo é o último recurso dos trechos de shell dentro das skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
-| `SKILLFORGE_STORE` | `$SKILLFORGE_DATA/skills` ou `<root>/skills` | Acervo canônico de skills |
+| `SKILLFORGE_STORE` | Acervo salvo pela instalação, depois `$SKILLFORGE_DATA/skills` com skills ou `<root>/skills` | Define o acervo da sessão. A opção explícita `--store` tem prioridade. A instalação universal salva a seleção em `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
