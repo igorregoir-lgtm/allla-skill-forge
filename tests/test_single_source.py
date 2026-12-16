@@ -79,40 +79,61 @@ class AtomicWrite(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
-@unittest.skipIf(sys.platform.startswith("win"), "the blocking probe below uses POSIX file locks")
+class LockCoverage(unittest.TestCase):
+    def test_required_lock_probes_are_enabled(self):
+        # A class-level skip overrides even a method explicitly enabled on Windows.
+        required = [ExclusiveLock, ExclusiveLock.test_a_second_process_waits_until_the_lock_is_released]
+        if sys.platform == "win32":
+            required.append(ExclusiveLock.test_on_windows_the_wait_outlasts_the_ten_second_retry_limit)
+        for probe in required:
+            self.assertFalse(getattr(probe, "__unittest_skip__", False), probe.__name__)
+
+
 class ExclusiveLock(unittest.TestCase):
-    def test_a_second_process_waits_until_the_lock_is_released(self):
+    def assert_process_waits(self, seconds: float):
         with tempfile.TemporaryDirectory(prefix="skill-forge-lock-") as tmp:
             lock = Path(tmp) / "deep" / ".lock"
+            ready = Path(tmp) / "ready"
             marker = Path(tmp) / "marker"
-            probe = (
-                "import sys; sys.path.insert(0, %r); import kit_io, pathlib; "
-                "lock = pathlib.Path(%r); marker = pathlib.Path(%r)\n"
-                "with kit_io.exclusive_lock(lock):\n    marker.write_text('in')\n"
-            ) % (str(ENGINE), str(lock), str(marker))
-            with kit_io.exclusive_lock(lock):
-                child = subprocess.Popen([sys.executable, "-c", probe])
-                time.sleep(1.0)
-                self.assertFalse(marker.exists(), "the second process entered a held lock")
-            self.assertEqual(child.wait(timeout=20), 0)
-            self.assertEqual(marker.read_text(), "in")
+            probe = """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import kit_io
+
+lock, ready, marker = map(Path, sys.argv[2:])
+ready.touch()
+with kit_io.exclusive_lock(lock):
+    marker.write_text("in")
+"""
+            child = None
+            try:
+                with kit_io.exclusive_lock(lock):
+                    child = subprocess.Popen([sys.executable, "-c", probe, str(ENGINE),
+                                              str(lock), str(ready), str(marker)])
+                    # Interpreter startup must not count towards the time spent waiting.
+                    deadline = time.monotonic() + 20
+                    while not ready.exists():
+                        self.assertIsNone(child.poll(), "the child exited before attempting the lock")
+                        self.assertLess(time.monotonic(), deadline, "the child never became ready")
+                        time.sleep(0.02)
+                    time.sleep(seconds)
+                    self.assertFalse(marker.exists(), "the second process entered a held lock")
+                    self.assertIsNone(child.poll(), "the waiting process gave up before release")
+                self.assertEqual(child.wait(timeout=30), 0, "the waiting process failed after release")
+                self.assertEqual(marker.read_text(), "in")
+            finally:
+                if child is not None and child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+    def test_a_second_process_waits_until_the_lock_is_released(self):
+        self.assert_process_waits(1.0)
 
     @unittest.skipUnless(sys.platform == "win32", "only msvcrt gives up: LK_LOCK stops after ten 1 s retries")
     def test_on_windows_the_wait_outlasts_the_ten_second_retry_limit(self):
-        with tempfile.TemporaryDirectory(prefix="skill-forge-lock-") as tmp:
-            lock = Path(tmp) / ".lock"
-            marker = Path(tmp) / "marker"
-            probe = (
-                "import sys; sys.path.insert(0, %r); import kit_io, pathlib; "
-                "lock = pathlib.Path(%r); marker = pathlib.Path(%r)\n"
-                "with kit_io.exclusive_lock(lock):\n    marker.write_text('in')\n"
-            ) % (str(ENGINE), str(lock), str(marker))
-            with kit_io.exclusive_lock(lock):
-                child = subprocess.Popen([sys.executable, "-c", probe])
-                time.sleep(12.0)
-                self.assertFalse(marker.exists(), "the second process entered a held lock")
-            self.assertEqual(child.wait(timeout=30), 0, "the waiting process gave up instead of waiting")
-            self.assertEqual(marker.read_text(), "in")
+        self.assert_process_waits(12.0)
 
 
 class ReadLink(unittest.TestCase):
