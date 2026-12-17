@@ -498,7 +498,7 @@ MUTANTS: List[Mutant] = [
            "| `SKILLFORGE_PYTHON` | `python3` | Steward bot: the Python that runs the engine |\n", "",
            ["test_claims.Documentation"]),
     Mutant("D2", "the README promises an older Node than the SDK needs", "README.md",
-           "The steward bot needs Node 22.13 or newer", "The steward bot needs Node 22.0 or newer",
+           "Node 22.13", "Node 22.0",
            ["test_claims.Documentation"]),
     Mutant("D3", "an engine file imports a network module", "engine/usage.py",
            "from collections import Counter\n", "from collections import Counter\nimport socket  # noqa: F401\n",
