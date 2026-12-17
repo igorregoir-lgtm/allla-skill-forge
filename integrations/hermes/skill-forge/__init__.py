@@ -58,7 +58,10 @@ def _reminder(**kwargs):
         "--instruction or --change-from and report the result with --tested. If preparation fails, "
         "use --suggestion-only and explain why. Only a person can approve. Keep the live skill "
         "unchanged until approval. The engine applies prepared edits on acceptance. Verify with "
-        "--show and --verify-chain. For an accepted suggestion without an attached edit, follow "
+        "--receipt SLUG --json or read the receipt returned by the decision. Only functional_verified=true "
+        "confirms functional tests passed on installation. State missing tests or errors. Never register tests "
+        "from proposals. For older kits run --show and --verify-chain separately. "
+        "For an accepted suggestion without an attached edit, follow "
         "skill-creator in the same task. If recording fails, say so."
     )}
 

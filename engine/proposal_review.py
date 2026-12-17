@@ -145,7 +145,7 @@ def validate(context: dict, review: dict, case_id: str) -> None:
 def language(proposal: dict, preferred: str) -> str:
     if preferred:
         return preferred
-    text = proposal["title"] + " " + proposal["text"]
+    text = "%s %s" % (proposal.get("title", ""), proposal.get("text", ""))
     return "pt-BR" if re.search(r"[áàâãçéêíóôõú]|\b(para|evitar|antes de|conferir|uma)\b", text, re.I) else "en"
 
 
@@ -193,6 +193,43 @@ def _display(value: str) -> str:
     return "\n    | ".join("".join(c if c.isprintable() else " " for c in line) for line in value.splitlines())
 
 
+def functional_verified(proposal: dict) -> bool:
+    functional = proposal.get("application", {}).get("functional", {})
+    tests = functional.get("tests", [])
+    return (proposal.get("applied") is True and functional.get("status") == "passed" and bool(tests)
+            and all(t.get("status") == "passed" and t.get("exit_code") == 0 for t in tests))
+
+
+def application_summary(proposal: dict, pt: bool) -> str:
+    """Report the installed result separately from the author's pre-approval example."""
+    app = proposal.get("application", {})
+    if proposal.get("applied"):
+        status = "Alteração aplicada." if pt else "Update applied."
+    elif proposal.get("status") == "rejected":
+        status = "Proposta rejeitada." if pt else "Proposal rejected."
+    elif proposal.get("status") == "pending":
+        status = "Aguardando decisão." if pt else "Awaiting a decision."
+    elif app.get("error"):
+        status = "Aceita, mas a aplicação falhou." if pt else "Accepted, but application failed."
+    else:
+        status = "Aceita, aplicação pendente." if pt else "Accepted, application pending."
+    functional = app.get("functional", {})
+    code = functional.get("status", "not_run")
+    if code == "passed" and not functional_verified(proposal):
+        return status + (" Sem confirmação funcional da instalação." if pt else " No verified installation.")
+    messages = {
+        "passed": ("Teste funcional aprovado na instalação.", "Installed functional tests passed."),
+        "failed": ("O teste funcional falhou.", "A functional test failed."),
+        "error": ("Erro ao executar o teste funcional.", "Functional test execution error."),
+        "not_configured": ("Sem teste funcional cadastrado.", "No functional test configured."),
+        "not_run": ("Sem teste funcional comprovado.", "No recorded functional test."),
+    }
+    message = messages.get(code, messages["not_run"])[0 if pt else 1]
+    count = len(app.get("attempts", []))
+    extra = (" Tentativas: %d." if pt else " Attempts: %d.") % count if count > 1 else ""
+    return "%s %s [%s]%s" % (status, message, code, extra)
+
+
 def card(proposal: dict, language: str = "") -> str:
     if "review" not in proposal and "advice" not in proposal:
         if language == "pt-BR":
@@ -227,6 +264,10 @@ def card(proposal: dict, language: str = "") -> str:
         for text in plan.get("must_not_contain", []):
             rows.append(("Não deve conter" if pt else "Must not contain", text))
         report = proposal.get("application", {})
+        if report or proposal.get("applied"):
+            rows.append(("Comprovante" if pt else "Receipt", application_summary(proposal, pt)))
+            for test in report.get("functional", {}).get("tests", []):
+                rows.append((test["name"], test["status"] + (" · " + test["reason"] if test.get("reason") else "")))
         if proposal.get("applied"):
             rows.append(("Aplicada" if pt else "Applied", ", ".join(report["files"])))
         elif report.get("state") in ("queued", "running"):

@@ -1,6 +1,8 @@
 # Approve once, then check the result
 
-Your agent prepares the exact edit while it still has the task context. It tries the edit on a copy with a concrete example and shares the outcome. You decide. The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. The interactive `--review` command runs those steps in the background. Both work offline, even after the agent session ends. A recommendation or a request to see the queue leaves the skill unchanged.
+Your agent tries an edit on a copy and shares the outcome. You decide. In Skill-Forge 2.7.0, the engine can also run your own tests on the installed version before it records success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+
+The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
 
 ## Review in sequence
 
@@ -13,7 +15,7 @@ The local process starts on approval. It can finish after the review closes. Eac
 | To check | Use with `engine/session_learning.py` |
 |---|---|
 | Decisions and outstanding edits | `--pending --json` shows `background` as `queued` or `running`, and `application_error` on failure. |
-| A specific result | `--show SLUG --json` shows the receipt. Only `applied: true` confirms installation. |
+| A specific result | `--receipt SLUG` checks the history and summarizes the result. Add `--json` for tools. |
 | Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. |
 | A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
 | History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
@@ -22,18 +24,55 @@ Queued work survives a restart. A process killed during writes can require recov
 
 ## What the agent tests and what the engine checks
 
-The agent can include a short, non-sensitive example and the observed result with `--tested`. For an instruction tested by walking through an example, label it a simulation. The card and `change.tested` in the local proposal keep this report. The engine does not independently certify it. Use trusted project tests for actual behavior. Never run commands taken from a suggestion.
+The agent can include a short, non-sensitive example and the observed result with `--tested`. When walking through an example in words, label it a simulation. The card and `change.tested` in the local proposal keep this report. Only the engine's test results describe the checks it ran on the installed skill.
 
 On approval the engine checks the exact candidate and the files read back from disk. Repeat `--must-contain` and `--must-not-contain` to check required wording and catch obsolete instructions left in `SKILL.md`. Checks use case-sensitive literal text, without interpreting shell commands or regular expressions. A failed check leaves the acceptance on record and the work open. To use the optional independent reviewer, supply the same files, test report and conditions to both `--review-packet` and `--propose`.
 
 **Short form for an existing skill.** A new improvement with `--text` or `--text-from` alone now previews that exact paragraph for addition to the skill. If you are upgrading an integration that sends explanations, use `--instruction` for the separate paragraph or `--suggestion-only` for an idea. Stored proposals from previous versions keep their original meaning. The engine never turns a saved explanation into an edit at decision time.
 
-## A small rehearsal
+## Register a trusted project test
 
-Use a test directory and synthetic data. The example is for Bash, including Git Bash. On Windows, run Python with the launcher for your installation and use native absolute paths in environment variables. The engine also works directly from PowerShell.
+Before approval, choose a Python file you have reviewed outside the skills folder. Use an ordinary `.py` file up to 1 MiB with no links in its path. Register it once for the skill in the store you intend to update. Each approved edit to that skill then uses this registration, even from a fresh chat. Other stores can use different tests for a skill with the same name.
 
 ```bash
-LAB="$(mktemp -d)"
+python3 engine/session_learning.py --register-test "/absolute/path/to/check.py" --skill orders --test-name stock --test-timeout 30
+python3 engine/session_learning.py --list-tests --skill orders
+```
+
+Give different checks different names. The local registry in `$SKILLFORGE_DATA/functional-tests.json` records the file’s SHA-256 fingerprint. If the test changes, the engine skips that file and reports the problem. Review its new contents and register it again under the same name. To stop using the test, run `python3 engine/session_learning.py --unregister-test stock --skill orders`.
+
+- The engine starts Python with `-I -B`, without a shell, in the test file's folder. The test receives the absolute path of the installed `SKILL.md` as `sys.argv[1]`.
+- Use small, repeatable examples. Read the skill as data. Keep test fixtures separate from live accounts and inventories. Never import or run code from the proposal. Python's isolated mode still gives the test access to your computer with your permissions.
+- Return `0` for success. Return `75` only for a temporary problem that is safe to retry. An ordinary failure such as `1` means the result was wrong. Each test has a 30-second limit by default. Set `--test-timeout` to any whole number from 1 to 300 seconds. The receipt omits the test's console output.
+
+## Read the receipt
+
+Use `python3 engine/session_learning.py --receipt SLUG` with the full proposal ID. The receipt combines the recorded outcome with an integrity check. For the underlying records, run `--show SLUG --json` and `--verify-chain` separately. The latter checks the history across the queue and takes no proposal ID.
+
+For automation, use `--receipt SLUG --json`. Adding `--json` to the decision command when accepting a prepared edit also returns a verified receipt. Read `summary` for a short explanation and check three fields.
+
+- `integrity.status` must be `passed` before you rely on the result. If the history check fails, report the problem.
+- `applied` tells you whether the engine recorded the installation.
+- `functional_verified` is true only for a recorded installation where the registered tests ran and all passed.
+
+For the outcome of the checks themselves, see `application.functional.status`.
+
+| Status | What you can say |
+|---|---|
+| `passed` | The registered tests ran and passed on the installed skill. |
+| `failed` | A test ran and found a problem. Check the failed case before retrying. |
+| `error` | A test or its setup encountered a problem. Check the reason. |
+| `not_configured` | This skill has no registered test in this store. An edit can still be installed and synced. |
+| `not_run` | The engine did not run the test. Check where the application stopped. |
+
+Use `application.functional.tests` for individual outcomes and `application.attempts` to see what happened on each attempt. A successful application also lists the checks, files and tools the engine verified under `application.checks`, `application.files` and `application.links`. Older records with no functional result provide no evidence of a test.
+
+## A small rehearsal
+
+In a fresh Bash session, start in the kit folder. The example builds a temporary store. A toy inventory starts with ten shirts and reads a counting rule from the skill. Sending order A twice should leave nine shirts. Orders A and B should leave eight. On Windows, use Git Bash with native absolute paths and the Python launcher for your installation.
+
+```bash
+LAB="$(cd "$(mktemp -d)" && pwd -P)"
 export SKILLFORGE_DATA="$LAB/data"
 export SKILLFORGE_STORE="$LAB/skills"
 unset SKILLFORGE_STATE SKILLFORGE_LOG
@@ -46,11 +85,37 @@ description: Check stock levels after importing online purchases and returns.
 # Orders
 Compare stock before and after a sale.
 EOF
+cat > "$LAB/check.py" <<'PY'
+import sys
+from pathlib import Path
+
+rules = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+
+def remaining(*orders):
+    sales = set(orders) if "COUNT=UNIQUE_ORDER_IDS" in rules else orders
+    return 10 - len(sales)
+
+if remaining("A", "A") != 9 or remaining("A", "B") != 8:
+    sys.exit(1)
+PY
+
+python3 engine/session_learning.py --register-test "$LAB/check.py" --skill orders --test-name stock
+original="$SKILLFORGE_STORE/orders/SKILL.md"
+edit=$'Count one sale per order number.\nCOUNT=UNIQUE_ORDER_IDS'
+cp "$original" "$LAB/copy.md"
+printf '\n%s\n' "$edit" >> "$LAB/copy.md"
+python3 "$LAB/check.py" "$original" || echo "The original counted the retry twice."
+python3 "$LAB/check.py" "$LAB/copy.md" && echo "The copy passed both cases."
+```
+
+Check that both messages appeared and there were no Python errors. The following command records the example and the exact paragraph you tried.
+
+```bash
 python3 engine/session_learning.py --propose --skill orders --title "Check retries" \
   --text "A network retry can count a single sale twice." \
-  --instruction "Resend the same order number. Stock should drop exactly once." \
-  --tested "Simulation with one sale and a retry. Starting with ten left nine in stock." \
-  --must-contain "Stock should drop exactly once." \
+  --instruction "$edit" \
+  --tested "The copy left nine shirts for A twice and eight for A and B." \
+  --must-contain "COUNT=UNIQUE_ORDER_IDS" \
   --must-not-contain "Count every retry as a new sale." \
   --benefit "Keep the inventory accurate when a payment request is retried." \
   --recommendation approve --reason "The current check only covers the first request."
@@ -62,13 +127,14 @@ Copy the full identifier. The file is still unchanged. Check the proposed paragr
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --receipt "<slug>"
 python3 engine/session_learning.py --show "<slug>" --json
 python3 engine/session_learning.py --verify-chain
 cat "$SKILLFORGE_STORE/orders/SKILL.md"
 cat "$SKILLFORGE_DATA/SKILL-LOG.md"
 ```
 
-Expect one new paragraph, one log row and three events for creation, acceptance and application. A second decision cannot repeat the update. For a separate rejection trial use `--decision rejected` on a fresh proposal and check that the skill and log stay unchanged. Close the test shell to discard the environment settings.
+Expect the `stock` test to pass on the installed file, one new paragraph and one log row. A second decision cannot repeat the update. For a separate rejection trial use `--decision rejected` on a fresh proposal and check that the skill and log stay unchanged. Close the test shell to discard the environment settings.
 
 ## Replacing files
 
@@ -102,5 +168,6 @@ The result was one applied proposal, one log row, three matching history events 
 - Before writing, the engine verifies the queue and the selected store, the original `SKILL.md` and the affected files. It checks the candidate's header, size, bundled script references, Python syntax and JSON. It repeats the checks on the saved bytes. No commands from proposals are run. The approved files must still match after synchronization.
 - `--show "<slug>" --json` includes the receipt under `application`. It records checks, verified tool names in `links`, file hashes and the log row fingerprint. `--verify-chain` checks the proposal history and matching log rows. It does not certify that later edits to installed skills were authorized. Local file access and names alone do not authenticate a human. Keep the host's required reviews for shared repositories.
 - On an ordinary failed check or write the engine keeps the acceptance, attempts to restore its own writes and records the problem. It will not overwrite a concurrent edit while restoring. Inspect any incomplete restoration and the history before retrying. Each individual file replacement is atomic. A power loss, a failed ledger write or a competing editor can require restoring matching backups. Keep backups of the store, log and queue.
-- After resolving a temporary problem, run `python3 engine/session_learning.py --retry "<slug>"`. This reuses the recorded decision and cannot take a different edit. To withdraw an unapplied acceptance, record a rejection. If the proposed contents or base version must change, make a fresh proposal. A recorded automatic plan cannot be closed manually with `--applied`.
+- A timeout, an explicit temporary failure or a recoverable file operation can trigger one automatic retry when safe. The engine keeps the approval and records both attempts. A failed functional test triggers restoration of the previous version. A skill without a registered test can still be updated.
+- If the problem persists, resolve the cause and run `python3 engine/session_learning.py --retry "<slug>"`. This reuses the recorded decision and cannot take a different edit. To withdraw an unapplied acceptance, record a rejection. If the proposed contents or base version must change, make a fresh proposal. A recorded automatic plan cannot be closed manually with `--applied`.
 - Explicit ideas without edits, missing targets, legacy text-only records and retirements still use the active agent and [skill-creator](../skills/skill-creator/SKILL.md). A standalone legacy decision records the vote and leaves the work visible until implemented and verified. The weekly report is read-only with respect to both queues. Selecting the allla history in that report does not convert Markdown records to native Skill-Forge proposals.
