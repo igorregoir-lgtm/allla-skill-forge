@@ -39,7 +39,7 @@ def check_names(task: str, skill: str) -> None:
 
 
 def record_use(
-    task: str, skill: str, session: str, harness: str, via: str, ts: str
+    task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = ""
 ) -> dict:
     check_names(task, skill)
     event = {
@@ -51,20 +51,26 @@ def record_use(
         "via": via,
         "ts": ts,
     }
-    ledger.append(_checked_journal(), event)
+    # Pre-existing records have no store identity. Never attribute them to a new installation.
+    ledger.append(_checked_journal(), dict(event, store=store) if store else event)
     return event
 
 
-def _rows() -> dict:
+def _rows(*, store: str = "") -> dict:
     # Sequence in the journal, rather than wall-clock precision, determines which
     # assessment follows which use. A later use reopens just that skill.
     rows = {}
     audits = set()
+    excluded = set()
     for event in ledger.read_bodies(_checked_journal()):
         key = task, skill = event["task"], event["skill"]
         if event["event"] == "use":
             if skill in usage.AUDIT_SKILLS:
                 audits.add(task)
+            if store and event.get("store") != store:
+                excluded.add(key)
+                continue
+            excluded.discard(key)
             previous = rows.pop(key, None)
             row = {
                 "task": task,
@@ -78,6 +84,8 @@ def _rows() -> dict:
             if previous and previous["via"] != "read" and row["via"] == "read":
                 row["via"] = previous["via"]
             rows[key] = row
+        elif event["event"] == "review" and key in excluded:
+            continue
         elif event["event"] == "review" and key in rows:
             rows[key].update(
                 reviewed_at=event["ts"],
@@ -96,6 +104,18 @@ def _rows() -> dict:
             and row["skill"] not in usage.AUDIT_SKILLS
         )
     }
+
+
+def confirmed_tasks(task: str, skill: str, store: str) -> int:
+    """Count a read only after an explicit review, and never count stocktake browsing."""
+    if not store:
+        return 0
+    tasks = {
+        r["task"] for r in _rows(store=store).values()
+        if r["skill"] == skill and r["session"]
+        and (r["via"] in ("invoke", "declared") or r["status"] != "missing")
+    }
+    return len(tasks) if task in tasks else 0
 
 
 def task_context(task: str, session: str) -> tuple:

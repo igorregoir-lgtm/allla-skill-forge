@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import functional_cases
 import kit_io
 import ledger
 import paths
@@ -110,7 +111,7 @@ def _source(path: Path, store: Path) -> bytes:
     return raw
 
 
-def _edit(store: Path, skill: str, name: str, entry: dict | None) -> None:
+def _edit(store: Path, skill: str, name: str, entry: dict | None, *, create=False, expected=None) -> None:
     path = _registry()
     lock = path.with_suffix(".json.lock")
     if paths.skill_log_path() in (path, lock) or store in path.parents:
@@ -120,6 +121,10 @@ def _edit(store: Path, skill: str, name: str, entry: dict | None) -> None:
     with kit_io.exclusive_lock(lock):
         data = _load(path)
         items = _entries(data, store, skill)
+        if create and items:
+            raise ValueError("a test was already registered for this skill")
+        if expected is not None and items.get(name) != expected:
+            raise ValueError("registration changed during application")
         if entry is None:
             if name not in items:
                 raise ValueError("unknown test name for this skill")
@@ -164,6 +169,16 @@ def register(skill: str, script: str, name: str = "default", timeout: int = 30) 
     return dict(entry, name=name)
 
 
+def install_generated(folder: Path, case: dict) -> dict:
+    entry = {"case": case, "sha256": functional_cases.fingerprint(case), "timeout": 30}
+    _edit(folder.parent, folder.name, "generated", entry, create=True)
+    return entry
+
+
+def undo_generated(folder: Path, entry: dict) -> None:
+    _edit(folder.parent, folder.name, "generated", None, expected=entry)
+
+
 def unregister(skill: str, name: str) -> None:
     _edit(paths.store_dir(), skill, name, None)
 
@@ -177,8 +192,11 @@ def _configured(store: Path, skill: str) -> list[dict]:
     entries = _entries(_load(_registry()), store, skill)
     result = []
     for name, row in sorted(entries.items()):
-        if (not isinstance(row, dict) or set(row) != {"script", "sha256", "timeout"}
-                or not isinstance(row["script"], str) or not isinstance(row["sha256"], str)
+        if (not isinstance(row, dict) or not (
+                (set(row) == {"script", "sha256", "timeout"} and isinstance(row["script"], str))
+                or (set(row) == {"case", "sha256", "timeout"} and isinstance(row["case"], dict)
+                    and name == "generated" and functional_cases.fingerprint(row["case"]) == row["sha256"]))
+                or not isinstance(row["sha256"], str)
                 or not _DIGEST.fullmatch(row["sha256"])):
             raise ValueError("invalid functional test entry")
         _validate(name, row["timeout"])
@@ -189,11 +207,20 @@ def _configured(store: Path, skill: str) -> list[dict]:
 def _run_one(row: dict, folder: Path) -> dict:
     report = {"name": row["name"], "sha256": row["sha256"], "exit_code": None, "status": "not_run"}
     try:
+        if "case" in row:
+            started = time.monotonic()
+            target = row["case"].get("target")
+            if target and not functional_cases._SCRIPT.fullmatch(target):
+                raise ValueError("invalid target")
+            program = _read(folder / target) if target else None
+            code = functional_cases.execute(row["case"], _read(folder / "SKILL.md"), script=program, read=_read)
+            return dict(report, exit_code=code, status="passed" if code == 0 else "failed",
+                        duration_ms=round((time.monotonic() - started) * 1000))
         path = Path(row["script"])
         raw = _source(path, folder.parent)
     except OSError as exc:
         return dict(report, reason="temporary" if _transient(exc) else "unavailable")
-    except (ValueError, RuntimeError):
+    except (TypeError, ValueError, RuntimeError):
         return dict(report, reason="unavailable")
     if hashlib.sha256(raw).hexdigest() != row["sha256"]:
         return dict(report, reason="changed")

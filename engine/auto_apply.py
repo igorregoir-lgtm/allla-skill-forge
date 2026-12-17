@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+import functional_cases
 import functional_tests
 import kit_io
 import ledger
@@ -247,7 +248,15 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     if plan["store"] != _store_id(store):
         raise ValueError("target store changed since proposal")
     folder = _folder(store, proposal["skill"], proposal["kind"])
-    _validate_files(plan["files"])
+    testing = plan["mode"] == "functional-test"
+    if testing:
+        target_script = plan.get("case", {}).get("target")
+        if (plan["store"] != proposal.get("advice", {}).get("test_store") or plan["files"]
+                or (target_script and not functional_cases._SCRIPT.fullmatch(target_script))
+                or set(plan["base"]) != ({"SKILL.md", target_script} if target_script else {"SKILL.md"})):
+            raise ValueError("invalid test request")
+    else:
+        _validate_files(plan["files"])
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
     if previous and digest(before["SKILL.md"]) != previous:
         raise ValueError("target changed after the preceding approved append")
@@ -256,7 +265,7 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         # append in this review. A replacement or an external edit never qualifies.
         if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not previous:
             raise ValueError("target changed since proposal")
-    candidate = _result(plan, before)
+    candidate = before if testing else _result(plan, before)
     attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
     changed = {k: v for k, v in candidate.items() if v != before[k]}
     log = _log_path(folder)
@@ -272,12 +281,15 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         slug = proposal["slug"]
         if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), previous):
             raise ValueError("proposal already in change log")
+        summary = "Registered functional test" if testing else "Validated " + ", ".join(sorted(changed))
         row = "| %s | %s | %s | %s | %s |\n" % (
-            now[:10], folder.name, proposal["kind"], slug, "Validated " + ", ".join(sorted(changed)))
+            now[:10], folder.name, proposal["kind"], slug, summary)
         updated = (previous + ("" if previous.endswith("\n") else "\n") + row).encode()
         originals = {}
         created = []
         created_links = []
+        registration = None
+        evidence = {}
         try:
             attempt["stage"] = "install"
             # The lock serializes engine writes. Recheck for an editor outside this process.
@@ -299,8 +311,19 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 raise ValueError("installed content differs from the proposal")
             checks = _check(folder, actual) + _check_assertions(plan, actual)
             attempt.update(stage="functional", checks=checks, installed_sha256=digest(actual["SKILL.md"]))
+            if testing:
+                raw = actual["SKILL.md"]
+                case = plan.get("case") or functional_cases.decision_case(raw)
+                if not case or functional_cases.fingerprint(case) != plan["case_sha256"]:
+                    raise ValueError("expected the same functional case")
+                evidence["controls"] = functional_cases.prove(case, raw, actual.get(target_script), functional_tests._read)
+                checks.extend(["installed case", "empty control", "broken control"])
+                registration = functional_tests.install_generated(folder, case)
+                selection = {"tests": [dict(registration, name="generated")]}
             functional = functional_tests.run(folder, selection=selection)
             attempt["functional"] = functional
+            if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != registration["sha256"]):
+                raise ValueError("generated test registration changed")
             if functional["status"] not in ("passed", "not_configured"):
                 raise ValueError("functional test " + functional["status"])
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
@@ -319,13 +342,21 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             originals[log] = prior, log_mode, updated
             if log.read_bytes() != updated:
                 raise ValueError("change log verification failed")
+            if testing and functional_tests.list_tests(folder.name) != selection["tests"]:
+                raise ValueError("registration no longer matches the tested case")
             attempt["stage"] = "receipt"
             yield {"checks": checks, "functional": functional, "links": links,
                    "installed_sha256": attempt["installed_sha256"],
-                   "files": {k: digest(v) for k, v in changed.items()},
+                   "files": ({"functional-tests.json": digest(functional_tests._read(functional_tests._registry()))}
+                             if testing else {k: digest(v) for k, v in changed.items()}), **evidence,
                    "log_sha": digest(row.encode())}
         except BaseException as failure:
             incomplete = False
+            if registration:
+                try:
+                    functional_tests.undo_generated(folder, registration)
+                except (ValueError, OSError):
+                    incomplete = True
             for link in reversed(created_links):
                 try:
                     if skills_link._points_into(link, str(folder.parent), folder.name):

@@ -25,6 +25,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_apply  # noqa: E402
+import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
@@ -60,8 +61,8 @@ SKILL_PATH_RE = re.compile(r"(?:^|/)skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md\Z", r
 # because the host agent reads hook output as part of its own context.
 SAFE_SKILL_NAME_RE = task_reviews.SAFE_SKILL_NAME_RE
 
-# A hook can observe a read or a possible correction. Only the working agent
-# has both the skill instructions and the outcome needed to justify a proposal.
+# The engine can identify missing test coverage. Only the working agent has
+# the task outcome needed to assess instructions and propose edits to them.
 TASK_REVIEW = (
     "Before finishing each task, review every skill actually used, even when the task succeeded without feedback. "
     "Compare its instructions with project requirements and verified results. Ignore incidental reads. "
@@ -338,6 +339,11 @@ def _has_advice(prop: dict) -> bool:
     return any(k in prop for k in ("review", "context", "advice", "change", "application"))
 
 
+def _test_suggestion_store(prop: dict) -> str:
+    advice = prop.get("advice")
+    return advice.get("test_store", "") if isinstance(advice, dict) else ""
+
+
 def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
     """What a proposal file says, in the terms the ledger records. The text is kept as its hash."""
     state = {
@@ -374,6 +380,10 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
             states[slug] = dict(body["state"])
         elif slug not in states:
             problems.append("ledger event %d (%s) names proposal %s, which it never created" % (number, event, slug))
+        elif event == "test_prepared":
+            if states[slug]["status"] not in ("pending", "accepted") or "change_sha" in states[slug]:
+                problems.append("invalid test preparation for " + slug)
+            states[slug]["change_sha"] = body.get("change_sha", "")
         elif event in ("accepted", "rejected"):
             states[slug].update(status=event, decided_by=body.get("by", ""), decision_reason=body.get("reason", ""))
             if "application_sha" in body:
@@ -627,6 +637,30 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
     return {"context": context, "review": review}
 
 
+def _save_proposal_locked(proposal: dict, states: dict) -> tuple:
+    """One queue and ledger writer for agent proposals and local test suggestions."""
+    slug = "%s-%s-%s" % (_today(), _slugify(proposal["kind"]), _slugify(proposal["skill"] or proposal["title"]))
+    pdir = _proposals_dir(create=True)
+    target = pdir / (slug + ".json")
+    n = 2
+    while target.exists() or target.stem in states:
+        target = pdir / ("%s-%d.json" % (slug, n))
+        n += 1
+    now = _now_iso()
+    obj = {
+        "slug": target.stem,
+        "created_at": now,
+        **proposal,
+        "status": "pending",
+        "applied": False,
+        "history": [{"ts": now, "event": "created"}],
+    }
+    # The ledger first: the file is its projection, never the other way round.
+    ledger.append(paths.ledger_path(), {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
+    _atomic_write_json(target, obj)
+    return obj, target
+
+
 def cmd_propose(args: argparse.Namespace) -> int:
     body = args.text
     if args.text_from:
@@ -677,26 +711,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--propose")
-        slug = "%s-%s-%s" % (_today(), _slugify(args.kind), _slugify(args.skill or args.title))
-        pdir = _proposals_dir(create=True)
-        target = pdir / (slug + ".json")
-        n = 2
-        while target.exists() or target.stem in states:
-            target = pdir / ("%s-%d.json" % (slug, n))
-            n += 1
-        now = _now_iso()
-        obj = {
-            "slug": target.stem,
-            "created_at": now,
-            **proposal,
-            **details,
-            "status": "pending",
-            "applied": False,
-            "history": [{"ts": now, "event": "created"}],
-        }
-        # The ledger first: the file is its projection, never the other way round.
-        ledger.append(paths.ledger_path(), {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
-        _atomic_write_json(target, obj)
+        obj, target = _save_proposal_locked({**proposal, **details}, states)
         if args.task:
             _attach_review(args, obj)
     print("proposal saved: %s (%s)" % (obj["slug"], target))
@@ -785,7 +800,13 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         elif args.decision == "accepted" and "change" in prop:
             result = _apply_accepted(fpath, prop)
         elif args.decision == "accepted" and not getattr(args, "as_json", False):
-            print("No file edit attached. The active agent should implement, test and record this decision now.")
+            if _test_suggestion_store(prop):
+                if prop["advice"].get("test_base"):
+                    print("Agent: finish this approved test now using --prepare-test " + slug + " --case-from FILE.")
+                else:
+                    print("Legacy test suggestion. No automatic registration authorized.")
+            else:
+                print("No file edit attached. The active agent should implement, test and record this decision now.")
     if inline and "change" in prop:
         receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
         return result or receipt_code
@@ -1048,6 +1069,9 @@ def cmd_applied(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return EXIT_REFUSED
+        if prop.get("advice", {}).get("test_base") and "change" not in prop:
+            print("Use --prepare-test. A log entry cannot substitute for running the case.", file=sys.stderr)
+            return EXIT_REFUSED
         if "change" in prop:
             print("Use --retry for reviewed file changes. Manual completion is unavailable.", file=sys.stderr)
             return EXIT_REFUSED
@@ -1077,6 +1101,74 @@ def cmd_applied(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_prepare_test(args) -> int:
+    """Seal a case outside the skill. Never give old, manual suggestions new authority."""
+    with _application_lock(), _state_lock():
+        states, _, problems = _ledger_view(start=False)
+        if problems:
+            return _refuse_on_ledger(problems, "--prepare-test")
+        prop = _find_single_proposal(args.prepare_test)
+        if not prop:
+            return EXIT_ERROR
+        refusal = _ledger_refusal(prop, states)
+        if refusal:
+            return _refuse_on_ledger([refusal], "--prepare-test")
+        slug = prop["slug"]
+        store = paths.store_dir()
+        advice = prop.get("advice", {})
+        if (slug != args.prepare_test or prop["status"] not in ("pending", "accepted") or prop["applied"]
+                or _test_suggestion_store(prop) != auto_apply._store_id(store) or "test_base" not in advice
+                or "change" in prop):
+            print("Expected an intact, unprepared test suggestion in this installation.", file=sys.stderr)
+            return EXIT_REFUSED
+        folder = auto_apply._folder(store, prop["skill"], "improve")
+        raw = auto_apply._snapshot(folder, "SKILL.md")
+        if auto_apply.digest(raw) != advice["test_base"]:
+            raise ValueError("skill changed since suggestion")
+        base = {"SKILL.md": advice["test_base"]}
+        target = args.test_script or ""
+        if target:
+            target = target.replace("\\", "/")
+            # Accept a full path only when it names the same file in this installation.
+            supplied = Path(target)
+            if not functional_cases._SCRIPT.fullmatch(target) and ".." not in supplied.parts:
+                expected = folder / "scripts" / supplied.name
+                if (not supplied.drive.startswith("\\") and not target.startswith("//")
+                        and supplied.absolute().resolve() == expected):
+                    target = "scripts/" + supplied.name
+            if not functional_cases._SCRIPT.fullmatch(target) or auto_apply.DEVICE.fullmatch(Path(target).stem):
+                raise ValueError("Pass only scripts/<filename>.py relative to the skill. "
+                                 "Remove the directory prefix and retry. Keep the original filename.")
+            content = auto_apply._snapshot(folder, target)
+            if not content:
+                raise ValueError("missing target script")
+            base[target] = auto_apply.digest(content)
+        path = Path(args.case_from).expanduser().absolute()
+        if not auto_apply._regular(path) or store in path.resolve().parents:
+            raise ValueError("write the case outside the skill store")
+        source = functional_tests._read(path.resolve(strict=True))
+        case = functional_cases.prepare_python(source, target)
+        if functional_tests._read(functional_cases.source_path(case)) != source:
+            raise ValueError("could not verify the isolated case")
+        plan = {"mode": "functional-test", "store": advice["test_store"], "files": {},
+                "base": base, "case": case, "case_sha256": functional_cases.fingerprint(case)}
+        fpath = Path(prop.pop("_file"))
+        stamp = _now_iso()
+        current = dict(prop, change=plan, history=prop["history"] + [{"event": "test_prepared", "ts": stamp}])
+        _atomic_write_json(fpath, current)
+        try:
+            ledger.append(paths.ledger_path(), {"event": "test_prepared", "ts": stamp, "slug": slug,
+                                                 "change_sha": _projection(current)["change_sha"]})
+        except (OSError, ledger.LedgerError):
+            _atomic_write_json(fpath, prop)
+            raise
+        if prop["status"] == "accepted":
+            result = _apply_accepted(fpath, current)
+        else:
+            result = 0
+    return cmd_receipt(slug, args.as_json, args.language) or result
+
+
 def cmd_tests(args):
     """Test selection is a separate local operation, never a proposal option."""
     try:
@@ -1086,20 +1178,24 @@ def cmd_tests(args):
                                             args.test_timeout if args.test_timeout is not None else 30)
             value = row
             message = "Registered %s for %s (%s)." % (row["name"], args.skill, row["sha256"])
+        elif args.run_tests:
+            folder = auto_apply._folder(paths.store_dir(), args.skill, "improve")
+            value = functional_tests.run(folder)
+            message = value["status"] + " · " + str(len(value["tests"])) + " test(s)"
         elif args.unregister_test is not None:
             functional_tests.unregister(args.skill, args.unregister_test)
             value = {"removed": args.unregister_test}
             message = "Removed test %s for %s." % (args.unregister_test, args.skill)
         else:
             value = functional_tests.list_tests(args.skill)
-            message = "\n".join("%s  %s  %ss  %s" % (r["name"], r["script"], r["timeout"], r["sha256"])
+            message = "\n".join("%s  %s  %ss  %s" % (r["name"], r.get("script", "generated"), r["timeout"], r["sha256"])
                                 for r in value) or "No functional tests registered."
     except (ValueError, OSError, RuntimeError) as exc:
         detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else type(exc).__name__
         print("Test configuration: %s" % detail, file=sys.stderr)
         return EXIT_ERROR if isinstance(exc, OSError) else EXIT_REFUSED
     print(json.dumps(value, ensure_ascii=False, indent=2) if args.as_json else message)
-    return 0
+    return EXIT_REFUSED if args.run_tests and value["status"] != "passed" else 0
 
 
 def cmd_receipt(slug, as_json=False, language=""):
@@ -1129,6 +1225,9 @@ def cmd_receipt(slug, as_json=False, language=""):
     summary = proposal_review.application_summary(prop, pt)
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
                   functional_verified=verified, application=app, summary=summary)
+    if prop.get("advice", {}).get("test_base") and "change" not in prop and prop["status"] != "rejected":
+        result["needs_test_case"] = True
+        result["next_action"] = _case_action(slug)
     if as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -1199,6 +1298,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "status": str(p.get("status") or "pending"),
                 "decided_by": str(p.get("decided_by") or ""),
                 **({"automatic": True} if "change" in p else {}),
+                **({"test_suggestion": True} if _test_suggestion_store(p) else {}),
                 **({"background": p["application"]["state"]} if "state" in p.get("application", {}) else {}),
                 **({"application_error": p["application"]["error"]}
                    if "error" in p.get("application", {}) else {}),
@@ -1239,7 +1339,114 @@ def cmd_observe(args: argparse.Namespace) -> int:
     return 0
 
 
-def _note_use(task: str, skill: str, session: str, harness: str, via: str) -> dict:
+def _test_target(skill: str, observed: str = "", language: str = "") -> tuple:
+    """Scope usage to a real installed skill. Keep only the store digest and a language code."""
+    try:
+        if not auto_apply.NAME.fullmatch(skill) or auto_apply.DEVICE.fullmatch(skill):
+            return "", ""
+        store = paths.store_dir()
+        folder = store / skill
+        if observed and Path(observed).resolve() != folder / "SKILL.md":
+            return "", ""
+        raw = auto_apply._snapshot(folder, "SKILL.md")
+        header = kit_io.read_frontmatter((raw or b"").decode("utf-8-sig"))
+        if not header or header.get("name") != skill:
+            return "", ""
+        lang = proposal_review.language({"text": header.get("description") or ""}, language)
+        return auto_apply._store_id(store), lang
+    except (OSError, ValueError, RuntimeError):
+        return "", ""
+
+
+def _case_action(slug: str) -> str:
+    return ("Working agent: prepare this test now without another user request. Write case.py outside "
+            "the store with def check(document, module) returning True for expected synthetic results "
+            "and False for missing functions, inert behavior or wrong results. Check callable(getattr(module, "
+            "'function_name', None)) before using a bundled function. Never run the test on the host. "
+            f"Use the same Skill-Forge command as before with --prepare-test {slug} --case-from case.py "
+            "and add --test-script scripts/<filename>.py for the actual bundled Python file if needed. "
+            "Use the original filename relative to the skill folder. "
+            "An existing acceptance starts isolated execution and registration. Otherwise only stage the test.")
+
+
+def _with_test(entry: dict, prop: dict) -> dict:
+    result = dict(entry, test_suggestion=prop["slug"])
+    if prop.get("advice", {}).get("test_base") and "change" not in prop:
+        result.update(needs_test_case=True, next_action=_case_action(prop["slug"]))
+    return result
+
+
+def _suggest_test_locked(entry: dict, store: str, language: str) -> dict:
+    """Best effort under the state lock. Never infer a review, a vote or a runnable edit."""
+    if not store:
+        return entry
+    skill = entry["skill"]
+    try:
+        if functional_tests.list_tests(skill):
+            return entry
+        urgent = skill in {s.strip() for s in os.environ.get("SKILLFORGE_HIGH_IMPACT", "").split(",")}
+        count = task_reviews.confirmed_tasks(entry["task"], skill, store)
+        if count < (1 if urgent else 3) or _proposals_dir().is_symlink():
+            return entry
+        items, unreadable = _scan_proposals()
+        if unreadable:
+            return entry
+        for prop in items:
+            scope = _test_suggestion_store(prop)
+            if scope == store and prop["skill"] == skill and prop["status"] == "pending":
+                states, _, problems = _ledger_view(start=False)
+                if not problems and not _ledger_refusal(prop, states):
+                    return _with_test(entry, prop)
+                return entry
+            # Keep a rejection or acceptance final for this skill in this store.
+            if scope and (prop["status"] == "pending" or (scope == store and prop["skill"] == skill)):
+                return entry
+        states, _, problems = _ledger_view(start=False)
+        if problems or _queue_problems(items, unreadable, states):
+            return entry
+        if items and not ledger_started():
+            return entry  # Only an explicit proposal operation may adopt old records.
+        suggestion = proposal_review.test_suggestion(skill, store, count, urgent, language)
+        raw = auto_apply._snapshot(paths.store_dir() / skill, "SKILL.md")
+        if not raw:
+            return entry
+        case = functional_cases.decision_case(raw)
+        if case:
+            suggestion["change"] = {"mode": "functional-test", "store": store, "files": {},
+                                    "base": {"SKILL.md": auto_apply.digest(raw)},
+                                    "case_sha256": functional_cases.fingerprint(case)}
+            suggestion["text"] = (
+                "Ao aprovar, você autoriza o kit a testar as ações da tabela de decisão. "
+                "Ele simula a falta das regras e a troca de duas ações. Só cadastra o teste se ele detectar "
+                "os dois erros. A skill permanece intacta." if language == "pt-BR" else
+                "Approval tests the actions in the decision table. Skill-Forge removes the rules and swaps "
+                "two actions in separate copies. It registers the test only if it catches both errors. "
+                "The skill stays unchanged.")
+        else:
+            suggestion["advice"]["test_base"] = auto_apply.digest(raw)
+            suggestion["text"] += (
+                " O agente prepara um caso isolado. Ao aprovar, o kit usa Docker local e só cadastra "
+                "o teste se passar na versão instalada e detectar duas falhas simuladas." if language == "pt-BR" else
+                " The agent prepares an isolated case. On approval the kit uses local Docker and registers "
+                "the test only if it passes on the installed version and detects two simulated failures.")
+        saved, _ = _save_proposal_locked(suggestion, states)
+        return _with_test(entry, saved)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError, ledger.LedgerError) as exc:
+        print(f"Functional test suggestion skipped ({type(exc).__name__}).", file=sys.stderr)
+        return entry
+
+
+def _test_notice(entry: dict) -> str:
+    if "test_suggestion" not in entry:
+        return ""
+    return (f" Skill-Forge suggested a functional test ({entry['test_suggestion']}). "
+            "This test proposal is awaiting a human decision even if the skill needs no edits. "
+            "Show its ID and recommendation separately in your answer. Do not approve it. "
+            + entry.get("next_action", "")).rstrip()
+
+
+def _note_use(task: str, skill: str, session: str, harness: str, via: str, *,
+              language: str = "", observed: str = "", qualified_name: str = "") -> dict:
     task_reviews.check_names(task, skill)
     with _state_lock():
         now = _now_iso()
@@ -1247,7 +1454,10 @@ def _note_use(task: str, skill: str, session: str, harness: str, via: str) -> di
         _append_locked("skills-used.jsonl", {
             "ts": now, "harness": harness, "session": session, "task": task, "skill": skill, "via": via,
         })
-        return task_reviews.record_use(task, skill, session, harness, via, now)
+        foreign = ":" in qualified_name and qualified_name != f"allla-skill-forge:{skill}"
+        store, lang = ("", "") if foreign else _test_target(skill, observed, language)
+        entry = task_reviews.record_use(task, skill, session, harness, via, now, store=store)
+        return entry if via == "read" or not session else _suggest_test_locked(entry, store, lang)
 
 
 def _review_notice(task: str, skill: str) -> str:
@@ -1271,7 +1481,11 @@ def _attach_review(args: argparse.Namespace, proposal: dict) -> None:
     # A broken review journal must not stop a suggestion or invite a duplicate retry.
     try:
         reason = args.reason if task_reviews.safe_reason(args.reason) else "See the linked proposal for the verified finding."
-        task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso())
+        store, lang = _test_target(args.skill, language=args.language)
+        notice = _test_notice(_suggest_test_locked(entry, store, lang))
+        if notice:
+            print(notice.strip())
     except (OSError, ValueError, ledger.LedgerError) as exc:
         print(f"Proposal saved, review NOT recorded ({type(exc).__name__}). "
               "Check --reviews and link this proposal with --reviewed --proposal.", file=sys.stderr)
@@ -1281,7 +1495,22 @@ def _review_report(args: argparse.Namespace) -> dict:
     if not (paths.state_dir() / ".lock").exists():
         return task_reviews.report(args.session, args.task, args.skill)
     with _state_lock(read_only=True):
-        return task_reviews.report(args.session, args.task, args.skill)
+        result = task_reviews.report(args.session, args.task, args.skill)
+        try:
+            store = auto_apply._store_id(paths.store_dir())
+            items, unreadable = _scan_proposals()
+            pending = [p for p in items if _test_suggestion_store(p) == store and p["status"] == "pending"]
+            if pending and not unreadable:
+                states, _, problems = _ledger_view(start=False)
+                for prop in pending:
+                    if problems or _ledger_refusal(prop, states):
+                        continue
+                    if any(r["skill"] == prop["skill"] and task_reviews.confirmed_tasks(r["task"], r["skill"], store)
+                           for r in result["items"]):
+                        return _with_test(result, prop)
+        except (OSError, ValueError, RuntimeError, ledger.LedgerError):
+            pass  # Queue problems must not hide the independent assessment.
+        return result
 
 
 def _record_review(args: argparse.Namespace) -> dict:
@@ -1293,7 +1522,9 @@ def _record_review(args: argparse.Namespace) -> dict:
                     or proposal.get("skill") != args.skill or proposal["status"] != "pending"
                     or _ledger_refusal(proposal, states)):
                 raise ValueError("Use the full ID of a matching, intact, pending proposal.")
-        return task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso())
+        store, lang = _test_target(args.skill, language=args.language)
+        return _suggest_test_locked(entry, store, lang)
 
 
 def cmd_reviews(args: argparse.Namespace) -> int:
@@ -1301,7 +1532,7 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         if args.reviews:
             entry = _review_report(args)
             if not args.as_json:
-                print(task_reviews.render(entry, args.language))
+                print(task_reviews.render(entry, args.language) + _test_notice(entry))
                 return 0
         elif args.use:
             if args.task:
@@ -1311,15 +1542,16 @@ def cmd_reviews(args: argparse.Namespace) -> int:
             else:
                 task = uuid.uuid4().hex
                 session, harness = args.session or task, "agent"
-            entry = _note_use(task, args.skill, session, harness, "declared")
+            entry = _note_use(task, args.skill, session, harness, "declared", language=args.language)
         else:
             entry = _record_review(args)
         if args.as_json:
             print(json.dumps(entry, ensure_ascii=False, indent=2))
         elif args.use:
-            print(_review_notice(entry["task"], entry["skill"]))
+            print(_review_notice(entry["task"], entry["skill"]) + _test_notice(entry))
         else:
-            print(f"Review recorded for {entry['skill']} ({entry['status']}) in task {entry['task']}.")
+            print(f"Review recorded for {entry['skill']} ({entry['status']}) in task {entry['task']}."
+                  + _test_notice(entry))
         return 0
     except ValueError as exc:
         print(f"Review refused. {exc}", file=sys.stderr)
@@ -1330,12 +1562,16 @@ def cmd_reviews(args: argparse.Namespace) -> int:
 
 
 def _external_tool(harness: str) -> int:
-    event = review_hooks.external(harness, _read_stdin_json())
+    payload = _read_stdin_json()
+    event = review_hooks.external(harness, payload)
     notice = {}
     if event:
         session, task, skill, via = event
-        _note_use(task, skill, session, harness, via)
-        notice["additional_context"] = _review_notice(task, skill)
+        args = payload["tool_input"] if harness == "cursor" else {}
+        observed = (args.get("file_path") or args.get("path") or "") if via == "read" else ""
+        name = (args.get("skill") or args.get("name") or "") if via == "invoke" else ""
+        entry = _note_use(task, skill, session, harness, via, observed=observed, qualified_name=name)
+        notice["additional_context"] = _review_notice(task, skill) + _test_notice(entry)
     print(json.dumps(notice))
     return 0
 
@@ -1524,7 +1760,7 @@ def cmd_agy_tool() -> int:
     m = SKILL_PATH_RE.search(raw_path.replace("\\", "/"))
     if m and SAFE_SKILL_NAME_RE.fullmatch(m.group(1)):
         task = review_hooks.current("antigravity", session_id)
-        _note_use(task, m.group(1), session_id, "antigravity", "read")
+        _note_use(task, m.group(1), session_id, "antigravity", "read", observed=raw_path)
     print("{}")
     return 0
 
@@ -1570,10 +1806,10 @@ def cmd_cc_skill() -> int:
     skill_name = raw_name.split(":")[-1].strip()
     if SAFE_SKILL_NAME_RE.fullmatch(skill_name):
         task = review_hooks.current("claude-code", session_id)
-        _note_use(task, skill_name, session_id, "claude-code", "invoke")
+        entry = _note_use(task, skill_name, session_id, "claude-code", "invoke", qualified_name=raw_name)
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PostToolUse",
-            "additionalContext": f"[skill-forge] Used skill `{skill_name}`. Task {task}. {TASK_REVIEW}",
+            "additionalContext": f"[skill-forge] Used skill `{skill_name}`. Task {task}. {TASK_REVIEW}" + _test_notice(entry),
         }}))
     return 0
 
@@ -1613,6 +1849,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--receipt", metavar="SLUG", help="Verify the application receipt and history together")
     sub.add_argument("--register-test", metavar="FILE", help="Pin an independently trusted Python test for --skill")
     sub.add_argument("--unregister-test", metavar="NAME", help="Remove a local test registration for --skill")
+    sub.add_argument("--prepare-test", metavar="SLUG", help="Attach an isolated case to a test suggestion")
+    p.add_argument("--case-from", metavar="FILE", help="Standalone local Python test for --prepare-test")
+    p.add_argument("--test-script", metavar="scripts/name.py", help="Optional subject for --prepare-test")
+    sub.add_argument("--run-tests", action="store_true", help="Run the registered tests for --skill now")
     sub.add_argument("--list-tests", action="store_true", help="List locally trusted tests for --skill")
     p.add_argument("--test-name", help="Test name for --register-test (default: default)")
     p.add_argument("--test-timeout", type=int, help="Time limit in seconds for --register-test (default: 30)")
@@ -1684,10 +1924,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error("--proposal belongs to --reviewed")
     if (args.test_name is not None or args.test_timeout is not None) and args.register_test is None:
         p.error("--test-name and --test-timeout belong to --register-test")
-    if args.register_test is not None or args.unregister_test is not None or args.list_tests:
+    if args.prepare_test is not None:
+        if not args.case_from:
+            p.error("--prepare-test requires --case-from")
+        try:
+            return cmd_prepare_test(args)
+        except (OSError, RuntimeError, ValueError, ledger.LedgerError) as exc:
+            print("Test preparation failed: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__),
+                  file=sys.stderr)
+            return EXIT_REFUSED
+    if args.case_from is not None or args.test_script is not None:
+        p.error("--case-from and --test-script belong to --prepare-test")
+    if args.register_test is not None or args.unregister_test is not None or args.list_tests or args.run_tests:
         if not args.skill:
             p.error("test registration requires --skill")
-        return cmd_tests(args)
+        with (_application_lock() if args.register_test is not None or args.unregister_test is not None
+              else contextlib.nullcontext()):
+            return cmd_tests(args)
     if args.receipt is not None:
         return cmd_receipt(args.receipt, args.as_json, args.language)
     if args.review is not None:

@@ -188,6 +188,50 @@ def advice(proposal: dict, context: dict, args, mentions: dict) -> dict:
     }
 
 
+def test_suggestion(skill: str, store: str, count: int, high_impact: bool, lang: str) -> dict:
+    """A local coverage recommendation. No edit, command, prompt or project text is attached."""
+    pt = lang == "pt-BR"
+    words = set(skill.split("-"))
+    if words & {"invoice", "import", "importar", "importacao", "payment", "pagamento", "billing"}:
+        example = ("Simule o reenvio de um registro A e a chegada de um registro B. Confira se o resultado "
+                   "preserva B e trata a repetição de A como previsto." if pt else
+                   "Replay a sample record A and add record B. Check that B survives and A follows the duplicate policy.")
+    elif words & {"deploy", "release", "publish", "publicar", "publicacao"}:
+        example = ("Simule uma publicação que falha e confira se a skill informa a falha sem anunciar sucesso." if pt else
+                   "Simulate a failed release. Check that the skill reports the failure without claiming success.")
+    elif skill == "skill-match":
+        example = ("Use um acervo fictício com duas skills. Confira a escolha para um pedido conhecido e "
+                   "a ausência de indicação quando nenhuma se aplica." if pt else
+                   "Use a two-skill sample store. Check one known match and one unrelated request with no match.")
+    else:
+        example = ("Reproduza uma tarefa com dados fictícios e compare a saída com o resultado esperado. "
+                   "Depois retire um dado essencial e confira a resposta para esse caso." if pt else
+                   "Replay a task with sample data and compare the result to a known good output. "
+                   "Then remove a required input and check the expected response to that case.")
+    if pt:
+        trigger = ("Você marcou esta skill como sensível." if high_impact else
+                   f"A skill foi usada em {count} tarefas distintas neste acervo.")
+        title = f"Criar um teste funcional para {skill}"
+        why = trigger + " Ainda não há teste funcional cadastrado para ela."
+        benefit = f"Você poderá conferir se {skill} continua funcionando após cada atualização."
+        objection = "Um exemplo muito rígido pode recusar uma mudança de redação que mantém o resultado."
+        reason = "Vale testar o resultado da tarefa com dados fictícios e sem afetar sistemas reais."
+    else:
+        trigger = ("You marked this skill as high impact." if high_impact else
+                   f"This skill was used in {count} distinct tasks in this store.")
+        title = f"Create a functional test for {skill}"
+        why = trigger + " It has no registered functional test."
+        benefit = f"You can check that {skill} still works after each update."
+        objection = "An overly strict example could reject harmless wording changes."
+        reason = "A test can check the outcome using sample data without affecting live systems."
+    return {
+        "kind": "improve", "skill": skill, "title": title, "text": example,
+        "advice": {"language": lang, "source": "local", "test_store": store, "tasks": count,
+                   "why": why, "benefit": benefit, "objection": objection, "recommendation": "approve",
+                   "reason": reason, "mentions": ["session"]},
+    }
+
+
 def _display(value: str) -> str:
     # Preserve original text in storage, while keeping quoted instructions apart from the verdict.
     return "\n    | ".join("".join(c if c.isprintable() else " " for c in line) for line in value.splitlines())
@@ -204,7 +248,10 @@ def application_summary(proposal: dict, pt: bool) -> str:
     """Report the installed result separately from the author's pre-approval example."""
     app = proposal.get("application", {})
     if proposal.get("applied"):
-        status = "Alteração aplicada." if pt else "Update applied."
+        if proposal.get("change", {}).get("mode") == "functional-test":
+            status = "Teste cadastrado. A skill continua intacta." if pt else "Test registered. The skill is unchanged."
+        else:
+            status = "Alteração aplicada." if pt else "Update applied."
     elif proposal.get("status") == "rejected":
         status = "Proposta rejeitada." if pt else "Proposal rejected."
     elif proposal.get("status") == "pending":
@@ -257,6 +304,9 @@ def card(proposal: dict, language: str = "") -> str:
                 ("Gravar conteúdo completo" if pt else "Write full contents"))
         for path, text in sorted(plan["files"].items()):
             rows.append((mode + " · " + proposal["skill"] + "/" + path, text))
+        if plan.get("case"):
+            rows.append(("Teste isolado em Docker" if pt else "Isolated Docker test",
+                         (plan["case"].get("target") or "SKILL.md") + " · SHA-256 " + plan["case"]["source_sha256"]))
         if plan.get("tested"):
             rows.append(("Teste relatado pelo agente" if pt else "Test reported by the agent", plan["tested"]))
         for text in plan.get("must_contain", []):
@@ -279,6 +329,11 @@ def card(proposal: dict, language: str = "") -> str:
         if "links" in report and proposal.get("applied"):
             rows.append(("Busca atualizada e atalhos conferidos" if pt else "Search refreshed and links verified",
                              ", ".join(report["links"]) or ("sem atalhos" if pt else "no links configured")))
+    elif review.get("test_store"):
+        rows.append(("Aplicação" if pt else "Application",
+                     "O aceite autoriza preparar um teste separado da skill. Revise o teste antes de cadastrá-lo. "
+                     "O aceite não executa código." if pt else
+                     "Approval requests a separate test. Review the test before registering it. Approval runs no code."))
     else:
         rows.append(("Aplicação" if pt else "Application",
                      "Sem edição anexada. O agente precisa implementar a ideia após o aceite." if pt else

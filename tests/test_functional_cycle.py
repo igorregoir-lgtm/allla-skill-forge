@@ -1,0 +1,274 @@
+"""Real kit entry points, disposable stores and synthetic decisions only."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from unittest import mock
+
+from kit_env import KIT_ROOT, KitEnvCase
+
+sys.path.insert(0, str(KIT_ROOT / "engine"))
+import session_learning as engine
+
+HEADER = "---\nname: oficina\ndescription: Reserve or release workshop seats for an order.\n---\n"
+TABLE = ("| Status | Ação |\n| --- | --- |\n"
+         "| confirmada | reservar |\n| cancelada | liberar |\n")
+SWAP = TABLE.replace("reservar", "x").replace("liberar", "reservar").replace("x", "liberar")
+VOTE = ("accepted", "Marina Teste", "Check both order outcomes.")
+
+
+class Cycle(KitEnvCase):
+    def setUp(self):
+        super().setUp()
+        self.store = self.home / "Store with spaces"
+        self.doc = self.store / "oficina" / "SKILL.md"
+        self.doc.parent.mkdir(parents=True)
+        self.doc.write_bytes((HEADER + TABLE).replace("\n", "\r\n").encode())
+        self.env.update(SKILLFORGE_STORE=str(self.store), SKILLFORGE_HIGH_IMPACT="oficina")
+        patch = mock.patch.dict(os.environ, self.env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cli(self, *args, ok=True):
+        result = self.run_py("session_learning.py", *args)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result.stdout
+
+    def use(self):
+        return json.loads(self.cli("--use", "--skill", "oficina", "--json"))["test_suggestion"]
+
+    def vote(self, slug, ok=True):
+        return json.loads(self.cli("--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                   "--reason", VOTE[2], "--json", ok=ok))
+
+    def registered(self):
+        return json.loads(self.cli("--list-tests", "--skill", "oficina", "--json"))
+
+    def check(self, ok=True):
+        return json.loads(self.cli("--run-tests", "--skill", "oficina", "--json", ok=ok))
+
+    def test_one_approval_checks_two_controls_registers_and_runs_again(self):
+        original = self.doc.read_bytes()
+        slug = self.use()
+        self.assertEqual(self.registered(), [])
+        self.assertNotIn("reservar", self.cli("--show", slug, "--json"))
+        receipt = self.vote(slug)
+        self.assertTrue(receipt["applied"] and receipt["functional_verified"], receipt)
+        self.assertNotIn("reservar", json.dumps(receipt))
+        self.assertEqual(self.doc.read_bytes(), original)
+        check, = self.registered()
+        self.assertEqual(check["sha256"], receipt["application"]["functional"]["tests"][0]["sha256"])
+        self.assertEqual(receipt["application"]["controls"], {"empty": "detected", "broken": "detected"})
+        self.assertIn(slug, (self.data / "SKILL-LOG.md").read_text(encoding="utf-8"))
+        self.cli("--verify-chain")
+        self.cli("--retry", slug, ok=False)
+        self.doc.write_text(HEADER + SWAP, encoding="utf-8")
+        self.assertEqual(self.check(False)["status"], "failed")
+        self.doc.write_text(HEADER + TABLE + "Extra unrelated instruction.\n", encoding="utf-8")
+        self.assertEqual(self.check()["status"], "passed")
+        self.assertEqual(len(self.registered()), 1)
+
+    def test_later_approved_edit_must_pass_and_wrong_change_rolls_back(self):
+        self.vote(self.use())
+        original = self.doc.read_bytes()
+        spec = self.home / "edit.json"
+        spec.write_text(json.dumps({"files": {"SKILL.md": HEADER + SWAP}}), encoding="utf-8")
+        out = self.cli("--propose", "--title", "Invert actions", "--skill", "oficina", "--text",
+                       "Exchange both actions.", "--change-from", str(spec))
+        receipt = self.vote(out.split("proposal saved: ")[1].split()[0], ok=False)
+        self.assertFalse(receipt["applied"])
+        self.assertEqual(receipt["application"]["functional"]["status"], "failed")
+        self.assertEqual(self.doc.read_bytes(), original)
+        self.assertEqual(self.check()["status"], "passed")
+        self.cli("--verify-chain")
+
+    def test_queued_vote_resumes_once(self):
+        slug = self.use()
+        with mock.patch.object(engine, "_ask_review", return_value=VOTE), mock.patch.object(engine, "_launch_worker"):
+            self.assertEqual(engine.main(["--review", slug]), 0)
+        self.assertEqual(self.registered(), [])
+        self.cli("--resume")
+        self.cli("--resume")
+        self.assertEqual(len(self.registered()), 1)
+        self.assertTrue(json.loads(self.cli("--receipt", slug, "--json"))["functional_verified"])
+        self.assertEqual((self.data / "SKILL-LOG.md").read_text(encoding="utf-8").count(slug), 1)
+
+    def test_stale_or_new_registration_never_replaced(self):
+        slug = self.use()
+        original = self.doc.read_bytes()
+        self.doc.write_text(HEADER + SWAP, encoding="utf-8")
+        self.assertFalse(self.vote(slug, ok=False)["applied"])
+        self.assertEqual(self.registered(), [])
+        self.doc.write_bytes(original)
+        file = self.home / "local.py"
+        file.write_text("raise SystemExit(2)", encoding="utf-8")
+        self.cli("--register-test", str(file), "--skill", "oficina")
+        self.cli("--retry", slug, ok=False)
+        self.assertEqual([t["name"] for t in self.registered()], ["default"])
+        self.cli("--unregister-test", "default", "--skill", "oficina")
+        self.cli("--retry", slug)
+        self.assertTrue(self.registered())
+
+    def test_newly_pending_case_is_visible_after_review_and_not_after_rejection(self):
+        usage = json.loads(self.cli("--use", "--skill", "oficina", "--json"))
+        slug = usage["test_suggestion"]
+        task = usage["task"]
+        out = self.cli("--reviewed", "--skill", "oficina", "--task", task, "--reason",
+                       "The cancellation releases one seat.")
+        self.assertIn(slug, out)
+        self.assertIn(slug, self.cli("--reviews", "--task", task))
+        self.assertEqual(json.loads(self.cli("--reviews", "--task", task, "--json"))["test_suggestion"], slug)
+        self.assertEqual(self.decide(slug, "rejected").returncode, 0)
+        self.assertNotIn(slug, self.cli("--reviews", "--task", task))
+        self.assertEqual(self.registered(), [])
+        self.assertEqual(self.check(False)["status"], "not_configured")
+        self.assertNotIn("test_suggestion", self.cli("--use", "--skill", "oficina", "--json"))
+
+    def test_both_controls_are_mandatory_and_setup_errors_do_not_count(self):
+        slug = self.use()
+        for control, result in (("empty", 0), ("broken", 0), ("empty", 2), ("broken", 2)):
+            def fake(case, raw, **kwargs):
+                variant = kwargs["control"]
+                return result if variant == control else int(bool(variant))
+
+            with mock.patch.object(engine.functional_cases, "execute", side_effect=fake):
+                first = json.loads(self.cli("--receipt", slug, "--json"))["status"] == "pending"
+                args = (["--decide", slug, "--decision", "accepted", "--by", VOTE[1], "--reason", VOTE[2]]
+                        if first else ["--retry", slug])
+                self.assertNotEqual(engine.main(args), 0)
+            self.assertEqual(self.registered(), [])
+        self.cli("--retry", slug)
+        self.assertEqual(len(self.registered()), 1)
+
+    def test_log_failure_removes_only_the_new_registration_and_allows_retry(self):
+        slug = self.use()
+        log = self.data / "SKILL-LOG.md"
+        write = engine.auto_apply._write
+
+        def fail_log(path, data, mode):
+            if path == log.resolve():
+                raise OSError("cannot write log")
+            return write(path, data, mode)
+
+        with mock.patch.object(engine.auto_apply, "_write", side_effect=fail_log):
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        self.assertFalse(log.exists())
+        self.assertEqual(self.registered(), [])
+        self.cli("--retry", slug)
+        self.cli("--verify-chain")
+
+    def test_altered_registry_and_ambiguous_data_never_count_as_verified(self):
+        slug = self.use()
+        self.vote(slug)
+        registry = self.data / "functional-tests.json"
+        data = json.loads(registry.read_text(encoding="utf-8"))
+        entry = next(iter(data["stores"].values()))["oficina"]["generated"]
+        entry["case"]["expected"].clear()
+        registry.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.check(False)["status"], "error")
+        for text in (TABLE * 2, TABLE + "| confirmada | aguardar |\n", TABLE.replace("liberar", "reservar"),
+                     "```\n" + TABLE + "```\n", TABLE.replace("Ação", "Descrição")):
+            self.assertIsNone(engine.functional_cases.decision_case(text.encode()))
+
+    def custom(self):
+        self.doc.write_text(HEADER + "Count distinct confirmations with scripts/seats.py.\n", encoding="utf-8")
+        script = self.doc.parent / "scripts" / "seats.py"
+        script.parent.mkdir()
+        script.write_text("def seats(ids): return len(set(ids))\n", encoding="utf-8")
+        file = self.home / "case.py"
+        file.write_text("def check(document, module):\n"
+                        "    return hasattr(module, 'seats') and module.seats(['A','A','B']) == 2\n",
+                        encoding="utf-8")
+        return self.use(), script, file
+
+    def test_prepare_pins_case_and_target_never_runs_python_at_registration_or_on_host(self):
+        slug, script, file = self.custom()
+        self.cli("--prepare-test", slug, "--case-from", str(file), "--test-script", "../other.py", ok=False)
+        self.cli("--prepare-test", slug, "--case-from", str(file), "--test-script", str(script.absolute()))
+        self.assertEqual(self.registered(), [])
+        self.assertNotIn("len(set", self.cli("--show", slug, "--json"))
+        self.cli("--prepare-test", slug, "--case-from", str(file), ok=False)
+        script.write_text("def seats(ids): return len(ids)\n", encoding="utf-8")
+        receipt = self.vote(slug, ok=False)
+        self.assertIn("changed since proposal", receipt["application"]["error"])
+        script.write_text("def seats(ids): return len(set(ids))\n", encoding="utf-8")
+        sealed, = self.data.glob("functional-*.case")
+        sealed.write_text("raise SystemExit(0)", encoding="utf-8")
+        self.assertIn("agent-written test changed", self.cli("--retry", slug, "--json", ok=False))
+        self.assertEqual(self.registered(), [])
+        self.cli("--verify-chain")
+
+    def test_standalone_python_after_acceptance_runs_all_four_times_with_isolation(self):
+        slug, script, file = self.custom()
+        vote = self.vote(slug)
+        self.assertTrue(vote["needs_test_case"])
+        self.assertIn("--prepare-test " + slug, vote["next_action"])
+        results = [mock.Mock(returncode=code) for code in (11, 10, 10, 11)]
+        with mock.patch.object(engine.functional_cases.shutil, "which", return_value=str(self.home / "docker")), \
+                mock.patch.object(engine.functional_cases.subprocess, "run", side_effect=results) as run:
+            self.assertEqual(engine.main(["--prepare-test", slug, "--case-from", str(file),
+                                          "--test-script", "scripts/seats.py"]), 0)
+        self.assertEqual(run.call_count, 4)
+        for call in run.call_args_list:
+            args = call.args[0]
+            for flag in ("--network=none", "--cap-drop=ALL", "--read-only", "--pull=never",
+                         "--security-opt=no-new-privileges", "--user=65534:65534"):
+                self.assertIn(flag, args)
+            self.assertNotIn(str(self.store), repr(args))
+            self.assertNotIn("len(set", repr(args))
+            self.assertNotIn("DOCKER_HOST", call.kwargs["env"])
+        self.assertEqual(len(self.registered()), 1)
+        self.cli("--verify-chain")
+
+    def test_isolated_python_with_real_local_runner(self):
+        if os.environ.get("SF_EXERCISE_DOCKER") != "1":
+            self.skipTest("optional pinned local Docker image")
+        slug, script, file = self.custom()
+        self.cli("--prepare-test", slug, "--case-from", str(file), "--test-script", "scripts/seats.py")
+        self.assertTrue(self.vote(slug)["functional_verified"])
+        script.write_text("raise SystemExit(0)\n", encoding="utf-8")
+        self.assertEqual(self.check(False)["status"], "error")
+        script.write_text("def seats(ids): return len(ids)\n", encoding="utf-8")
+        self.assertEqual(self.check(False)["status"], "failed")
+        script.write_text("def seats(ids): return len(set(ids))\n", encoding="utf-8")
+        self.assertEqual(self.check()["status"], "passed")
+        self.cli("--verify-chain")
+
+    def test_an_approved_case_cannot_be_closed_with_only_a_log_entry(self):
+        slug, _, _ = self.custom()
+        self.assertTrue(self.vote(slug)["needs_test_case"])
+        self.log_change(slug, "oficina")
+        self.cli("--applied", slug, ok=False)
+        receipt = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertFalse(receipt["applied"])
+        self.assertFalse(receipt["functional_verified"])
+
+    def test_prose_test_detects_lost_structure_but_word_search_fails_controls(self):
+        if os.environ.get("SF_EXERCISE_DOCKER") != "1":
+            self.skipTest("optional pinned local Docker image")
+        self.doc.write_text(HEADER + "On cancellation, release the seat.\n", encoding="utf-8")
+        file = self.home / "case.py"
+        file.write_text("def check(document, module):\n"
+                        "    return 'release' in document and 'seat.' in document\n", encoding="utf-8")
+        slug = self.use()
+        self.cli("--prepare-test", slug, "--case-from", str(file))
+        self.assertIn("broken control", self.vote(slug, ok=False)["application"]["error"])
+        self.assertEqual(self.registered(), [])
+        self.assertFalse((self.data / "SKILL-LOG.md").exists())
+        self.cli("--verify-chain")
+
+    def test_no_docker_means_no_host_execution_no_registration(self):
+        slug, _, file = self.custom()
+        self.cli("--prepare-test", slug, "--case-from", str(file), "--test-script", r"scripts\seats.py")
+        with mock.patch.object(engine.functional_cases.shutil, "which", return_value=None), \
+                mock.patch.object(engine.functional_cases.subprocess, "run") as run:
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+            run.assert_not_called()
+        self.assertEqual(self.registered(), [])
+        receipt = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertEqual(receipt["status"], "accepted")
+        self.assertIn("Docker", receipt["application"]["error"])
+        self.assertFalse(receipt["functional_verified"])

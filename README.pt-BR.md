@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Veja como cada mudança ajuda seu projeto. Basta aprovar uma vez para o Skill-Forge aplicar a melhoria, executar os testes cadastrados, sincronizar suas ferramentas e mostrar os resultados.<br />
+  Falta um teste funcional? O Skill-Forge pode propor, verificar e cadastrar o teste com uma única aprovação. Você vê o que foi testado a cada atualização.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Basta aprovar uma vez.** O agente mostra como testou a mudança em uma cópia. Se você cadastrou um teste de estoque, o Skill-Forge o executa automaticamente na skill instalada. O comprovante mostra se o teste passou, falhou ou ficou sem execução. Mesmo sem teste cadastrado, o kit pode aplicar a melhoria, atualizar a busca e sincronizar suas ferramentas.
+**Você aprova uma vez. O Skill-Forge cuida do teste.** Se a skill ainda não tem um teste funcional, o kit pode propor um. Ao aprovar um caso preparado, você dá ao kit autorização para executá-lo, verificar se ele detecta erros e cadastrá-lo. A cada melhoria aprovada, o kit repete o teste na versão instalada e guarda o resultado. A skill pode continuar evoluindo mesmo sem um teste cadastrado.
 
 Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
 
@@ -125,9 +125,18 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
-#### Novidade da versão 2.7.0 · Veja quais testes realmente rodaram
+#### Aprove o teste uma vez e acompanhe o resultado de cada mudança
 
-Escolha um teste confiável do seu projeto e cadastre-o uma vez. Sempre que você aprovar uma edição preparada para aquela skill, o motor executa o teste na versão instalada. Você pode encerrar a conversa original e [consultar o comprovante depois](#o-que-acontece-quando-você-aprova). A skill pode continuar melhorando mesmo sem um teste cadastrado.
+Imagine que sua oficina reserve uma vaga quando uma encomenda é confirmada e a libere quando a encomenda é cancelada. **Se alguém inverter essas ações na próxima atualização, o teste deve perceber.**
+
+1. **O kit identifica a oportunidade.** Após três tarefas diferentes na mesma instalação, ele verifica se a skill tem um teste funcional. Se faltar, propõe um caso e explica por que vale a pena. Você não precisa apontar um erro nem usar o `/skill-end`.
+2. **Você decide.** O kit consegue preparar o caso a partir de uma tabela de decisão como a da oficina. Para regras em texto livre ou em um programa Python da skill, o agente prepara um teste específico com dados fictícios.
+3. **O kit testa o próprio teste.** Após o aceite, ele verifica o caso na versão instalada e em duas cópias com defeito. Na oficina, uma fica sem regras e a outra troca as ações de reservar e liberar. O teste precisa acertar o caso original e detectar os dois erros.
+4. **O kit cadastra e confere.** Ele guarda o teste fora da skill, executa a cópia cadastrada e [registra o resultado](#o-que-acontece-quando-você-aprova). A criação do teste preserva a skill. Se uma atualização futura falhar no teste, o kit tenta restaurar a versão anterior e indica o motivo.
+
+**No macOS, Windows e Linux**, o teste de tabela usa apenas Python 3.9 ou superior. Para rodar um teste escrito pelo agente, o kit usa [Docker local com uma imagem específica](docs/automatic-application.md#automatic-functional-tests). Sem esse ambiente, ou se o caso falhar, a aprovação continua salva e o cadastro fica pendente. O comprovante informa o que de fato rodou. Cada teste cobre o cenário escolhido.
+
+**Quer priorizar skills sensíveis?** Defina `SKILLFORGE_HIGH_IMPACT=deploy,invoice-import` no ambiente do agente para receber a proposta no primeiro uso confirmado. O motor conta chamadas e usos declarados. A leitura de uma skill só conta depois da avaliação da tarefa. Há uma vaga para sugestões automáticas de teste. Se estiver ocupada, o motor volta a verificar a outra skill no próximo uso ou avaliação. Ele respeita a decisão anterior para cada skill e mantém a fila de melhorias disponível.
 
 #### Decida em sequência, sem esperar pela aplicação
 
@@ -208,6 +217,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Manifestos duplos | `.claude-plugin/plugin.json`, `hooks.json` e `marketplace.json` | Plugin nativo do Claude Code e instalação direta por marketplace (`${CLAUDE_PLUGIN_ROOT}`) |
 | Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês, raiz das palavras e invalidação automática por impressão digital |
 | Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
+| Motor Python 3.9+ | `engine/functional_cases.py` | Testes de decisão e execução isolada de casos escritos pelo agente |
 | Motor Python 3.9+ | `engine/work_sources.py` | Consulta grafos e repositórios locais para identificar o que o projeto desenvolve |
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
@@ -229,6 +239,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Registro de uso | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Hook opcional | Plugin opcional no Hermes. Nos demais, declaração do agente |
 | Detecção de correções por hook | Sim | Sim | Não | Não |
 | Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras e lembrete opcional | Regras e lembrete opcional no Hermes |
+| Cadastro de teste funcional preparado | Ao aprovar | Ao aprovar | Ao aprovar | Ao aprovar |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
@@ -256,16 +267,22 @@ python3 engine/session_learning.py --receipt "<slug>"
 
 **3. Confira o comprovante.** O Skill-Forge verifica o histórico e mostra o resultado. Nos testes funcionais, `passed` indica que os testes cadastrados passaram na versão instalada. Se aparecer `not_configured`, a skill não tem teste cadastrado. O kit ainda confere os arquivos, atualiza a busca e verifica os atalhos. Use `--receipt "<slug>" --json` para ver os detalhes. O campo `applied` informa se a instalação foi concluída e `functional_verified` indica se os testes passaram.
 
-**Quer testar uma regra do seu projeto?** Antes de aprovar, revise e cadastre um teste em Python que fique fora da pasta de skills. Ele recebe como primeiro argumento o caminho do `SKILL.md` instalado. Substitua o caminho e o nome da skill abaixo ou [rode o teste de estoque](docs/automatic-application.md#a-small-rehearsal).
+**Quer conferir o teste agora?** Na pasta do kit, troque `orders` pelo nome da sua skill. O primeiro comando lista os testes. O segundo os executa sem abrir uma proposta nem alterar a decisão. Para conferir um cadastro automático, procure também os dois resultados `detected` em `application.controls` no comprovante.
+
+```bash
+python3 engine/session_learning.py --list-tests --skill orders
+python3 engine/session_learning.py --run-tests --skill orders --json
+```
+
+**Já tem um teste de confiança?** Você também pode cadastrar um arquivo Python que revisou, fora da pasta de skills. Esse teste roda com as suas permissões e recebe o caminho do `SKILL.md` instalado. Substitua o caminho e o nome da skill ou [experimente o exemplo de estoque](docs/automatic-application.md#a-small-rehearsal).
 
 ```bash
 python3 engine/session_learning.py --register-test "/absolute/path/to/check.py" --skill orders --test-name stock
-python3 engine/session_learning.py --list-tests --skill orders
 ```
 
 Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadastro, use `--unregister-test stock --skill orders`. O [guia](docs/automatic-application.md#read-the-receipt) explica os resultados e como consultá-los com `--show "<slug>" --json` e `--verify-chain` em comandos separados.
 
-**Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor funciona localmente e nunca executa código enviado na proposta.
+**Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor trata comandos da proposta como texto. Se o teste isolado cobrir um programa Python da skill, o kit executa a versão instalada dentro do Docker.
 
 **Se algo der errado**, o Skill-Forge faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior e preserva sua aprovação. Consulte o motivo em `--pending`. Depois de resolvê-lo, o agente pode usar `--retry "<slug>"` para a mesma edição, sem novo voto. Se a edição mudar, você recebe uma nova proposta.
 
@@ -309,7 +326,7 @@ As notas de agente gravadas com `--observe` não são texto de pedido e ficam. U
 
 O motor Python roda sem internet e não inclui uma API de modelo. A telemetria, as propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina. Um teste falha se algum arquivo do motor importar um módulo de rede.
 
-Os testes cadastrados rodam com as permissões da sua conta. Escolha testes confiáveis que usem dados de exemplo. O comprovante omite o que eles escrevem no terminal.
+Os testes Python que você cadastra manualmente rodam com as permissões da sua conta. Cadastre apenas código em que confia. Os testes escritos pelo agente rodam em um ambiente Docker local, sem rede nem pastas compartilhadas. O comprovante omite o que eles escrevem no terminal.
 
 Seu ambiente controla quais modelos recebem as consultas e onde eles rodam. Mantenha o resultado de `--work-context` em ambiente privado. Envie ao revisor apenas a proposta com os fatos verificados e suas referências. Exclua nomes, caminhos privados, segredos, mensagens e transcrições. Mantenha arquivos privados fora das pastas que o robô de equipe pode ler.
 
@@ -338,6 +355,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
 | `SKILLFORGE_STORE` | Acervo salvo pela instalação, depois `$SKILLFORGE_DATA/skills` com skills ou `<root>/skills` | Define o acervo da sessão. A opção explícita `--store` tem prioridade. A instalação universal salva a seleção em `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
+| `SKILLFORGE_HIGH_IMPACT` | não definida | Nomes das skills sensíveis, separados por vírgulas, para propor um teste após uma tarefa confirmada |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |
@@ -371,7 +389,9 @@ python3 tools/mutants.py      # planta defeitos conhecidos numa cópia; todos pr
 python3 tools/bench.py        # mede as velocidades que a documentação publica (veja docs/claims.md)
 ```
 
-As mesmas verificações, mais a checagem de tipos e os testes do robô, rodam no GitHub em todo pull request e a cada push na `main` (`.github/workflows/ci.yml`), com Python 3.9 e 3.13 no Linux, Python 3.13 no Windows para o motor e Node 22, e a `main` só aceita merge com os cinco trabalhos verdes. O robô precisa de Node 22.13 ou mais novo, como o `@grok/agent-sdk`. A rodada de mutantes precisa antes de `npm ci --ignore-scripts` em `steward-bot/`. O CI não mede tempo; depois de mudar o motor, rode `python3 tools/bench.py --write` e faça commit do `docs/claims.md`, senão `tests/test_claims.py` falha.
+O [GitHub Actions](.github/workflows/ci.yml) verifica cada pull request e cada push na `main`. A bateria de Python roda no Linux com 3.9 e 3.13 e no Windows com 3.13. O Linux também verifica a execução isolada no Docker. No macOS, a verificação cobre a janela de decisão, o trabalho em segundo plano e o ciclo de testes funcionais. O robô opcional de equipe usa Node 22.13 ou superior.
+
+Antes dos testes de mutação, rode `npm ci --ignore-scripts` em `steward-bot/`. Depois de alterar o motor, rode `python3 tools/bench.py --write` e inclua `docs/claims.md` no commit. O CI confere as medições salvas.
 
 ## Fase 2 — Robô de Equipe (`steward-bot/`, `@grok/agent-sdk`)
 

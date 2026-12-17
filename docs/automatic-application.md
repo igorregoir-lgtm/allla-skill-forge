@@ -1,6 +1,6 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. In Skill-Forge 2.7.0, the engine can also run your own tests on the installed version before it records success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.8.0 can also suggest a functional test, check that it catches mistakes and register it with one approval. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
 
@@ -29,6 +29,66 @@ The agent can include a short, non-sensitive example and the observed result wit
 On approval the engine checks the exact candidate and the files read back from disk. Repeat `--must-contain` and `--must-not-contain` to check required wording and catch obsolete instructions left in `SKILL.md`. Checks use case-sensitive literal text, without interpreting shell commands or regular expressions. A failed check leaves the acceptance on record and the work open. To use the optional independent reviewer, supply the same files, test report and conditions to both `--review-packet` and `--propose`.
 
 **Short form for an existing skill.** A new improvement with `--text` or `--text-from` alone now previews that exact paragraph for addition to the skill. If you are upgrading an integration that sends explanations, use `--instruction` for the separate paragraph or `--suggestion-only` for an idea. Stored proposals from previous versions keep their original meaning. The engine never turns a saved explanation into an edit at decision time.
+
+## Automatic functional tests
+
+A confirmed use can create a separate test suggestion after three distinct tasks in one store, or after one for a skill named in `SKILLFORGE_HIGH_IMPACT`. An invocation or explicit `--use` counts immediately. A file read needs an assessment. There is one open automatic test suggestion at a time. Other skills can qualify again when used or assessed. Declining a test leaves the skill unchanged. A missing test never blocks ordinary improvements.
+
+A test proposal authorizes a new **test**, with no edits to the skill. The kit binds it to the installation and the version you reviewed. Use `--show SLUG` to see its purpose and `--receipt SLUG --json` to check the outcome. As with an edit, a named approval in chat or the review window is enough for a prepared case. Approval of an older suggestion that offered only a review keeps its original meaning.
+
+### Decision tables with Python alone
+
+The kit recognizes one two-column Markdown decision table with distinct inputs and at least two different results. Use headers such as Status and Action, Input and Output, or Estado and Ação. For example, a workshop can use this rule.
+
+| Status | Action |
+| --- | --- |
+| confirmed | reserve |
+| canceled | release |
+
+On approval the engine builds a regression test for the existing input and action pairs. It checks the installed table, an empty copy and a copy where two actions have traded places. It keeps fingerprints of the pairs outside the skill. Rows may move or be added. Changing an existing outcome, removing its input or duplicating a key fails the check. This test protects the written mapping. It cannot tell whether a business policy was correct at the outset or whether a model will follow it in every conversation.
+
+### An agent-written case for prose or a Python module
+
+The engine requests a separate Python case when it cannot identify a decision table. The working agent needs the project rules, access to the engine and permission to write a case outside the skills store. It can prepare the case before showing the proposal without running it. If approval came first, the same preparation command starts the checks immediately. A terminal with no active agent cannot write a missing case. `needs_test_case` on the receipt means the work remains open.
+
+**Set up isolation once** for this option. Use a local Docker engine running Linux containers on macOS, Windows or Linux, with the normal local socket or Windows named pipe. The engine does not download images, use remote Docker contexts or fall back to running the generated file directly on your computer. Install the exact Python image below on the machine that will run the tests.
+
+```bash
+docker pull python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+```
+
+The agent writes a UTF-8 file up to 64 KiB defining `check(document, module)`. It returns the boolean `True` only for the expected outcome and `False` for missing or incorrect behavior. An assertion failure inside the check also signals an incorrect outcome. Errors in the runner do not count as detecting a fault. Use small synthetic cases. Never copy a proposal’s commands, private records or credentials.
+
+For a written skill, `document` contains its instructions and `module` is `None`. Compare a simulated result derived from the instructions with an independent expected answer. The two controls use an empty document and a flattened vocabulary that loses order and repetition. For a standalone bundled Python file, pass `--test-script scripts/name.py`. Its top-level code runs only in the isolated runner. The two controls replace the inputs with empty files and then replace the module with functions that return no result. The module should require only the standard library and expose callable functions without mandatory startup actions.
+
+For example, if `scripts/seats.py` counts unique confirmations, an agent can write the following `case.py` outside the store.
+
+```python
+def check(document, module):
+    seats = getattr(module, "seats", None)
+    if not callable(seats):
+        return False
+    return seats(["A", "A", "B"]) == 2 and seats([]) == 0 and seats(["A", "B"]) == 2
+```
+
+The agent uses the full pending or accepted test ID for this command. Omit `--test-script` for a document.
+
+```bash
+python3 engine/session_learning.py --prepare-test SLUG --case-from case.py --test-script scripts/seats.py
+```
+
+The kit seals a copy outside the store and checks its fingerprint each time. Only the test, the installed document and the selected script go into each disposable container. The container has no network, host mounts or administrator privileges. Its filesystem is read-only except for temporary storage. Time, memory and processes are limited. An unavailable image, a changed file or an inconclusive control leaves the test unregistered. Resolve the reported cause, then use `--retry SLUG` for the same prepared case. No second approval is needed.
+
+### Verify registration
+
+The engine registers the case only after a pass on the original and detection of both faults. It then reruns the registered test before recording success. Check `applied`, `functional_verified` and both `application.controls` entries on the receipt. The receipt describes the installation at that time. To check the current version, use the following commands.
+
+```bash
+python3 engine/session_learning.py --list-tests --skill orders
+python3 engine/session_learning.py --run-tests --skill orders --json
+```
+
+A rerun exits successfully only if at least one registered test ran and all passed. It neither votes nor changes the recorded receipt. Later approved edits automatically run the registered checks. The generated registration is called `generated`. You can remove it with `--unregister-test generated --skill orders`. For tests you write and review yourself, the manual workflow below remains available.
 
 ## Register a trusted project test
 
