@@ -34,6 +34,6 @@ python3 "$SF_ROOT/engine/session_learning.py" --propose --task "<task-id>" --kin
 
 4. **For changes outside automatic application**, follow `skill-creator`.
    - Back up removed or merged skills first and update every live caller.
-   - For a change the engine has not logged, append one entry to `~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`. Include the proposal slug for `--applied`. In a shared git repository, stage only your own appended lines via `python3 "<kit-root>/engine/separar.py" --append --prepare <repo> <relpath> <lines_file>` and commit without pathspecs.
+   - For a change the engine has not logged, append one entry to `$SKILLFORGE_LOG`, or to `SKILL-LOG.md` in the Skill-Forge data folder (`~/.skillforge` by default). Include the proposal slug for `--applied`. In a shared git repository, stage only your own appended lines via `python3 "<kit-root>/engine/separar.py" --append --prepare <repo> <relpath> <lines_file>` and commit without pathspecs.
    - Run `skills_doctor.py` (`0` errors), `skill_match.py --rebuild`, and `skills_link.py --check` (`0` collisions). Then record the updated skill verdict with `stocktake.py save-results --mode quick` and confirm `stocktake.py quick-diff` returns `[]`.
 5. **Respect Progressive Disclosure.** Keep `SKILL.md` focused and under 450 lines. Move heavy templates, catalogs, and empirical rationales into linked `references/` files.

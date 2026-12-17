@@ -13,7 +13,7 @@ Keeps a skill library lean and accurate through incremental sub-second audits (`
 1. **Detect changed skills** against the cached baseline:
 
 ```bash
-SF_ROOT="${SKILLFORGE_ROOT:-${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT:-$(cat ~/.skillforge/root 2>/dev/null || pwd)}}}"
+SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)}}}"
 python3 "$SF_ROOT/engine/stocktake.py" quick-diff
 ```
 

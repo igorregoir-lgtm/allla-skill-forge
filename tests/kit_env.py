@@ -29,6 +29,11 @@ def _find_bash() -> str:
 
 BASH = _find_bash()
 
+# Settings of the machine that runs the suite. SKILLFORGE_LOG would point the engine at the owner's
+# real SKILL-LOG.md, and git exports GIT_DIR to the hooks it runs, which would send every
+# `git init` of a test to the real repository. None of them reaches a test.
+MACHINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_", "GIT_")
+
 
 class KitEnvCase(unittest.TestCase):
     """Runs every engine script against a throwaway HOME and data directory."""
@@ -42,7 +47,7 @@ class KitEnvCase(unittest.TestCase):
         self.data.mkdir()
         for rel in (".claude", ".codex", ".grok", ".gemini/config", ".hermes/skills"):
             (self.home / rel).mkdir(parents=True, exist_ok=True)
-        self.env = dict(os.environ)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(MACHINE_PREFIXES)}
         self.env["HOME"] = str(self.home)
         # Python reads the home folder from USERPROFILE on Windows and ignores HOME there.
         self.env["USERPROFILE"] = str(self.home)
@@ -51,8 +56,9 @@ class KitEnvCase(unittest.TestCase):
         self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")
         self.env["PLUGIN_ROOT"] = str(KIT_ROOT)
         self.env["PLUGIN_DATA"] = str(self.data)
-        self.env.pop("SKILLFORGE_STATE", None)
-        self.env.pop("SKILLFORGE_RESULTS", None)
+        # git reads its user settings from HOME, which is the throwaway one, or from XDG_CONFIG_HOME.
+        self.env.pop("XDG_CONFIG_HOME", None)
+        self.env["GIT_CONFIG_NOSYSTEM"] = "1"
 
     def run_py(self, script: str, *args: str, stdin_text: str = "",
                cwd: Optional[Path] = None) -> subprocess.CompletedProcess:

@@ -72,11 +72,22 @@ class AtomicWrite(unittest.TestCase):
 
     def test_the_bytes_reach_the_disk_before_the_rename(self):
         target = self.dir / "out.json"
-        calls = []
-        real_fsync = os.fsync
-        with mock.patch.object(kit_io.os, "fsync", side_effect=lambda fd: (calls.append(fd), real_fsync(fd))):
+        order = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            order.append("fsync")
+            return real_fsync(fd)
+
+        def replace(src, dst):
+            order.append("replace")
+            return real_replace(src, dst)
+
+        with mock.patch.object(kit_io.os, "fsync", side_effect=fsync), \
+                mock.patch.object(kit_io.os, "replace", side_effect=replace):
             kit_io.atomic_write_text(target, "durable\n")
-        self.assertEqual(len(calls), 1)
+        # One fsync is not enough: after the rename it no longer protects the reader from half a file.
+        self.assertEqual(order, ["fsync", "replace"])
 
 
 class LockCoverage(unittest.TestCase):

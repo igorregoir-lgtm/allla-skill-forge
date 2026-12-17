@@ -14,12 +14,13 @@ text, the mutant reports NOT APPLIED and the run fails: update the mutant, never
 quietly.
 
 Exit codes follow engine/exitcodes.py: 0 every mutant killed; 2 a mutant survived (the
-suite missed a broken promise); 1 the run could not decide (red baseline, a mutant that did
-not apply, bot mutants without steward-bot/node_modules).
+suite missed a broken promise), whatever else happened; 1 the run could not decide (red
+baseline, a mutant that did not apply, bot mutants without steward-bot/node_modules).
 """
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -598,6 +599,44 @@ MUTANTS: List[Mutant] = [
     Mutant("BG3", "a failed check blocks the next edit", "engine/session_learning.py",
            "            result = code or result", "            if code: return code",
            ["test_sequential_review.Sequence.test_failure_does_not_stop_next_or_auto_retry"]),
+    # Missing or unreadable inputs that used to answer as if they were empty (audit of 2026-12-16).
+    Mutant("Q1", "a setting of the machine reaches the tests", "tests/kit_env.py",
+           "self.env = {k: v for k, v in os.environ.items() if not k.startswith(MACHINE_PREFIXES)}",
+           "self.env = dict(os.environ)",
+           ["test_isolation"]),
+    Mutant("Q2", "a missing store is scanned as an empty one", "engine/stocktake.py",
+           "    if store.is_dir():\n        return store\n", "    if True:\n        return store\n",
+           ["test_exit_codes.StocktakeExitCodes"]),
+    Mutant("Q3", "verdicts that cannot be read are replaced", "engine/stocktake.py",
+           '        raise _UnreadableResults("%s cannot be read (%s)" % (res_p, exc.__class__.__name__))',
+           "        return {}",
+           ["test_exit_codes.StocktakeExitCodes"]),
+    Mutant("Q4", "no usage record prints as zero uses", "engine/stocktake.py",
+           '    if not paths.telemetry_files("skills-used.jsonl"):', "    if False:",
+           ["test_exit_codes.StocktakeExitCodes"]),
+    Mutant("Q5", "a schedule that is not loaded cannot be removed", "engine/steward_macos.py",
+           '    if action == "bootout" and not _loaded(domain):', "    if False:",
+           ["test_local_steward.MacSchedule"]),
+    Mutant("Q6", "a job that stays loaded counts as unloaded", "engine/steward_macos.py",
+           "    return probe.returncode == 0", "    return False",
+           ["test_local_steward.MacSchedule"]),
+    Mutant("Q7", "a schedule file that cannot be read ends in a traceback", "engine/steward_macos.py",
+           "        except Exception as exc:  # plistlib raises", "        except ZeroDivisionError as exc:  # plistlib raises",
+           ["test_local_steward.MacSchedule"]),
+    Mutant("Q8", "a link the system refused is not reported", "engine/skills_link.py",
+           "    if refused:\n", "    if False:\n",
+           ["test_exit_codes.LinkFailureExitCodes"]),
+    Mutant("Q9", "a pull request is opened from a GitHub session", "steward-bot/bot/tools/open_stocktake_pr.ts",
+           '    refuseInGitHubSession("open_stocktake_pr", ctx.session.continuationKey);\n', "",
+           [BOT]),
+    Mutant("Q10", "a skill looks for the kit only under the home folder", "skills/skill-match/SKILL.md",
+           '$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root" 2>/dev/null || pwd)',
+           "$(cat ~/.skillforge/root 2>/dev/null || pwd)",
+           ["test_parity.KitRootSnippet"]),
+    Mutant("Q11", "the file is renamed before its bytes reach the disk", "engine/kit_io.py",
+           "            os.fsync(fh.fileno())\n        os.replace(tmp_name, target)",
+           "        os.replace(tmp_name, target)\n        with open(target, \"rb\") as late:\n            os.fsync(late.fileno())",
+           ["test_single_source.AtomicWrite"]),
     # Security floors held by `overrides` in the bot's package.json.
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",
@@ -622,7 +661,10 @@ def _copy_kit(dest: Path) -> None:
 def _passes(kit: Path, tests: Sequence[str]) -> bool:
     py = [t for t in tests if t != BOT]
     if py:
+        # No bytecode: a mutant and the text it replaced can have the same size and the same second
+        # of modification, and Python would then run the cached copy of the other one.
         r = subprocess.run([sys.executable, "-m", "unittest", "-q"] + py, cwd=str(kit / "tests"),
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
                            capture_output=True, text=True, check=False)
         if r.returncode != 0:
             return False
@@ -681,9 +723,9 @@ def main(argv: List[str] = None) -> int:
             print("%-12s %-3s %s" % ("SURVIVED" if alive else "killed", m.id, m.breaks))
         print("killed %d of %d; survived: %s; not applied: %s" % (
             len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
-    if not_applied:
-        return 1
-    return 2 if survived else 0
+    if survived:
+        return 2
+    return 1 if not_applied else 0
 
 
 if __name__ == "__main__":

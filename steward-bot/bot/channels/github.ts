@@ -45,6 +45,7 @@ export default githubChannel({
   // `agent-sdk serve --cursor-events` or --cursor-events-repo on `deploy`.
   // `checks: true` opts the Cursor Account token up to `contents-write` so
   // human-approved `open_stocktake_pr` calls can create branches and commits.
+  // Those calls come from the weekly Slack thread: the tool refuses a session opened from GitHub.
   cursorAccount: true,
   checks: true,
   onPullRequest: async (ctx, pr) => {

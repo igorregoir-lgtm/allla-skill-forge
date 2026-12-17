@@ -559,7 +559,7 @@ class SepararGuards(KitEnvCase):
         self.git("commit", "-q", "-m", "init")
 
     def git(self, *args: str) -> str:
-        return subprocess.check_output(["git", "-C", str(self.repo)] + list(args), text=True)
+        return subprocess.check_output(["git", "-C", str(self.repo)] + list(args), env=self.env, text=True)
 
     def stage(self, line: str) -> subprocess.CompletedProcess:
         lines_file = Path(self.tmp.name) / "mine.txt"
@@ -583,7 +583,7 @@ class SepararGuards(KitEnvCase):
         self.log.write_bytes(b"# Log\r\n| base |\r\n| other-session |\r\n| mine |\r\n")
         res = self.stage("| mine |")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        staged = subprocess.check_output(["git", "-C", str(self.repo), "show", ":SKILL-LOG.md"])
+        staged = subprocess.check_output(["git", "-C", str(self.repo), "show", ":SKILL-LOG.md"], env=self.env)
         self.assertEqual(staged, b"# Log\n| base |\n| mine |\n", "the blob keeps the LF the repository stores")
 
     def test_committed_line_that_was_removed_is_still_refused(self):
