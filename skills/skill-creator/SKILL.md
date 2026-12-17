@@ -35,7 +35,7 @@ python3 "$SF_ROOT/engine/session_learning.py" --show "<slug>" --json
    - Start with valid YAML frontmatter containing `name` (exact directory match) and a clear third-person `description` (`>= 40` chars) stating *what* it does and *when* to trigger.
    - Keep `SKILL.md` under 450 lines. Move heavy templates, catalogs, and benchmarks into linked `references/` files.
    - Test a concrete case even if the edit already exists. If the test fails, report the failure and leave the application open.
-3. **Record the change once.** Add one dated row to `SKILL-LOG.md` (`~/.skillforge/SKILL-LOG.md` or `$SKILLFORGE_LOG`) with the change, test result and full proposal slug when applicable. Reuse a matching row on resumption. If the log is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs.
+3. **Record the change once.** Add one dated row to `SKILL-LOG.md` (`$SKILLFORGE_LOG`, or `SKILL-LOG.md` in the Skill-Forge data folder, `~/.skillforge` by default) with the change, test result and full proposal slug when applicable. Reuse a matching row on resumption. If the log is tracked in a shared git repository with concurrent sessions, stage only your own appended lines and commit without pathspecs.
 
 ```bash
 python3 "$SF_ROOT/engine/separar.py" --append --prepare "<repo>" "<relpath/to/SKILL-LOG.md>" "<my_lines.txt>"

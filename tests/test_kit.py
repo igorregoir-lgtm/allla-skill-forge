@@ -69,7 +69,7 @@ class SkillForgeKitTests(KitEnvCase):
         ]
         skip_dirs = {
             ".git", "node_modules", ".agent-sdk", ".agent-serve", ".state",
-            "memory", "dist", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv",
+            "memory", "dist", "__pycache__", ".ruff_cache", ".pytest_cache", ".venv", ".defeitos",
         }
         checked = 0
         for p in KIT_ROOT.rglob("*"):
@@ -332,17 +332,17 @@ class SkillForgeKitTests(KitEnvCase):
     def test_separar_append_stages_only_own_lines_and_preserves_crlf(self):
         repo = Path(self.tmp.name) / "repo"
         repo.mkdir()
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], env=self.env, check=True)
         # The blob itself holds CRLF here; Git for Windows converts by default (core.autocrlf=true),
         # which test_defect_guards.SepararGuards covers.
-        subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "core.autocrlf", "false"], env=self.env, check=True)
         log = repo / "SKILL-LOG.md"
         log.write_bytes(b"# Log\r\n| base |\r\n")
-        subprocess.run(["git", "-C", str(repo), "add", "SKILL-LOG.md"], check=True)
-        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "SKILL-LOG.md"], env=self.env, check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], env=self.env, check=True)
 
         # Simulate concurrent session + our session appending to CRLF SKILL-LOG.md
         log.write_bytes(b"# Log\r\n| base |\r\n| other-session-line |\r\n| my-session-line |\r\n")
@@ -351,10 +351,10 @@ class SkillForgeKitTests(KitEnvCase):
 
         prep = self.run_py("separar.py", "--append", "--prepare", str(repo), "SKILL-LOG.md", str(mine))
         self.assertEqual(prep.returncode, 0, prep.stdout + prep.stderr)
-        staged_blob = subprocess.check_output(["git", "-C", str(repo), "show", ":SKILL-LOG.md"])
+        staged_blob = subprocess.check_output(["git", "-C", str(repo), "show", ":SKILL-LOG.md"], env=self.env)
         self.assertEqual(staged_blob, b"# Log\r\n| base |\r\n| my-session-line |\r\n")
-        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "mine only"], check=True)
-        wt_diff = subprocess.check_output(["git", "-C", str(repo), "diff", "SKILL-LOG.md"], text=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "mine only"], env=self.env, check=True)
+        wt_diff = subprocess.check_output(["git", "-C", str(repo), "diff", "SKILL-LOG.md"], env=self.env, text=True)
         self.assertIn("+| other-session-line |", wt_diff)
 
         # Modifying a line before HEAD EOF must be rejected cleanly

@@ -6,6 +6,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -232,6 +233,66 @@ class Weekly(KitEnvCase):
             mac.configure(plist, self.store, "en", True)
             self.assertFalse(plist.exists())
         self.assertTrue(path.exists())
+
+
+
+class MacSchedule(unittest.TestCase):
+    """Removing or replacing the schedule works from any state launchd can be in, and a file the
+    kit cannot read is left alone."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="skill-forge-mac-")
+        self.addCleanup(self.tmp.cleanup)
+        self.plist = Path(self.tmp.name) / "agent.plist"
+        self.store = Path(self.tmp.name) / "skills"
+        with patch.object(mac, "launch"):
+            mac.configure(self.plist, self.store, "en", False)
+        self.installed = self.plist.read_bytes()
+
+    def launchctl(self, codes):
+        """Stands in for /bin/launchctl: `codes` maps a subcommand to its exit code."""
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv[1])
+            code = codes.get(argv[1], 0)
+            if code and kwargs.get("check"):
+                raise subprocess.CalledProcessError(code, argv)
+            return subprocess.CompletedProcess(argv, code)
+
+        user = patch.object(mac.os, "getuid", return_value=501, create=True)
+        user.start()
+        self.addCleanup(user.stop)
+        runner = patch.object(mac.subprocess, "run", side_effect=run)
+        runner.start()
+        self.addCleanup(runner.stop)
+        return calls
+
+    def test_a_schedule_that_is_not_loaded_can_still_be_removed(self):
+        # `launchctl bootout` exits 5 for a job that is not loaded: the state it was asked for.
+        calls = self.launchctl({"bootout": 5, "print": 113})
+        mac.configure(self.plist, self.store, "en", True)
+        self.assertFalse(self.plist.exists())
+        self.assertEqual(calls, ["bootout", "print"])
+
+    def test_a_job_that_stays_loaded_after_a_failed_bootout_stops_the_change(self):
+        self.launchctl({"bootout": 5, "print": 0})
+        for remove in (True, False):
+            with self.subTest(remove=remove), self.assertRaises(subprocess.CalledProcessError):
+                mac.configure(self.plist, self.store, "pt-BR", remove)
+            self.assertEqual(self.plist.read_bytes(), self.installed)
+
+    def test_a_schedule_file_that_cannot_be_read_is_refused_and_left_untouched(self):
+        truncated = self.installed[: len(self.installed) // 2]
+        binary = plistlib.dumps(plistlib.loads(self.installed), fmt=plistlib.FMT_BINARY)
+        for damaged in (truncated, plistlib.dumps([mac.LABEL]), binary):
+            self.plist.write_bytes(damaged)
+            with patch.object(mac, "launch") as call:
+                for remove in (True, False):
+                    with self.subTest(remove=remove), self.assertRaisesRegex(ValueError, "cannot be read"):
+                        mac.configure(self.plist, self.store, "en", remove)
+                call.assert_not_called()
+            self.assertEqual(self.plist.read_bytes(), damaged)
 
 
 if __name__ == "__main__":

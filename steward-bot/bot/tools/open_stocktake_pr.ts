@@ -2,7 +2,7 @@ import { prompt } from "@grok/agent-sdk";
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { isoWeekKey } from "../lib/engine.js";
-import { assertConfiguredRepo } from "../lib/policy.js";
+import { assertConfiguredRepo, refuseInGitHubSession } from "../lib/policy.js";
 
 function httpStatus(err: unknown): number | undefined {
   if (typeof err === "object" && err !== null && "status" in err) {
@@ -108,6 +108,9 @@ export default defineTool({
     { owner, repo, baseBranch, weekKey, title, body, reportMarkdown, force },
     ctx,
   ) {
+    // The diff and the comments of a GitHub session are written by strangers: nothing there may
+    // lead to a write in the repository.
+    refuseInGitHubSession("open_stocktake_pr", ctx.session.continuationKey);
     const week = weekKey ?? isoWeekKey();
     const branch = `skill-forge/stocktake-${week}`;
     const reportPath = `docs/stocktake-reports/${week}.md`;

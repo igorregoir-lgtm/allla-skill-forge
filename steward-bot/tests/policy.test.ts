@@ -194,6 +194,24 @@ test("the digest refuses a missing channel, a bad thread and every GitHub sessio
   }
 });
 
+test("a consolidation pull request is never opened from a GitHub session", async () => {
+  // The diff and the comments there are written by strangers, and this tool writes to the repository.
+  const { octokit, calls } = fakeOctokit({});
+  const restore = withEnv({ SKILLFORGE_GITHUB_REPO: "acme/skills" });
+  try {
+    for (const continuationKey of GITHUB_KEYS) {
+      await assert.rejects(
+        async () => runTool(openStocktakePr, prInput, fakeContext({ octokit, continuationKey }).ctx),
+        /GitHub session/,
+        continuationKey,
+      );
+    }
+    assert.deepEqual(calls, []);
+  } finally {
+    restore();
+  }
+});
+
 test("the team's private data stays out of GitHub sessions", async () => {
   // Proposals, names and usage counts could otherwise end up in a public review.
   for (const tool of [listPendingProposals, runStocktakeAudit]) {

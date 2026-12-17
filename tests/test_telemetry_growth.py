@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from kit_env import KIT_ROOT, KitEnvCase
+from kit_env import KIT_ROOT, MACHINE_PREFIXES, KitEnvCase
 
 sys.path.insert(0, str(KIT_ROOT / "engine"))
 import paths  # noqa: E402
@@ -27,7 +27,11 @@ class InProcess(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name) / "state"
         self.state.mkdir()
-        patcher = mock.patch.dict(os.environ, {"SKILLFORGE_STATE": str(self.state)})
+        # Nothing of the machine, and a data folder of its own: a prompt rebuilds the router index
+        # there, which used to land in the real ~/.skillforge.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(MACHINE_PREFIXES)}
+        env.update(SKILLFORGE_STATE=str(self.state), SKILLFORGE_DATA=str(Path(tmp.name) / "data"))
+        patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
 

@@ -17,7 +17,7 @@ import kit_io  # noqa: E402
 import paths  # noqa: E402
 import skill_match  # noqa: E402
 import usage  # noqa: E402
-from exitcodes import EXIT_REFUSED  # noqa: E402
+from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 # The only verdicts save-results stores. A missing or unknown one is refused, never read as "Keep".
 PLAIN_VERDICTS = ("Keep", "Improve", "Update", "Retire")
@@ -95,14 +95,39 @@ def _usage_counts() -> Dict[str, Dict[str, int]]:
     }
 
 
+class _UnreadableResults(Exception):
+    """The saved verdicts exist but cannot be read. That is not the same as having none."""
+
+
 def _load_results_dict(res_p: Path) -> Dict[str, Any]:
-    if not res_p.is_file():
+    """The saved verdicts, or {} when none were saved yet."""
+    if not res_p.exists():
         return {}
     try:
-        parsed = json.loads(res_p.read_text(encoding="utf-8"))
-        return parsed if isinstance(parsed, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        text = res_p.read_text(encoding="utf-8-sig")
+        # An empty file holds no verdict, so there is nothing to protect.
+        parsed = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as exc:
+        raise _UnreadableResults("%s cannot be read (%s)" % (res_p, exc.__class__.__name__))
+    if not isinstance(parsed, dict):
+        raise _UnreadableResults("%s cannot be read (it does not hold the saved verdicts)" % res_p)
+    return parsed
+
+
+def _unreadable(command: str, exc: _UnreadableResults) -> int:
+    print("%s: %s. Nothing was changed: restore the file or move it aside, then run again."
+          % (command, exc), file=sys.stderr)
+    return EXIT_ERROR
+
+
+def _store(args: argparse.Namespace) -> Optional[Path]:
+    """The store to inspect, or None, after saying so, when it is not there. A store that is
+    missing was not read: answering as if it were empty would close every saved verdict."""
+    store = paths.store_dir(args.store)
+    if store.is_dir():
+        return store
+    print("stocktake: store not found: %s" % store, file=sys.stderr)
+    return None
 
 
 def scan_store(store: Path, with_hash: bool = False) -> List[Dict[str, Any]]:
@@ -145,7 +170,14 @@ def _index_inventory(items: List[Dict[str, Any]]) -> Optional[Dict[str, Dict[str
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    inv = scan_store(paths.store_dir(args.store), with_hash=args.with_hash)
+    store = _store(args)
+    if store is None:
+        return EXIT_ERROR
+    inv = scan_store(store, with_hash=args.with_hash)
+    if not paths.telemetry_files("skills-used.jsonl"):
+        # Zero uses and no record of any use print the same number.
+        print("stocktake: no usage records were found, so the 7d and 30d counts are unknown, not zero",
+              file=sys.stderr)
     if args.as_json:
         print(json.dumps(inv, ensure_ascii=False, indent=2))
         return 0
@@ -156,11 +188,17 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_quick_diff(args: argparse.Namespace) -> int:
-    inv = _index_inventory(scan_store(paths.store_dir(args.store)))
+    store = _store(args)
+    if store is None:
+        return EXIT_ERROR
+    inv = _index_inventory(scan_store(store))
     if inv is None:
         return 1
     res_p = paths.results_path(args.results)
-    prev = _load_results_dict(res_p)
+    try:
+        prev = _load_results_dict(res_p)
+    except _UnreadableResults as exc:
+        return _unreadable("quick-diff", exc)
     prev_raw = prev.get("skills")
     prev_skills = prev_raw if isinstance(prev_raw, dict) else {}
     changed: List[str] = []
@@ -260,13 +298,19 @@ def cmd_save_results(args: argparse.Namespace) -> int:
     if not isinstance(incoming, dict):
         return _refuse(["expected a JSON object keyed by skill name, or a list of entries"])
 
-    inv = _index_inventory(scan_store(paths.store_dir(args.store)))
+    store = _store(args)
+    if store is None:
+        return EXIT_ERROR
+    inv = _index_inventory(scan_store(store))
     if inv is None:
         return 1
     res_p = paths.results_path(args.results)
 
     with _results_lock(res_p):
-        prev = _load_results_dict(res_p)
+        try:
+            prev = _load_results_dict(res_p)
+        except _UnreadableResults as exc:
+            return _unreadable("save-results", exc)
         prev_raw = prev.get("skills")
         prev_skills: Dict[str, Any] = dict(prev_raw) if isinstance(prev_raw, dict) else {}
         removed = set(prev_skills) - set(inv)
