@@ -6,6 +6,10 @@ hash = SHA-256 of the canonical JSON of {v, seq, prev_hash, body}; the first pre
 The anchor file next to the ledger holds the record count and the last hash: the chain protects the
 middle of the file, the anchor is what notices a tail that was cut off.
 
+An append writes its line and then its anchor. One that stops between the two leaves the anchor
+exactly one sound record behind, the only disagreement that is not damage: reanchor() and the next
+append() close it. Any other one is reported by verify() and never covered.
+
 Declared level: tamper-evident against accidents, truncation and careless edits. Whoever controls the
 directory can rewrite the ledger and its anchor together; this module does not resist that.
 """
@@ -198,38 +202,71 @@ def _is_anchored_tail(line: str, anchor: Dict[str, Any]) -> bool:
     return rec is not None and rec["hash"] == anchor["head_hash"]
 
 
-def _tail_state(ledger: Path) -> Tuple[int, str]:
-    """The count and last hash a new record must extend. Raises LedgerError when the tail and the
-    anchor disagree, so a cut or edited tail is never covered over by a new record."""
+def _tail_state(ledger: Path) -> Tuple[int, str, bool]:
+    """The count and last hash a new record must extend, and whether the anchor is one record
+    behind them. Reads only. Raises LedgerError when the tail and the anchor disagree in any other
+    way, so a cut or edited tail is never covered over by a new record or a new anchor."""
     anchor = _load_anchor(ledger)
     last = _last_line(ledger) if ledger.exists() else None
     if last is None:
         if anchor is None or anchor["count"] == 0:
-            return 0, GENESIS_HASH
+            return 0, GENESIS_HASH, False
         raise LedgerError("the ledger is empty or missing, but its anchor records %d events" % anchor["count"])
     if anchor is None:
         raise LedgerError("the ledger has records and no anchor")
     if _is_anchored_tail(last, anchor):
-        return anchor["count"], anchor["head_hash"]
+        return anchor["count"], anchor["head_hash"], False
     # An append that wrote its line and stopped before the anchor leaves a line that extends the
-    # anchored chain by exactly one. The new record goes after it, and its anchor covers both.
+    # anchored chain by exactly one.
     rec, _ = _check_record(last, anchor["count"], anchor["head_hash"])
     if rec is None:
         raise LedgerError(
             "the last record does not match the anchor (%d events): the tail was cut or edited" % anchor["count"]
         )
-    return anchor["count"] + 1, rec["hash"]
+    return anchor["count"] + 1, rec["hash"], True
+
+
+def has_unanchored_tail(ledger: Path) -> bool:
+    """Whether an append left its line without its anchor. Reads the anchor and the end of the file,
+    takes no lock and writes nothing: a hint for a caller that will look again under the lock."""
+    try:
+        return _tail_state(ledger)[2]
+    except (OSError, LedgerError):
+        return False
+
+
+def reanchor(ledger: Path) -> bool:
+    """Finishes an append that wrote its line and stopped before its anchor: under the ledger's
+    lock, when the last record extends the anchored chain by exactly one, the anchor is rewritten
+    to hold it. Returns whether it was. Every other disagreement between the tail and the anchor
+    stays as it is, for verify() to report."""
+    if not has_unanchored_tail(ledger):
+        return False  # the usual case: no lock is taken and no file is created
+    with kit_io.exclusive_lock(ledger.with_name(ledger.name + ".lock")):
+        try:
+            count, head, behind = _tail_state(ledger)
+        except (OSError, LedgerError):
+            return False
+        if behind:
+            _write_anchor(ledger, count, head)
+        return behind
 
 
 def append(ledger: Path, body: Dict[str, Any]) -> Dict[str, Any]:
-    """Under an exclusive file lock: read the tail, check it against the anchor, write the line,
-    fsync, then rewrite the anchor atomically. Returns the stored record."""
+    """Under an exclusive file lock: read the tail, check it against the anchor (anchoring first a
+    line an earlier append left without one), write the line, fsync, then rewrite the anchor
+    atomically. Returns the stored record."""
     if not isinstance(body, dict):
         raise TypeError("a ledger body is a JSON object")
     canon(body)  # refuses NaN and values JSON cannot hold, before anything is written
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with kit_io.exclusive_lock(ledger.with_name(ledger.name + ".lock")):
-        count, head = _tail_state(ledger)
+        count, head, behind = _tail_state(ledger)
+        if behind:
+            # The line an earlier append left is anchored before another one is written. If this
+            # anchor cannot be written either, nothing is added: a second line past the anchor
+            # would be a gap that nothing closes.
+            _write_anchor(ledger, count, head)
         rec = {"v": VERSION, "seq": count, "prev_hash": head, "body": body}
         rec["hash"] = record_hash(VERSION, count, head, body)
         with open(ledger, "ab") as fh:
