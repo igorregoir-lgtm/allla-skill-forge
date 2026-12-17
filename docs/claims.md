@@ -8,19 +8,19 @@ without a row here, when a row is over its bound, or when a row no longer matche
 - Machine: Darwin, arm64, Python 3.9.6
 - Store: 300 synthetic skills (SKILL.md, one script, one reference each), 7 timed runs per command
 - Time: wall clock of a fresh process, interpreter startup included
-- Engine fingerprint: `49160450eb4fdb1a` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py)
+- Engine fingerprint: `1331abc4819c27d0` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py, functional_tests.py)
 
 ## Commands
 
 | Command | Median (s) | Slowest (s) |
 |---|---|---|
-| `doctor` | 0.165 | 0.179 |
-| `quick-diff` | 0.156 | 0.161 |
-| `save-results` | 0.167 | 0.172 |
-| `scan` | 0.156 | 0.161 |
+| `doctor` | 0.270 | 0.296 |
+| `quick-diff` | 0.292 | 0.324 |
+| `save-results` | 0.295 | 0.342 |
+| `scan` | 0.301 | 0.324 |
 
 ## Claims
 
 | Claim | Bound (s) | Slowest covered run (s) | Holds | Published in |
 |---|---|---|---|---|
-| `audit-sub-second` | 1.0 | 0.179 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |
+| `audit-sub-second` | 1.0 | 0.324 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |

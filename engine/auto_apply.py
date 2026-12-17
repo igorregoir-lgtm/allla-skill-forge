@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+import functional_tests
 import kit_io
 import ledger
 import paths
@@ -236,8 +237,11 @@ def _log_path(folder: Path) -> Path:
 
 
 @contextlib.contextmanager
-def apply(proposal: dict, now: str, *, previous=None):
+def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None):
     """Caller serializes installations. Keep originals until the application event is durable."""
+    if attempt is None:
+        attempt = {}
+    attempt.update(stage="prepare", checks=[], functional={"status": "not_run", "tests": []})
     plan = proposal["change"]
     store = paths.store_dir()
     if plan["store"] != _store_id(store):
@@ -253,11 +257,11 @@ def apply(proposal: dict, now: str, *, previous=None):
         if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not previous:
             raise ValueError("target changed since proposal")
     candidate = _result(plan, before)
-    _check(folder, candidate)
-    _check_assertions(plan, candidate)
+    attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
     changed = {k: v for k, v in candidate.items() if v != before[k]}
     log = _log_path(folder)
-    if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json"):
+    if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json",
+               paths.data_dir() / "functional-tests.json", paths.data_dir() / "functional-tests.json.lock"):
         raise ValueError("change log overlaps an installation file")
     with kit_io.exclusive_lock(log.with_name(log.name + ".lock")):
         prior = log.read_bytes() if _regular(log) else None
@@ -275,6 +279,7 @@ def apply(proposal: dict, now: str, *, previous=None):
         created = []
         created_links = []
         try:
+            attempt["stage"] = "install"
             # The lock serializes engine writes. Recheck for an editor outside this process.
             if not folder.exists():
                 folder.mkdir(mode=0o700)
@@ -293,19 +298,31 @@ def apply(proposal: dict, now: str, *, previous=None):
             if actual != candidate:
                 raise ValueError("installed content differs from the proposal")
             checks = _check(folder, actual) + _check_assertions(plan, actual)
+            attempt.update(stage="functional", checks=checks, installed_sha256=digest(actual["SKILL.md"]))
+            functional = functional_tests.run(folder, selection=selection)
+            attempt["functional"] = functional
+            if functional["status"] not in ("passed", "not_configured"):
+                raise ValueError("functional test " + functional["status"])
+            if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
+                raise ValueError("skill changed during functional tests")
+            attempt["stage"] = "sync"
             links = _sync(folder, created_links, originals)
             checks.append("search index")
             if links:
                 checks.append("linked destinations")
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
                 raise ValueError("skill changed during synchronization")
+            attempt["stage"] = "log"
             if (log.read_bytes() if _regular(log) else None) != prior:
                 raise ValueError("change log changed during application")
             _write(log, updated, log_mode)
             originals[log] = prior, log_mode, updated
             if log.read_bytes() != updated:
                 raise ValueError("change log verification failed")
-            yield {"checks": checks, "links": links, "files": {k: digest(v) for k, v in changed.items()},
+            attempt["stage"] = "receipt"
+            yield {"checks": checks, "functional": functional, "links": links,
+                   "installed_sha256": attempt["installed_sha256"],
+                   "files": {k: digest(v) for k, v in changed.items()},
                    "log_sha": digest(row.encode())}
         except BaseException as failure:
             incomplete = False
@@ -333,5 +350,7 @@ def apply(proposal: dict, now: str, *, previous=None):
                 except OSError:
                     incomplete = True
             if incomplete:
+                attempt["rollback"] = "incomplete"
                 raise OSError("restoration incomplete, inspect files before retry") from failure
+            attempt["rollback"] = "restored"
             raise

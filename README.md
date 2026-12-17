@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  See the exact change, how it helps your project and what your agent recommends. Decide at your own pace while Skill-Forge checks, applies, syncs and records approved edits in the background.<br />
+  See how each change helps your project. Approve once and Skill-Forge applies the edit, runs your registered tests, syncs your tools and shows you the results.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine every test for your online store has passed. As your agent reviews the s
 
 What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-**One approval is enough.** Your agent shows the new instruction and how it tested it. As soon as you approve, Skill-Forge checks and saves the edit, refreshes search and verifies the links to your tools. The next time your agent uses this skill, it knows to test the repeated order. You can check the result in the history without having to say “now apply it.”
+**One approval is enough.** Your agent shows how it tried the change on a copy. If you’ve registered a stock test, Skill-Forge runs it automatically against the installed skill. The receipt tells you whether the test passed, failed or never ran. Even without a test, the kit can apply the improvement, refresh search and sync your tools.
 
 Reject the suggestion and your skill stays as it was. If someone else has edited the same file, Skill-Forge protects their work and explains why the update stopped.
 
@@ -125,7 +125,11 @@ For any installation, use `--rules-only` to set up another project without chang
 
 From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
 
-#### New in 2.6.0 · Keep reviewing while approved edits run
+#### New in 2.7.0 · See which tests actually ran
+
+Register a trusted project test once. Every time you approve a prepared edit to that skill, the engine runs the test against the installed version. You can close the original chat and [check the receipt later](#what-happens-when-you-approve). A skill can keep improving without a registered test.
+
+#### Keep reviewing while approved edits run
 
 **Three proposals waiting? Approve the first, reject the second and save the third for later.** Each choice is saved before you move on. You can close the review window and get back to work while Skill-Forge checks and installs the edits you approved.
 
@@ -138,10 +142,6 @@ python3 engine/session_learning.py --review
 On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
-
-#### Approve once and see what changed
-
-When you approve a prepared edit, Skill-Forge installs it, refreshes search and checks the links to your tools. The [application receipt](#what-happens-when-you-approve) shows which files changed and which checks passed. You can close the original session and approve later.
 
 #### Check every review, even when there’s no proposal
 
@@ -251,15 +251,23 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
-python3 engine/session_learning.py --show "<slug>" --json
-python3 engine/session_learning.py --verify-chain
+python3 engine/session_learning.py --receipt "<slug>"
 ```
 
-**3. Check the result.** Skill-Forge verifies the original version, skill header, script references, Python syntax and JSON files. It tests the proposal’s text conditions before and after saving, refreshes the search index and verifies the skill’s links to connected tools. Native installations use the skill’s own folder. Inspect the receipt with `--show` and `--json`. The proposal history and `SKILL-LOG.md` record completion once.
+**3. Check the receipt.** Skill-Forge verifies the history and shows the outcome. For functional tests, `passed` means the registered tests passed on the installed skill. With `not_configured`, there was no test to run. The kit still checks the files, updates search and verifies links. Use `--receipt "<slug>" --json` for details. Look for `applied` to confirm installation and `functional_verified` to confirm the tests passed.
+
+**Want to test a real project rule?** Before approval, review and register a Python test outside your skills folder. It receives the installed `SKILL.md` path as its first argument. Replace the sample path and skill name below, or [try the stock example](docs/automatic-application.md#a-small-rehearsal).
+
+```bash
+python3 engine/session_learning.py --register-test "/absolute/path/to/check.py" --skill orders --test-name stock
+python3 engine/session_learning.py --list-tests --skill orders
+```
+
+If the test file changes, review it and register it again. To remove the registration, use `--unregister-test stock --skill orders`. The [guide](docs/automatic-application.md#read-the-receipt) explains the results and how to inspect them with `--show "<slug>" --json` and `--verify-chain` as separate commands.
 
 **Writing proposals in the terminal?** For an existing skill, `--text` alone or `--text-from` now supplies the exact paragraph to append. To keep your explanation separate, use `--text` to explain and `--instruction` for the new paragraph. Use `--change-from` to replace a conflicting instruction, update supporting files or create a skill. The [automatic application guide](docs/automatic-application.md) shows how to include the agent’s example with `--tested` and automatic checks with `--must-contain` and `--must-not-contain`. The engine runs locally and never executes code supplied in a proposal.
 
-**If a check fails**, your approval stands. See the reason in `--pending`. After fixing the problem, the agent can use `--retry "<slug>"` to finish the same edit without another vote. If the contents need to change, you get a new proposal. A conflicting link never replaces a local skill.
+**If something goes wrong**, Skill-Forge retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version and keeps your approval. See `--pending` for the reason. After resolving it, the agent can use `--retry "<slug>"` for the same edit without another vote. A different edit needs a new proposal.
 
 **Ideas without an edit.** Use `--suggestion-only` to save an idea. For these ideas, older proposals without edits or a skill the kit can’t locate, the active agent should implement, test and log the change immediately after approval. A standalone terminal records the decision and keeps the work open. The weekly report only reads the queue.
 
@@ -300,6 +308,8 @@ Agent notes recorded with `--observe` are not prompt text, and they stay. A tele
 ## Data and providers
 
 The Python engine runs offline and has no built-in model API. Telemetry, proposals, the ledger, the router index and the stocktake verdicts stay in `SKILLFORGE_DATA` on your machine. A test fails if an engine file imports a network module.
+
+Registered tests run with your account’s permissions. Choose trusted tests that use sample data. Their console output stays out of the receipt.
 
 Your coding environment controls which models receive tool results and where those models run. Keep the output of `--work-context` private. Send the reviewer only the proposal packet with verified facts and their references. Leave out names, private paths, secrets, messages and transcripts. Keep private files outside folders the team bot can read.
 

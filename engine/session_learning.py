@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +25,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_apply  # noqa: E402
+import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
@@ -74,7 +77,7 @@ TASK_REVIEW = (
     "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
     "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
     "Omit private details. Never approve or edit skills during review. Use --suggestion-only for ideas "
-    "without an edit. After a human accepts, check the receipt without repeating a completed edit."
+    "without an edit. After acceptance read --receipt SLUG --json. Only functional_verified=true proves a functional test passed on installation. Never repeat a completed edit."
 )
 
 # Blocks a host pastes into the prompt (T-32): reminders and messages from the host or from other
@@ -469,7 +472,7 @@ def _queue_problems(items: list, unreadable: list, states: dict) -> List[str]:
     return problems
 
 
-def verify_chain() -> Tuple[List[str], int, int]:
+def _verified_snapshot():
     """Problems, ledger events and proposal files checked. Read-only: it never starts the ledger."""
     with _state_lock(read_only=True):
         states, applied, problems = _ledger_view(start=False)
@@ -487,7 +490,12 @@ def verify_chain() -> Tuple[List[str], int, int]:
                 problems.append(why)
                 if logged is None:
                     break
-    return problems, events, len(items) + len(unreadable)
+    return problems, events, items, len(unreadable)
+
+
+def verify_chain() -> Tuple[List[str], int, int]:
+    problems, events, items, unreadable = _verified_snapshot()
+    return problems, events, len(items) + unreadable
 
 
 def ledger_started() -> bool:
@@ -770,13 +778,19 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
             event["withdrawn_job"] = True
         ledger.append(paths.ledger_path(), event)
         _atomic_write_json(fpath, prop)
-        print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
+        if not getattr(args, "as_json", False):
+            print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
         if queued:
             print("Queued for background checks. Use --pending to follow progress.", flush=True)
         elif args.decision == "accepted" and "change" in prop:
-            return _apply_accepted(fpath, prop)
-        elif args.decision == "accepted":
+            result = _apply_accepted(fpath, prop)
+        elif args.decision == "accepted" and not getattr(args, "as_json", False):
             print("No file edit attached. The active agent should implement, test and record this decision now.")
+    if inline and "change" in prop:
+        receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
+        return result or receipt_code
+    if getattr(args, "as_json", False):
+        return cmd_receipt(slug, True, args.language)
     if queued:
         try:
             _launch_worker()
@@ -790,7 +804,7 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
     event = "application_started" if success is None else "applied" if success else "application_failed"
     updated = dict(prop, application=report)
     if success:
-        updated.update(applied=True, applied_at=now, applied_note="Checked and applied automatically")
+        updated.update(applied=True, applied_at=now, applied_note="Applied automatically")
     updated["history"] = prop.get("history", []) + [{"ts": now, "event": event, **report}]
     body = {"event": event, "slug": prop["slug"], "ts": now,
             "application_sha": _projection(updated)["application_sha"]}
@@ -813,38 +827,65 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
             or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
         print("Expected an accepted, unapplied edit with a named decision", file=sys.stderr)
         return EXIT_REFUSED
+    def check_decision():
+        current = _find_single_proposal(prop["slug"])
+        states, _, problems = _ledger_view(start=False)
+        if problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states):
+            raise ledger.LedgerError("proposal changed during application")
+
     def record(report, success):
-        if not background:
-            return _record_attempt(fpath, prop, now, report, success)
-        with _state_lock():
-            # The log and file writes are still reversible here. A withdrawal or a changed
-            # version during checks must not be overwritten by a late receipt.
-            current = _find_single_proposal(prop["slug"])
-            states, _, problems = _ledger_view(start=False)
-            if (problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states)):
-                raise ledger.LedgerError("proposal changed during application")
-            report = dict(report, batch=prop["application"]["batch"])
+        # Nothing is committed until the original, still active acceptance is verified.
+        with (_state_lock() if background else contextlib.nullcontext()):
+            check_decision()
+            batch = prop.get("application", {}).get("batch")
+            if batch:
+                report = dict(report, batch=batch)
+                if not success:
+                    report["previous_append"] = previous
             _record_attempt(fpath, prop, _now_iso(), report, success)
 
-    now = _now_iso()
-    try:
-        with auto_apply.apply(prop, now, previous=previous) as report:
-            record(report, True)
-    except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
-        reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
-                  else "restoration incomplete, inspect files" if "restoration incomplete" in str(exc)
-                  else type(exc).__name__)
-        print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
-              file=sys.stderr)
+    attempts, selection = [], {}
+    for number in (1, 2):
+        attempt = {"number": number, "started_at": _now_iso()}
+        attempts.append(attempt)
         try:
-            record({"error": reason}, False)
-        except (OSError, ledger.LedgerError):
-            print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
-            return EXIT_ERROR
-        return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
-    print("Checked and applied %s. Search index refreshed. Verified %d linked destination(s). "
-          "Recorded in SKILL-LOG.md." % (prop["slug"], len(report["links"])))
-    return 0
+            if number > 1:
+                with (_state_lock() if background else contextlib.nullcontext()):
+                    check_decision()
+            with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
+                                  selection=selection) as report:
+                attempt.update(status="passed", finished_at=_now_iso())
+                record(dict(report, attempts=attempts), True)
+            return 0
+        except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
+            reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
+                      else "restoration incomplete, inspect files" if "restoration incomplete" in str(exc)
+                      else type(exc).__name__)
+            attempt.update(status="failed", error=reason, finished_at=_now_iso())
+            if number == 1 and _transient_failure(exc, attempt):
+                # apply() has unwound. Retry the exact same sealed bytes, never the vote.
+                time.sleep(0.2)
+                continue
+            print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
+                  file=sys.stderr)
+            try:
+                record({"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
+                        "functional": attempt.get("functional", {"status": "not_run", "tests": []})}, False)
+            except (OSError, ledger.LedgerError):
+                print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
+                return EXIT_ERROR
+            return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
+
+
+def _transient_failure(exc, attempt):
+    # A validation error, a collision or ambiguous durable state must never be retried.
+    if attempt.get("stage") == "receipt" or attempt.get("rollback") == "incomplete":
+        return False
+    if isinstance(exc, OSError):
+        return (exc.errno in (errno.EBUSY, errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT)
+                or getattr(exc, "winerror", None) in (32, 33))
+    return (attempt.get("stage") == "functional"
+            and attempt.get("functional", {}).get("retryable") is True)
 
 
 def _destination():
@@ -959,9 +1000,9 @@ def cmd_review(args):
     return result
 
 
-def cmd_retry(slug: str) -> int:
+def cmd_retry(slug: str, as_json=False, language="") -> int:
     with _application_lock(), _state_lock():
-        states, _, problems = _ledger_view(start=False)
+        states, applied, problems = _ledger_view(start=False)
         if problems:
             return _refuse_on_ledger(problems, "--retry")
         prop = _find_single_proposal(slug)
@@ -973,7 +1014,14 @@ def cmd_retry(slug: str) -> int:
         if prop.get("application", {}).get("state") in ("queued", "running"):
             print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
             return EXIT_REFUSED
-        return _apply_accepted(Path(prop.pop("_file")), prop)
+        app = prop.get("application", {})
+        previous = app.get("previous_append")
+        if previous and (not app.get("batch") or previous != _previous_append(prop, states, applied)):
+            print("The preceding approved edit changed. Check the skill before retrying.", file=sys.stderr)
+            return EXIT_REFUSED
+        result = _apply_accepted(Path(prop.pop("_file")), prop, previous=previous)
+    receipt_code = cmd_receipt(slug, as_json, language)
+    return result or receipt_code
 
 
 def cmd_applied(args: argparse.Namespace) -> int:
@@ -1026,6 +1074,77 @@ def cmd_applied(args: argparse.Namespace) -> int:
         })
         _atomic_write_json(fpath, prop)
     print("proposal %s marked applied" % prop["slug"])
+    return 0
+
+
+def cmd_tests(args):
+    """Test selection is a separate local operation, never a proposal option."""
+    try:
+        if args.register_test is not None:
+            row = functional_tests.register(args.skill, args.register_test,
+                                            args.test_name if args.test_name is not None else "default",
+                                            args.test_timeout if args.test_timeout is not None else 30)
+            value = row
+            message = "Registered %s for %s (%s)." % (row["name"], args.skill, row["sha256"])
+        elif args.unregister_test is not None:
+            functional_tests.unregister(args.skill, args.unregister_test)
+            value = {"removed": args.unregister_test}
+            message = "Removed test %s for %s." % (args.unregister_test, args.skill)
+        else:
+            value = functional_tests.list_tests(args.skill)
+            message = "\n".join("%s  %s  %ss  %s" % (r["name"], r["script"], r["timeout"], r["sha256"])
+                                for r in value) or "No functional tests registered."
+    except (ValueError, OSError, RuntimeError) as exc:
+        detail = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else type(exc).__name__
+        print("Test configuration: %s" % detail, file=sys.stderr)
+        return EXIT_ERROR if isinstance(exc, OSError) else EXIT_REFUSED
+    print(json.dumps(value, ensure_ascii=False, indent=2) if args.as_json else message)
+    return 0
+
+
+def cmd_receipt(slug, as_json=False, language=""):
+    """One verified local snapshot. Never present unverified success from an edited file."""
+    try:
+        problems, events, items, unreadable = _verified_snapshot()
+    except (OSError, ValueError, ledger.LedgerError) as exc:
+        problems, events, items, unreadable = [type(exc).__name__], 0, [], 0
+    prop = next((p for p in items if p["slug"] == slug), None)
+    if not events and not problems:
+        problems.append("No recorded history")
+    if not prop and not problems:
+        print("Unknown proposal. Use its full identifier.", file=sys.stderr)
+        return EXIT_ERROR
+    integrity = {"status": "failed" if problems else "passed", "events": events,
+                 "proposals": len(items) + unreadable, "problems": len(problems)}
+    result = {"slug": slug, "integrity": integrity, "functional_verified": False}
+    if problems:
+        if as_json:
+            print(json.dumps(result))
+        print("Cannot verify this receipt. Check --verify-chain before taking further action.", file=sys.stderr)
+        return EXIT_REFUSED
+    app = prop.get("application", {})
+    applied = prop.get("applied") is True
+    verified = proposal_review.functional_verified(prop)
+    pt = proposal_review.language(prop, language) == "pt-BR"
+    summary = proposal_review.application_summary(prop, pt)
+    result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
+                  functional_verified=verified, application=app, summary=summary)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print("%s — %s" % (slug, summary))
+        for attempt in app.get("attempts", []):
+            print("  %s %d  %s  %s  %s" % ("Tentativa" if pt else "Attempt", attempt["number"],
+                  attempt["stage"], attempt["status"], attempt.get("rollback", "")))
+            outcome = attempt["functional"]
+            for test in outcome["tests"]:
+                print("    %s  %s  %s" % (test["name"], test["status"], test.get("reason", "")))
+            if "reason" in outcome:
+                print("    " + outcome["reason"])
+        if applied and "files" in app:
+            print(("Arquivos atualizados" if pt else "Updated files") + " — " + ", ".join(app["files"]))
+            print(("Destinos verificados" if pt else "Verified destinations") + " — %d" % len(app.get("links", [])))
+        print(("Histórico verificado" if pt else "History verified") + " (%d)." % events)
     return 0
 
 
@@ -1491,6 +1610,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--review-packet", action="store_true", help="Prepare an independent review without saving a proposal")
     sub.add_argument("--show", metavar="SLUG", help="Show one proposal and its local review")
     sub.add_argument("--decide", metavar="SLUG")
+    sub.add_argument("--receipt", metavar="SLUG", help="Verify the application receipt and history together")
+    sub.add_argument("--register-test", metavar="FILE", help="Pin an independently trusted Python test for --skill")
+    sub.add_argument("--unregister-test", metavar="NAME", help="Remove a local test registration for --skill")
+    sub.add_argument("--list-tests", action="store_true", help="List locally trusted tests for --skill")
+    p.add_argument("--test-name", help="Test name for --register-test (default: default)")
+    p.add_argument("--test-timeout", type=int, help="Time limit in seconds for --register-test (default: 30)")
     sub.add_argument("--review", nargs="*", metavar="SLUG", help="Decide in sequence, apply prepared edits in the background")
     sub.add_argument("--resume", action="store_true", help="Drain queued and interrupted background applications")
     sub.add_argument("--applied", metavar="SLUG")
@@ -1557,6 +1682,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error("attach the change before the decision using --propose or --review-packet")
     if args.proposal and not args.reviewed:
         p.error("--proposal belongs to --reviewed")
+    if (args.test_name is not None or args.test_timeout is not None) and args.register_test is None:
+        p.error("--test-name and --test-timeout belong to --register-test")
+    if args.register_test is not None or args.unregister_test is not None or args.list_tests:
+        if not args.skill:
+            p.error("test registration requires --skill")
+        return cmd_tests(args)
+    if args.receipt is not None:
+        return cmd_receipt(args.receipt, args.as_json, args.language)
     if args.review is not None:
         return cmd_review(args)
     if args.resume:
@@ -1564,7 +1697,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.use or args.reviewed or args.reviews:
         return cmd_reviews(args)
     if args.retry is not None:
-        return cmd_retry(args.retry)
+        return cmd_retry(args.retry, args.as_json, args.language)
     if args.work_context:
         print(json.dumps(_work_context(args), ensure_ascii=False, indent=2))
         return 0

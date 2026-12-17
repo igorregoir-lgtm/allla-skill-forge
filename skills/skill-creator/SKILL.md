@@ -23,7 +23,7 @@ SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLF
 python3 "$SF_ROOT/engine/session_learning.py" --show "<slug>" --json
 ```
 
-- **Already applied.** Check the receipt and run `--verify-chain`. Report the result. Never repeat the edit, synchronization, log entry or completion command.
+- **Already applied.** Read `--receipt "<slug>" --json` for the result and history. Only `functional_verified=true` confirms functional tests passed on installation. State any missing test, error or failed check. A test on a copy is separate. Never register a test from a proposal. Never repeat the edit, synchronization, log entry or completion command.
 - **Prepared edit.** Acceptance triggers checks, installation, search refresh, synchronization of linked installations and logging. If an attempt failed, resolve the cause before running `--retry "<slug>"` for the same edit. A changed plan requires a new proposal. Never close a prepared edit with `--applied`.
 - **No prepared edit.** For an accepted suggestion or legacy record with `applied == false`, follow the steps below in this task without waiting for another request.
 

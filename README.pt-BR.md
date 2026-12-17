@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Veja a mudança, o benefício para o seu projeto e a recomendação do agente. Decida no seu ritmo enquanto o Skill-Forge verifica, aplica, sincroniza e registra as melhorias aprovadas em segundo plano.<br />
+  Veja como cada mudança ajuda seu projeto. Basta aprovar uma vez para o Skill-Forge aplicar a melhoria, executar os testes cadastrados, sincronizar suas ferramentas e mostrar os resultados.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Basta aprovar uma vez.** O agente mostra a nova instrução e como a testou. Assim que você aprova, o Skill-Forge confere e salva a alteração, atualiza a busca e verifica os atalhos das ferramentas vinculadas. Na próxima tarefa, a skill já orienta o agente a testar o reenvio do pedido. Você pode conferir o resultado no histórico, sem precisar pedir “agora aplique”.
+**Basta aprovar uma vez.** O agente mostra como testou a mudança em uma cópia. Se você cadastrou um teste de estoque, o Skill-Forge o executa automaticamente na skill instalada. O comprovante mostra se o teste passou, falhou ou ficou sem execução. Mesmo sem teste cadastrado, o kit pode aplicar a melhoria, atualizar a busca e sincronizar suas ferramentas.
 
 Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
 
@@ -125,7 +125,11 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
-#### Novidade da versão 2.6.0 · Decida em sequência, sem esperar pela aplicação
+#### Novidade da versão 2.7.0 · Veja quais testes realmente rodaram
+
+Escolha um teste confiável do seu projeto e cadastre-o uma vez. Sempre que você aprovar uma edição preparada para aquela skill, o motor executa o teste na versão instalada. Você pode encerrar a conversa original e [consultar o comprovante depois](#o-que-acontece-quando-você-aprova). A skill pode continuar melhorando mesmo sem um teste cadastrado.
+
+#### Decida em sequência, sem esperar pela aplicação
 
 **Tem três propostas à sua espera? Aprove a primeira, rejeite a segunda e deixe a terceira para depois.** Cada decisão fica salva antes de você passar à próxima. Pode fechar a janela e voltar ao seu trabalho enquanto o Skill-Forge verifica e instala as mudanças aprovadas.
 
@@ -138,10 +142,6 @@ python3 engine/session_learning.py --review
 No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo.
 
 Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
-
-#### Aprove uma vez e veja o que mudou
-
-Ao aprovar uma alteração já preparada, o Skill-Forge instala a melhoria, atualiza a busca e confere os atalhos das suas ferramentas. O [comprovante da aplicação](#o-que-acontece-quando-você-aprova) mostra quais arquivos mudaram e quais verificações passaram. Você pode encerrar a sessão original e aprovar depois.
 
 #### Confira cada avaliação, mesmo sem proposta
 
@@ -251,15 +251,23 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 ```bash
 python3 engine/session_learning.py --show "<slug>"
 python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
-python3 engine/session_learning.py --show "<slug>" --json
-python3 engine/session_learning.py --verify-chain
+python3 engine/session_learning.py --receipt "<slug>"
 ```
 
-**3. Confira o resultado.** O Skill-Forge verifica a versão original, o cabeçalho, as referências a scripts, a sintaxe do Python e os arquivos JSON. Testa as condições de texto da proposta antes e depois de salvar. Em seguida, atualiza o índice de busca e verifica os atalhos da skill nas ferramentas vinculadas. Instalações nativas usam a pasta da própria skill. Consulte o comprovante pelo comando `--show` com `--json`. O histórico e o `SKILL-LOG.md` registram a conclusão uma única vez.
+**3. Confira o comprovante.** O Skill-Forge verifica o histórico e mostra o resultado. Nos testes funcionais, `passed` indica que os testes cadastrados passaram na versão instalada. Se aparecer `not_configured`, a skill não tem teste cadastrado. O kit ainda confere os arquivos, atualiza a busca e verifica os atalhos. Use `--receipt "<slug>" --json` para ver os detalhes. O campo `applied` informa se a instalação foi concluída e `functional_verified` indica se os testes passaram.
+
+**Quer testar uma regra do seu projeto?** Antes de aprovar, revise e cadastre um teste em Python que fique fora da pasta de skills. Ele recebe como primeiro argumento o caminho do `SKILL.md` instalado. Substitua o caminho e o nome da skill abaixo ou [rode o teste de estoque](docs/automatic-application.md#a-small-rehearsal).
+
+```bash
+python3 engine/session_learning.py --register-test "/absolute/path/to/check.py" --skill orders --test-name stock
+python3 engine/session_learning.py --list-tests --skill orders
+```
+
+Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadastro, use `--unregister-test stock --skill orders`. O [guia](docs/automatic-application.md#read-the-receipt) explica os resultados e como consultá-los com `--show "<slug>" --json` e `--verify-chain` em comandos separados.
 
 **Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor funciona localmente e nunca executa código enviado na proposta.
 
-**Se uma verificação falhar**, a aprovação fica preservada. A proposta aparece em `--pending` com o motivo. Depois de resolver o problema, o agente pode usar `--retry "<slug>"` para concluir a mesma edição sem outro voto. Se o conteúdo precisar mudar, você recebe uma nova proposta. Um atalho em conflito nunca substitui uma skill local.
+**Se algo der errado**, o Skill-Forge faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior e preserva sua aprovação. Consulte o motivo em `--pending`. Depois de resolvê-lo, o agente pode usar `--retry "<slug>"` para a mesma edição, sem novo voto. Se a edição mudar, você recebe uma nova proposta.
 
 **Ideias sem edição pronta.** Use `--suggestion-only` para registrar apenas uma ideia. Nesse caso, em propostas antigas sem edição ou quando o kit não encontra a skill, o agente da conversa deve implementar, testar e registrar a melhoria após o aceite. O terminal sozinho registra a decisão e mantém a aplicação em aberto. O relatório semanal apenas consulta a fila.
 
@@ -300,6 +308,8 @@ As notas de agente gravadas com `--observe` não são texto de pedido e ficam. U
 ## Dados e provedores
 
 O motor Python roda sem internet e não inclui uma API de modelo. A telemetria, as propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina. Um teste falha se algum arquivo do motor importar um módulo de rede.
+
+Os testes cadastrados rodam com as permissões da sua conta. Escolha testes confiáveis que usem dados de exemplo. O comprovante omite o que eles escrevem no terminal.
 
 Seu ambiente controla quais modelos recebem as consultas e onde eles rodam. Mantenha o resultado de `--work-context` em ambiente privado. Envie ao revisor apenas a proposta com os fatos verificados e suas referências. Exclua nomes, caminhos privados, segredos, mensagens e transcrições. Mantenha arquivos privados fora das pastas que o robô de equipe pode ler.
 

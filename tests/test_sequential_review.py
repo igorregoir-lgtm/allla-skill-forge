@@ -79,6 +79,26 @@ class Sequence(KitEnvCase):
         self.assertEqual(sum(h["event"] == "application_failed" for h in self.read(a)["history"]), 1)
         self.assertEqual(engine.verify_chain()[0], [])
 
+    def test_retry_second_append_uses_first_verified_result(self):
+        a, b = self.propose(), self.propose(SECOND)
+        script = self.home / "functional.py"
+        script.write_text("from pathlib import Path\nimport sys\n"
+                          "sys.exit(int(%r in Path(sys.argv[1]).read_text()))\n" % SECOND, encoding="utf-8")
+        register = ["--register-test", str(script), "--skill", "orders"]
+        self.assertEqual(engine.main(register), 0)
+        self.review([("accepted", PERSON, REASON)] * 2, a, b)
+        self.assertNotEqual(engine.main(["--resume"]), 0)
+        self.assertTrue(self.read(a)["applied"])
+        self.assertEqual(self.read(b)["application"]["functional"]["status"], "failed")
+        self.assertNotEqual(engine.main(["--retry", b]), 0)
+        self.assertEqual(self.read(b)["application"]["functional"]["status"], "failed")
+        script.write_text("raise SystemExit(0)\n", encoding="utf-8")
+        self.assertEqual(engine.main(register), 0)
+        self.assertEqual(engine.main(["--retry", b]), 0)
+        self.assertEqual(self.read(b)["application"]["batch"], self.read(a)["application"]["batch"])
+        self.assertEqual(self.skill.read_bytes(), (BODY + "\n" + FIRST + "\n\n" + SECOND + "\n").encode())
+        self.assertEqual(engine.verify_chain()[0], [])
+
     def test_default_review_uses_creation_order_instead_of_filename_order(self):
         ids = [self.propose(line) for line in (FIRST, SECOND, "A third condition.")]
         seen = []
