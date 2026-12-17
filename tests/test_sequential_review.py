@@ -126,8 +126,9 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import session_learning as app
 def ask(*args, **kwargs):
-    if not Path("ready").exists():
-        Path("ready").touch()
+    ready = Path.home() / "ready"
+    if not ready.exists():
+        ready.touch()
     else:
         deadline = time.monotonic() + 12
         while app._find_single_proposal(sys.argv[2]).get("application", {}).get("state") != "running":
@@ -139,7 +140,9 @@ app._ask_review = ask
 raise SystemExit(app.main(["--review", *sys.argv[2:]]))
 """
         with kit_io.exclusive_lock(self.log.with_name(self.log.name + ".lock")):
-            run = subprocess.run([sys.executable, "-c", probe, str(KIT_ROOT / "engine"), a, b], cwd=self.home,
+            # A detached worker inherits cwd and can still be exiting after the final
+            # receipt. Windows locks its cwd. Keep all writes in the disposable HOME.
+            run = subprocess.run([sys.executable, "-c", probe, str(KIT_ROOT / "engine"), a, b], cwd=KIT_ROOT,
                                  env=self.env, capture_output=True, text=True, timeout=20)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue(ready.exists())

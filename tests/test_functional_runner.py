@@ -86,6 +86,24 @@ Path("observed").write_text(sys.argv[1])
         runner.unregister("workshop", "second")
         self.assertEqual(runner.run(self.skill)["status"], "not_configured")
 
+    def test_registration_expands_native_temp_name_but_refuses_linked_parent(self):
+        # Use the original TEMP spelling, including Windows short names, before resolve().
+        original = self.home / "My project" / self.test_script.name
+        original.write_text("raise SystemExit(0)", encoding="utf-8")
+        saved = runner.register("workshop", str(original))
+        self.assertEqual(Path(saved["script"]), original.resolve(strict=True))
+        self.assertEqual(runner.run(self.skill)["status"], "passed")
+        alias = self.home / "linked project"
+        alias.symlink_to(self.project, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            runner.register("workshop", str(alias / original.name))
+        self.assertEqual(runner.list_tests("workshop"), [saved])
+
+    def test_expansion_cannot_change_the_test_file(self):
+        self.test_script.write_text("raise SystemExit(0)", encoding="utf-8")
+        with mock.patch.object(Path, "resolve", return_value=self.doc), self.assertRaises(ValueError):
+            runner._windows_script_path(self.test_script)
+
     def test_collect_every_result_but_do_not_retry_a_functional_failure(self):
         self.register("raise SystemExit(1)")
         self.register("raise SystemExit(75)", "temporary")

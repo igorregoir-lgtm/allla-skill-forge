@@ -132,6 +132,21 @@ def _edit(store: Path, skill: str, name: str, entry: dict | None) -> None:
         kit_io.atomic_write_text(path, text, newline="", mode=0o600)
 
 
+def _windows_script_path(path: Path) -> Path:
+    """Expand local 8.3 names only after rejecting links and junctions on the input path."""
+    if path.drive.startswith("\\\\") or ":" in path.name:
+        raise ValueError("select a local Python test outside the skills store")
+    for parent in reversed(path.parents):
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("redirected path")
+    original = _regular(path)
+    expanded = path.resolve(strict=True)
+    if not os.path.samestat(original, _regular(expanded)):
+        raise ValueError("file changed during registration")
+    return expanded
+
+
 def register(skill: str, script: str, name: str = "default", timeout: int = 30) -> dict:
     """A deliberate second registration of the same name replaces its pin."""
     _validate(name, timeout)
@@ -139,6 +154,9 @@ def register(skill: str, script: str, name: str = "default", timeout: int = 30) 
     # macOS uses these aliases for its default temporary directory.
     if sys.platform == "darwin" and path.parts[1:2] in (("var",), ("tmp",)):
         path = Path("/private").joinpath(*path.parts[1:])
+    if os.name == "nt":
+        # Windows can supply a short user directory in TEMP, e.g. RUNNER~1.
+        path = _windows_script_path(path)
     store = paths.store_dir()
     raw = _source(path, store)
     entry = {"script": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "timeout": timeout}
