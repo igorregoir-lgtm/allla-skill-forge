@@ -504,6 +504,10 @@ MUTANTS: List[Mutant] = [
     Mutant("K1", "a Claude Code hook fails when the plugin root is gone", ".claude-plugin/hooks.json",
            'exec python3 \\"$f\\" --cc-prompt || exit 0', 'exec python3 \\"$f\\" --cc-prompt || exit 2',
            ["test_parity.ClaudeHooksNeverBlock"]),
+    Mutant("K2", "a hook pastes the plugin folder into the shell text", ".claude-plugin/hooks.json",
+           'f=\\"$CLAUDE_PLUGIN_ROOT/engine/session_learning.py\\"; [ -f \\"$f\\" ] && exec python3 \\"$f\\" --cc-prompt',
+           'f=\\"${CLAUDE_PLUGIN_ROOT}/engine/session_learning.py\\"; [ -f \\"$f\\" ] && exec python3 \\"$f\\" --cc-prompt',
+           ["test_parity.ClaudeHooksNeverBlock"]),
     # Documentation backlog (wave 5, T-38) and the data section (T-35).
     Mutant("D1", "a variable the code reads is left out of the README", "README.md",
            "| `SKILLFORGE_PYTHON` | `python3` | Steward bot: the Python that runs the engine |\n", "",
