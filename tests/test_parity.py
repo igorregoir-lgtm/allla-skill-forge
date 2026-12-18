@@ -12,7 +12,9 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from kit_env import KIT_ROOT, KitEnvCase
 
@@ -108,6 +110,29 @@ class ClaudeHooksNeverBlock(unittest.TestCase):
             res = subprocess.run(["sh", "-c", command], input="{}", env=env, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, command)
 
+    @unittest.skipIf(os.name == "nt", "the hook runs python3, which Git Bash on Windows may not have")
+    def test_a_plugin_folder_with_quotes_or_shell_characters_neither_blocks_nor_runs_anything(self):
+        # Claude Code pastes ${CLAUDE_PLUGIN_ROOT} into the command text before the shell reads it,
+        # and also exports the variable. With the folder pasted, a name such as O'Neil broke the
+        # quoting of every hook (exit 2, which blocks the prompt) and `$(...)` in a name would run.
+        with tempfile.TemporaryDirectory(prefix="skill-forge-hook-") as tmp:
+            root = Path(tmp) / "o'neil plugin $(touch pwned)"
+            (root / "engine").mkdir(parents=True)
+            (root / "engine" / "session_learning.py").write_text(
+                "import pathlib, sys\npathlib.Path(__file__).with_name('ran').write_text(' '.join(sys.argv[1:]))\n",
+                encoding="utf-8")
+            ran = root / "engine" / "ran"
+            env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(root))
+            for command in _hook_commands(_json(".claude-plugin/hooks.json")):
+                pasted = command.replace("${CLAUDE_PLUGIN_ROOT}", str(root))
+                if ran.exists():
+                    ran.unlink()
+                res = subprocess.run(["sh", "-c", pasted], input="{}", env=env, cwd=tmp,
+                                     capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, pasted + "\n" + res.stderr)
+                self.assertTrue(ran.is_file(), "the engine did not run: " + pasted)
+            self.assertEqual(list(Path(tmp).rglob("pwned")), [], "a folder name was run as a command")
+
 
 class HookParity(unittest.TestCase):
     def setUp(self):
@@ -124,7 +149,7 @@ class HookParity(unittest.TestCase):
             self.assertIsNotNone(m, command)
             argv = ["python3", m.group(1)] + m.group(2).split()
         self.assertEqual(argv[0], "python3", command)
-        script = re.sub(r"^(?:\./|\$\{CLAUDE_PLUGIN_ROOT\}/)", "", argv[1])
+        script = re.sub(r"^(?:\./|\$CLAUDE_PLUGIN_ROOT/)", "", argv[1])
         return script, argv[2:]
 
     def test_every_hook_runs_the_engine_with_one_flag_it_defines(self):
