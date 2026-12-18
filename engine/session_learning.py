@@ -588,10 +588,11 @@ def _staged_step_is_recorded(staged: Path, slug: str, states: Dict[str, Dict[str
 
 
 def _settle_interrupted() -> None:
-    """Runs with the exclusive state lock held. A command that stopped half-way leaves one of two
-    things, and each is finished or discarded here:
+    """Runs with the exclusive state lock held. A command that stopped half-way leaves one of
+    three things, and each is finished or discarded here:
 
     - a ledger line without its anchor: the anchor is brought up to it (ledger.reanchor);
+    - a line of the review journal without its anchor: the same (task_reviews.finish_interrupted);
     - a staged proposal file (see _commit): it takes its final name when the ledger holds exactly
       the step it describes, and is deleted when it does not, because then the step never
       happened. The ledger decides. A staged file is never a way around it.
@@ -601,6 +602,9 @@ def _settle_interrupted() -> None:
         if ledger.reanchor(paths.ledger_path()):
             print("[skill-forge] finished an interrupted write: the ledger anchor now holds its last record",
                   file=sys.stderr)
+        if task_reviews.finish_interrupted():
+            print("[skill-forge] finished an interrupted write: the review journal's anchor now holds its "
+                  "last record", file=sys.stderr)
         pdir = _proposals_dir()
         staged = sorted(pdir.glob(STAGED_PREFIX + "*.json")) if pdir.is_dir() else []
         if not staged:
@@ -629,7 +633,8 @@ def _settle_if_torn() -> None:
     pdir = _proposals_dir()
     try:
         if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))
-                or ledger.has_unanchored_tail(paths.ledger_path())):
+                or ledger.has_unanchored_tail(paths.ledger_path())
+                or task_reviews.interrupted()):
             with _queue_lock():
                 pass
     except OSError:
@@ -1835,6 +1840,7 @@ def _attach_review(args: argparse.Namespace, proposal: dict) -> None:
 
 
 def _review_report(args: argparse.Namespace) -> dict:
+    _settle_if_torn()
     if not (paths.state_dir() / ".lock").exists():
         return task_reviews.report(args.session, args.task, args.skill)
     with _state_lock(read_only=True):
@@ -1880,7 +1886,7 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         elif args.use:
             if args.task:
                 task = args.task
-                with _state_lock():
+                with _queue_lock():
                     session, harness = task_reviews.task_context(task, args.session)
             else:
                 task = uuid.uuid4().hex

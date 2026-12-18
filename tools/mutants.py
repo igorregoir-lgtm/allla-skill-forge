@@ -797,13 +797,13 @@ MUTANTS: List[Mutant] = [
            ["test_queue_repair.InterruptedWrites.test_a_state_that_cannot_be_written_is_reported_and_left_alone"]),
     Mutant("RQ11", "a reader leaves a staged step where it found it", "engine/session_learning.py",
            '        if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))\n'
-           "                or ledger.has_unanchored_tail(paths.ledger_path())):",
-           "        if ledger.has_unanchored_tail(paths.ledger_path()):",
+           "                or ledger.has_unanchored_tail(paths.ledger_path())\n",
+           "        if (ledger.has_unanchored_tail(paths.ledger_path())\n",
            ["test_queue_repair.InterruptedWrites.test_the_readers_settle_what_they_find_too"]),
     Mutant("RQ12", "a reader leaves a late anchor where it found it", "engine/session_learning.py",
            '        if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))\n'
-           "                or ledger.has_unanchored_tail(paths.ledger_path())):",
-           '        if pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")):',
+           "                or ledger.has_unanchored_tail(paths.ledger_path())\n",
+           '        if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))\n',
            ["test_queue_repair.InterruptedWrites.test_every_queue_command_brings_a_late_anchor_up_before_its_own_work"]),
     # Each command of the queue enters through the settling lock, or settles before it reads.
     Mutant("RQ13", "--propose starts without settling", "engine/session_learning.py",
@@ -959,6 +959,32 @@ MUTANTS: List[Mutant] = [
            '    if evidence is None:\n        return _run_one(row, folder)\n    output = failure_evidence.Output()',
            '    output = failure_evidence.Output()',
            ['test_failure_evidence.InRunner.test_without_the_argument_nothing_is_captured']),
+    # The review journal is a chain of its own: a use that stopped before its anchor is finished by
+    # the next command, and a journal the repair must not touch is left alone.
+    Mutant("RJ1", "the commands of the queue never finish the journal's anchor", "engine/session_learning.py",
+           "        if task_reviews.finish_interrupted():", "        if False:",
+           ["test_journal_repair.ReviewJournal.test_an_assessment_is_recorded_past_a_use_that_stopped_before_its_anchor"]),
+    Mutant("RJ2", "a reader does not see the journal's late anchor", "engine/session_learning.py",
+           "                or ledger.has_unanchored_tail(paths.ledger_path())\n"
+           "                or task_reviews.interrupted()):",
+           "                or ledger.has_unanchored_tail(paths.ledger_path())):",
+           ["test_journal_repair.ReviewJournal.test_the_report_reads_past_a_use_that_stopped_before_its_anchor"]),
+    Mutant("RJ3", "the review report reads without settling", "engine/session_learning.py",
+           "def _review_report(args: argparse.Namespace) -> dict:\n    _settle_if_torn()\n",
+           "def _review_report(args: argparse.Namespace) -> dict:\n",
+           ["test_journal_repair.ReviewJournal.test_the_evidence_panel_reads_past_it_too"]),
+    Mutant("RJ4", "a later use of a known task reads the journal under the plain lock", "engine/session_learning.py",
+           "                with _queue_lock():\n                    session, harness = task_reviews.task_context",
+           "                with _state_lock():\n                    session, harness = task_reviews.task_context",
+           ["test_journal_repair.ReviewJournal.test_a_later_use_of_the_same_task_is_recorded"]),
+    Mutant("RJ5", "the journal's repair writes through a linked anchor", "engine/task_reviews.py",
+           "        return ledger.reanchor(_checked_journal())", "        return ledger.reanchor(journal())",
+           ["test_journal_repair.ReviewJournal.test_a_linked_anchor_is_never_written_through"]),
+    Mutant("RJ6", "a journal the repair refuses stops the proposal queue", "engine/task_reviews.py",
+           "    try:\n        return ledger.reanchor(_checked_journal())\n    except ledger.LedgerError:\n"
+           "        return False",
+           "    return ledger.reanchor(_checked_journal())",
+           ["test_journal_repair.ReviewJournal.test_a_linked_anchor_is_never_written_through"]),
 ]
 
 

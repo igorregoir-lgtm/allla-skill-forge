@@ -489,11 +489,11 @@ class OneWayIn(unittest.TestCase):
                 visit(child, inner)
 
         visit(tree, "")
-        # Telemetry, the review journal and the purge write no proposal and no ledger line, and
-        # a use that goes on to suggest a test settles inside _suggest_test_locked before it does.
-        # _queue_lock is the one place that wraps the plain lock for everything else.
-        self.assertEqual(sorted(plain), ["_append_jsonl", "_note_use", "_queue_lock", "cmd_purge_prompts",
-                                         "cmd_reviews"])
+        # Telemetry and the purge write no proposal and no ledger line, a use that reads nothing
+        # first writes only its own journal line, and a use that goes on to suggest a test settles
+        # inside _suggest_test_locked before it does. _queue_lock is the one place that wraps the
+        # plain lock for everything else.
+        self.assertEqual(sorted(plain), ["_append_jsonl", "_note_use", "_queue_lock", "cmd_purge_prompts"])
 
 
 if __name__ == "__main__":
