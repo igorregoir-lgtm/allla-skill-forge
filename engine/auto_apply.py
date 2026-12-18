@@ -278,8 +278,9 @@ def _check_retry_sources(folder, tests):
 
 @contextlib.contextmanager
 def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None,
-          rejection=None, lineage=frozenset()):
-    """Caller serializes installations. Keep originals until the application event is durable.
+          rejection=None, lineage=frozenset(), durable=None):
+    """Caller serializes installations. Keep originals until the application event is durable:
+    `durable()` says so when a failure reaches the block, and from then on nothing is undone.
 
     When a registered test rejects the edit, `rejection` (a dict) receives the candidate bytes and
     the bounded case output, in memory, for the caller to keep after the rollback. Never `attempt`
@@ -430,6 +431,8 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                              if testing else {k: digest(v) for k, v in changed.items()}), **evidence,
                    "log_sha": digest(row.encode())}
         except BaseException as failure:
+            if durable is not None and durable():
+                raise  # the ledger holds the application: what failed after it undoes nothing
             incomplete = False
             if registration:
                 try:

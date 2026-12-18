@@ -587,15 +587,27 @@ def _staged_step_is_recorded(staged: Path, slug: str, states: Dict[str, Dict[str
         return False
 
 
+def _staged_as_applied(staged: Path) -> bool:
+    """Whether a staged file is the receipt of a finished application. One the ledger never
+    recorded was staged after the effect was in place and checked, by a process that then died."""
+    try:
+        obj = ledger.loads(staged.read_text(encoding="utf-8"))
+        return isinstance(obj, dict) and obj.get("applied") is True and "application" in obj
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 def _settle_interrupted() -> None:
     """Runs with the exclusive state lock held. A command that stopped half-way leaves one of
     three things, and each is finished or discarded here:
 
     - a ledger line without its anchor: the anchor is brought up to it (ledger.reanchor);
     - a line of the review journal without its anchor: the same (task_reviews.finish_interrupted);
-    - a staged proposal file (see _commit): it takes its final name when the ledger holds exactly
-      the step it describes, and is deleted when it does not, because then the step never
-      happened. The ledger decides. A staged file is never a way around it.
+    - a staged proposal file (see _commit and _record_attempt): it takes its final name when the
+      ledger holds exactly the step it describes, and is deleted when it does not, because then
+      the step never happened. The ledger decides. A staged file is never a way around it, and
+      that holds for the receipt of an application too: one the ledger never recorded is dropped,
+      and the person is told that the effect may be in place.
 
     A damaged ledger settles nothing: the files stay as they are, for a person to look at."""
     try:
@@ -618,9 +630,15 @@ def _settle_interrupted() -> None:
                 os.replace(path, target)
                 print("[skill-forge] finished an interrupted write: proposal %s" % target.stem, file=sys.stderr)
             else:
+                installed = _staged_as_applied(path)
                 path.unlink()
-                print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
-                      file=sys.stderr)
+                if installed:
+                    print("[skill-forge] the application of proposal %s was interrupted before its record: its "
+                          "effect may already be in place. Run --retry %s to finish it."
+                          % (target.stem, target.stem), file=sys.stderr)
+                else:
+                    print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
+                          file=sys.stderr)
     except OSError as exc:
         print("[skill-forge] an interrupted write could not be settled (%s)" % exc.__class__.__name__,
               file=sys.stderr)
@@ -961,7 +979,14 @@ def _retryable_test(prop, attempt, selection):
             and bool(failures) and all(t.get("reason") == "timeout" or t.get("exit_code") == 75 for t in failures))
 
 
-def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool]) -> dict:
+def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool], *,
+                    recorded: Optional[Callable[[], None]] = None) -> dict:
+    """One step of an application: started, applied or failed. Staged, recorded and named like any
+    step (see _commit), and its ledger line is the point of no return for the effect too, the edit
+    to the skill or the registered test. `recorded` is called as soon as the line is there, so the
+    caller stops undoing. A line that is there stays a success whatever failed after it, its anchor
+    or the new name of the file: the next command finishes both. A line that never got there takes
+    its staged file with it, and the failure goes on to undo the effect."""
     event = "application_started" if success is None else "applied" if success else "application_failed"
     updated = dict(prop, application=report)
     if success:
@@ -973,29 +998,25 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
         body["error"] = report["error"]
     elif success:
         body.update(report)
-    if not success:
-        # No installed edit to undo. The normal staged commit recovers an interrupted queue write.
-        try:
-            _commit(fpath, updated, body)
-        except OSError:
-            if "retry" not in report:
-                raise
-            # A Windows reader can briefly block the last rename after the ledger committed.
-            # Reconcile under the same lock before deciding whether a worker must be woken.
-            _settle_interrupted()
-            states, _, problems = _ledger_view(start=False)
-            if (problems or _ledger_refusal(updated, states)
-                    or _find_single_proposal(prop["slug"]) != dict(updated, _file=str(fpath))):
-                raise
-        return updated
-    # The queue lock hides the intermediate projection. A failed write can still undo the edit.
-    _atomic_write_json(fpath, updated)
+    staged = _staged_path(fpath)
+    _atomic_write_json(staged, updated)
     try:
         ledger.append(paths.ledger_path(), body)
-        return updated
-    except (OSError, ledger.LedgerError):
-        _atomic_write_json(fpath, prop)
-        raise
+    except BaseException as exc:
+        if not ledger.ends_with(paths.ledger_path(), body):
+            with contextlib.suppress(OSError):
+                staged.unlink()
+            raise
+        if recorded:
+            recorded()
+        if not isinstance(exc, (OSError, ledger.LedgerError)):
+            raise  # an interruption goes on; it no longer undoes anything
+    else:
+        if recorded:
+            recorded()
+    with contextlib.suppress(OSError):
+        os.replace(staged, fpath)
+    return updated
 
 
 def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None, wakeups=None) -> int:
@@ -1010,7 +1031,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
         if problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states):
             raise ledger.LedgerError("proposal changed during application")
 
-    def record(report, success, failure=None):
+    def record(report, success, failure=None, recorded=None):
         # Nothing is committed until the original, still active acceptance is verified.
         with (_queue_lock() if background else contextlib.nullcontext()):
             check_decision()
@@ -1029,7 +1050,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
                 report["unverified_link"] = failure.label
                 if failure.conflict:
                     report["link_conflict"] = True
-            return _record_attempt(fpath, prop, _now_iso(), report, success)
+            return _record_attempt(fpath, prop, _now_iso(), report, success, recorded=recorded)
 
     before_author = None
     if author:
@@ -1072,15 +1093,16 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
             attempt["retry_number"] = retry["number"]
         attempts.append(attempt)
         rejection = {}
+        in_ledger = []  # filled once the ledger holds this attempt's `applied` line
         try:
             if number > 1:
                 with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
                                   selection=selection, before_author=before_author, rejection=rejection,
-                                  lineage=lineage) as report:
+                                  lineage=lineage, durable=lambda: bool(in_ledger)) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
-                record(dict(report, attempts=attempts), True)
+                record(dict(report, attempts=attempts), True, recorded=lambda: in_ledger.append(True))
             # Outside the application: a stumble here can no longer undo the installed edit.
             _prune_failure_evidence()
             return 0
