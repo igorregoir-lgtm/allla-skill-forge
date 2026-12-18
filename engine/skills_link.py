@@ -9,9 +9,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import stat
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,7 +33,7 @@ def _points_into(link_path: Path, store_real: str, expected_name: Optional[str] 
     else:
         target_abs = os.path.normpath(os.path.join(str(link_path.parent), raw_target))
     parent_real = os.path.realpath(os.path.dirname(target_abs))
-    if parent_real != store_real:
+    if Path(parent_real) != Path(store_real):
         return False
     if expected_name is not None and os.path.basename(target_abs) != expected_name:
         return False
@@ -48,51 +49,130 @@ def _skills_in(store: Path) -> List[str]:
     )
 
 
-def _load_remembered() -> Tuple[Optional[List[str]], Dict[str, List[str]], str]:
-    """The stores linked from before, or None and why when the record cannot be read. An unreadable
-    record recognises nothing: a link it would have named stays where it is, as a collision."""
+def _load_remembered():
+    """Accept both older registries. Never fall back to guessed paths on a damaged record."""
     record = paths.linked_stores_path()
-    if not record.exists():
-        return [], {}, ""
     try:
+        try:
+            info = record.lstat()
+        except FileNotFoundError:
+            return [], {}, {}, ""
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 1024 * 1024
+                or getattr(info, "st_file_attributes", 0) & 0x400):
+            raise ValueError("unsafe registry")
         data = json.loads(record.read_text(encoding="utf-8"))
         stores = data.get("stores") if isinstance(data, dict) else None
-        if not isinstance(stores, list) or not all(isinstance(s, str) for s in stores):
+        if (not isinstance(stores, list) or not all(isinstance(s, str) and Path(s).is_absolute() for s in stores)
+                or len(set(map(Path, stores))) != len(stores)):
             raise ValueError("not {stores: [...]}")
         targets = data.get("targets", {})
-        if not isinstance(targets, dict) or any(
-                not isinstance(labels, list) or not all(isinstance(v, str) for v in labels)
-                for labels in targets.values()):
+        if not isinstance(targets, dict) or set(targets).difference(stores) or any(
+                not isinstance(labels, list) or not all(isinstance(v, str) and v in paths.TOOL_SKILL_DIRS for v in labels)
+                or len(set(labels)) != len(labels) for labels in targets.values()):
             raise ValueError("invalid installation targets")
-        return stores, targets, ""
+        saved = data.get("destinations", {})
+        if not isinstance(saved, dict) or any(
+                not isinstance(pins, dict) or key not in targets or set(pins) != set(targets[key])
+                for key, pins in saved.items()):
+            raise ValueError("invalid installation folders")
+        return stores, targets, saved, ""
     except (OSError, ValueError) as exc:
-        return None, {}, "%s cannot be read (%s): fix or delete it; until then no link left at a previous location is recognised" % (
+        return None, {}, {}, "%s cannot be read (%s): check the installation record before relinking" % (
             record, exc.__class__.__name__)
 
 
-def _save_remembered(stores: List[str], targets: Dict[str, List[str]]) -> None:
-    registry = {"stores": stores, "targets": {k: v for k, v in targets.items() if k in stores}}
-    kit_io.atomic_write_text(paths.linked_stores_path(), json.dumps(registry, indent=2) + "\n")
+def _save_remembered(stores, targets, saved):
+    registry = {"stores": stores, "targets": {k: v for k, v in targets.items() if k in stores},
+                "destinations": {k: v for k, v in saved.items() if k in stores}}
+    kit_io.atomic_write_text(paths.linked_stores_path(), json.dumps(registry, indent=2) + "\n", mode=0o600)
 
 
-def linked_destinations(store: Path) -> List[Tuple[Path, str]]:
-    """Use only linked hosts. A registry label never supplies a filesystem path."""
-    stores, targets, error = _load_remembered()
+def _directory(path: Path) -> list[int]:
+    """Reject redirects, including Windows junctions, before resolving or creating anything."""
+    if not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\\\"):
+        raise ValueError("expected a local absolute path")
+    for entry in (*reversed(path.parents), path):
+        info = entry.lstat()
+        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("redirected folder")
+    return [info.st_dev, info.st_ino]
+
+
+def _pin(target: Path, store: Path) -> dict:
+    return {"path": str(target), "directory": _directory(target), "store": _directory(store)}
+
+
+def _live_link(target: Path, key: str) -> bool:
+    return any(_points_into(child, key, child.name) and (child / "SKILL.md").is_file()
+               and (child / "SKILL.md").samefile(Path(key) / child.name / "SKILL.md")
+               for child in target.iterdir())
+
+
+class DestinationError(ValueError):
+    """Only fixed tool names and messages may reach an application receipt."""
+
+    def __init__(self, label, problem="cannot verify the installed folder"):
+        self.label = label
+        self.conflict = problem in ("local skill collision", "unexpected skill link")
+        super().__init__(f"{label}: {problem}. Check the original installation")
+
+
+def _verified_folder(label, current, key, pin, *, removing=False):
+    try:
+        if pin is None and current is not None:  # A legacy label cannot vouch for an empty folder.
+            _directory(current)
+            if _live_link(current, key):
+                return current
+        elif isinstance(pin, dict) and isinstance(pin.get("path"), str):
+            target = Path(pin["path"])
+            suffix = paths.TOOL_SKILL_DIRS[label]
+            if (Path(*target.parts[-len(suffix.parts):]) == suffix
+                    and pin.get("directory") == _directory(target)):
+                # Uninstall only unlinks exact symlinks. Their old store may have moved.
+                if removing and not Path(key).exists():
+                    return target
+                if pin.get("store") == _directory(Path(key)) and (target == current or _live_link(target, key)):
+                    return target
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise DestinationError(label)
+
+
+def _installed_folders(key, targets, saved, recovered=None, *, removing=False):
+    try:
+        current = {label: folder for folder, label in paths.global_tool_targets()}
+    except (OSError, RuntimeError, ValueError):
+        # A review window may not have a usable home. Only verified installations qualify.
+        current = {}
+    if key not in targets:  # Earliest versions recorded only the store.
+        result = []
+        for label, folder in current.items():
+            if folder.is_dir() and not folder.is_symlink():
+                _directory(folder)
+                if _live_link(folder, key):
+                    result.append((folder, label))
+        return result
+    result = []
+    for label in targets[key]:
+        pin = saved.get(key, {}).get(label)
+        if key in saved and pin is None:
+            raise DestinationError(label)
+        target = _verified_folder(label, current.get(label), key, pin, removing=removing)
+        if recovered is not None and current.get(label) != target:
+            recovered.append(label)
+        result.append((target, label))
+    return result
+
+
+def linked_destinations(store: Path, recovered=None) -> List[Tuple[Path, str]]:
+    """Resolve only the selected store. Never search other profiles or change process settings."""
+    stores, targets, saved, error = _load_remembered()
     if error:
         raise ValueError("cannot verify linked-stores.json")
-    key = os.path.realpath(str(store))
-    if key not in stores:
+    key = next((s for s in stores if Path(s) == store), None)
+    if key is None:
         return []  # Native plugins and unlinked stores have no global links to create.
-    destinations = []
-    for target, label in paths.global_tool_targets():
-        if key in targets:
-            if label in targets[key]:
-                destinations.append((target, label))
-        elif (not target.is_symlink() and target.is_dir()
-              and any(_points_into(child, key) for child in target.iterdir())):
-            # A previous version recorded the store but not the tools. Require a live link.
-            destinations.append((target, label))
-    return destinations
+    return _installed_folders(key, targets, saved, recovered)
 
 
 def run_link(
@@ -104,10 +184,12 @@ def run_link(
     store_real = os.path.realpath(str(store))
     skills = _skills_in(store)
     dry = dry_run or check_only
-    remembered, targets, record_problem = _load_remembered()
-    installed = []
+    remembered, targets, saved, record_problem = _load_remembered()
+    # A reinstall from a process that cannot see all the agents must not forget them.
+    pins = saved.get(store_real, {}).copy()
     if record_problem:
         print("skills_link: %s" % record_problem, file=sys.stderr)
+        return EXIT_REFUSED
     # A store this machine linked from that is gone from the disk was moved or deleted: its links are
     # this kit's to fix. A remembered store that still exists is another store in use and is left alone.
     stale = [s for s in (remembered or []) if s != store_real and not os.path.isdir(s)]
@@ -120,8 +202,16 @@ def run_link(
     if dry:
         print("*** DRY RUN / CHECK — no filesystem changes ***")
 
-    for target, label in paths.global_tool_targets():
-        parent = target.parent
+    # Preflight every registered location before removing even the first link.
+    keys = [k for k in remembered if every_store or Path(k) == Path(store_real) or k in stale]
+    if remove and keys:
+        tools = list(dict.fromkeys(pair for k in keys
+                                   for pair in _installed_folders(k, targets, saved, removing=True)))
+    else:
+        tools = paths.global_tool_targets()
+
+    for target, label in tools:
+        parent = target.parent.parent if label == "Hermes" and not target.parent.exists() else target.parent
         if not parent.exists() and not target.exists():
             print("  %-13s skipped (tool directory %s not present)" % (label, parent))
             continue
@@ -131,6 +221,12 @@ def run_link(
             continue
         if target.exists() and not target.is_dir():
             print("  %-13s SKIPPED: %s exists as a non-directory — resolve manually" % (label, target))
+            total_collisions += 1
+            continue
+        try:
+            _directory(target if target.exists() else parent)
+        except (OSError, ValueError):
+            print("  %-13s SKIPPED: unsafe or unavailable folder" % label)
             total_collisions += 1
             continue
         if remove:
@@ -147,7 +243,6 @@ def run_link(
 
         if not dry:
             target.mkdir(parents=True, exist_ok=True)
-            installed.append(label)
 
         broken: List[str] = []
         moved: List[str] = []
@@ -174,7 +269,7 @@ def run_link(
                 continue
             if not dry:
                 try:
-                    os.symlink(str(store / name), str(dst))
+                    os.symlink(str(Path(store_real) / name), str(dst), target_is_directory=True)
                 except FileExistsError:
                     if _points_into(dst, store_real, expected_name=name):
                         already.append(name)
@@ -189,6 +284,9 @@ def run_link(
                     continue
             made.append(name)
 
+        # A failed replacement must not displace a working profile in the registry.
+        if not dry and (label not in pins or not (collided or unlinked)):
+            pins[label] = _pin(target.resolve(strict=True), Path(store_real))
         own = sorted(
             n for n in existing
             if n not in skills and not n.startswith(".") and (target / n).is_dir()
@@ -209,15 +307,18 @@ def run_link(
         if unlinked:
             print("      NOT LINKED (the system refused the link): %s" % ", ".join(unlinked))
 
-    if not dry and remembered is not None:
+    if remove and total_collisions:
+        return EXIT_REFUSED
+    if not dry:
         if remove:
             keep = [] if every_store else [s for s in remembered if s != store_real and s not in stale]
         else:
             keep = [s for s in remembered if s not in stale and s != store_real] + [store_real]
-        if keep != remembered or (not remove and targets.get(store_real) != installed):
+        if keep != remembered or (not remove and saved.get(store_real) != pins):
             if not remove:
-                targets[store_real] = installed
-            _save_remembered(keep, targets)
+                targets[store_real] = list(pins)
+                saved[store_real] = pins
+            _save_remembered(keep, targets, saved)
 
     if check_only and (total_collisions or total_broken or total_moved):
         print("check failed: %d collision(s), %d broken symlink(s), %d link(s) at a previous location of the store "
@@ -246,8 +347,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = p.parse_args(argv)
     if args.every_store and not args.remove:
         p.error("--all only goes with --remove")
-    return run_link(paths.store_dir(args.store), dry_run=args.dry_run, remove=args.remove,
-                    check_only=args.check, every_store=args.every_store)
+    try:
+        return run_link(paths.store_dir(args.store), dry_run=args.dry_run, remove=args.remove,
+                        check_only=args.check, every_store=args.every_store)
+    except (ValueError, OSError) as exc:
+        print("skills_link: %s" % exc, file=sys.stderr)
+        return EXIT_REFUSED
 
 
 if __name__ == "__main__":

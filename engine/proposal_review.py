@@ -256,10 +256,25 @@ def application_summary(proposal: dict, pt: bool) -> str:
         status = "Proposta rejeitada." if pt else "Proposal rejected."
     elif proposal.get("status") == "pending":
         status = "Aguardando decisão." if pt else "Awaiting a decision."
+    elif app.get("unverified_link"):
+        name, slug = app["unverified_link"], proposal["slug"]
+        if app.get("link_conflict"):
+            return (f"Aprovação preservada. Há uma cópia local ou outro atalho em {name}. "
+                    f"Confira o conflito antes de usar --retry {slug}." if pt else
+                    f"Approval saved. A local copy or another link exists in {name}. "
+                    f"Check the conflict before using --retry {slug}.")
+        return (f"Aprovação preservada. Não foi possível confirmar a pasta do agente {name}. "
+                f"Restaure a pasta original e use --retry {slug}." if pt else
+                f"Approval saved. Could not verify the {name} folder. "
+                f"Restore the original folder and use --retry {slug}.")
     elif app.get("error"):
         status = "Aceita, mas a aplicação falhou." if pt else "Accepted, but application failed."
     else:
         status = "Aceita, aplicação pendente." if pt else "Accepted, application pending."
+    if proposal.get("applied") and app.get("recovered_links"):
+        names = ", ".join(app["recovered_links"])
+        status += (f" O kit recuperou automaticamente o perfil original do {names}." if pt else
+                   f" Automatically recovered the installed folder for {names}.")
     functional = app.get("functional", {})
     code = functional.get("status", "not_run")
     if code == "passed" and not functional_verified(proposal):

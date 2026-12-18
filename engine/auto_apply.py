@@ -168,22 +168,37 @@ def _check_assertions(plan: dict, contents: dict) -> list:
     return ["content assertions"] if required or forbidden else []
 
 
-def _sync(folder: Path, created_links: list, originals: dict) -> list:
+def check_destinations(folder: Path, recovered=None) -> list:
+    """Check the installed folders and any local copy before writing or asking an author."""
+    destinations = skills_link.linked_destinations(folder.parent, recovered)
+    for target, label in destinations:
+        link = target / folder.name
+        if link.is_symlink():
+            if not skills_link._points_into(link, str(folder.parent), folder.name):
+                raise skills_link.DestinationError(label, "unexpected skill link")
+        elif link.exists():
+            raise skills_link.DestinationError(label, "local skill collision")
+    return destinations
+
+
+def _sync(folder: Path, created_links: list, originals: dict, expected: list) -> list:
     """Refresh discovery and check only the approved skill in already linked tools."""
     store = folder.parent
     labels = []
-    for target, label in skills_link.linked_destinations(store):
+    if skills_link.linked_destinations(store) != expected:
+        raise ValueError("linked destinations changed during application")
+    for target, label in expected:
         if not _regular(target, directory=True) or target.resolve() != target:
-            raise ValueError("linked folder unavailable or redirected for " + label)
+            raise skills_link.DestinationError(label)
         link = target / folder.name
         if not link.is_symlink():
             if link.exists():
-                raise ValueError("local skill collision in " + label)
+                raise skills_link.DestinationError(label, "local skill collision")
             link.symlink_to(folder, target_is_directory=True)
             created_links.append(link)
         if (not skills_link._points_into(link, str(store), folder.name)
                 or not (link / "SKILL.md").samefile(folder / "SKILL.md")):
-            raise ValueError("unexpected skill link in " + label)
+            raise skills_link.DestinationError(label, "unexpected skill link")
         labels.append(label)
     index = paths.match_index_path()
     previous = index.read_bytes() if _regular(index) else None
@@ -238,7 +253,7 @@ def _log_path(folder: Path) -> Path:
 
 
 @contextlib.contextmanager
-def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None):
+def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None):
     """Caller serializes installations. Keep originals until the application event is durable."""
     if attempt is None:
         attempt = {}
@@ -248,6 +263,10 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     if plan["store"] != _store_id(store):
         raise ValueError("target store changed since proposal")
     folder = _folder(store, proposal["skill"], proposal["kind"])
+    recovered = []
+    destinations = check_destinations(folder, recovered)
+    if before_author is not None and destinations != before_author:
+        raise ValueError("linked destinations changed during test preparation")
     testing = plan["mode"] == "functional-test"
     if testing:
         target_script = plan.get("case", {}).get("target")
@@ -329,7 +348,9 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
                 raise ValueError("skill changed during functional tests")
             attempt["stage"] = "sync"
-            links = _sync(folder, created_links, originals)
+            links = _sync(folder, created_links, originals, destinations)
+            if recovered:
+                evidence["recovered_links"] = recovered
             checks.append("search index")
             if links:
                 checks.append("linked destinations")

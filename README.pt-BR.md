@@ -102,6 +102,8 @@ Se preferir, execute o comando abaixo na pasta do kit instalado. Se usou o marke
 
 **Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. A opção `--project-rules` faz essa inclusão por você.
 
+**Usa um perfil personalizado do Hermes?** Antes de instalar, defina `HERMES_HOME` com o caminho completo desse perfil. O instalador guarda a pasta em que criou os atalhos de cada agente. Se uma instalação antiga guardou apenas os nomes dos agentes, rode o instalador novamente com o mesmo perfil, acervo e pasta de dados.
+
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 cd allla-skill-forge
@@ -151,6 +153,8 @@ python3 engine/session_learning.py --review
 No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo.
 
 Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
+
+**Abriu a janela de aprovação em outro perfil?** Mantenha o mesmo acervo, o histórico e a pasta de dados (`SKILLFORGE_DATA` ou `PLUGIN_DATA`). Mesmo que `HOME`, `USERPROFILE` ou `HERMES_HOME` aponte para outro lugar, o Skill-Forge reencontra a pasta original do Hermes e a confere antes de criar o teste e ao sincronizar. Tudo acontece automaticamente, sem alterar suas configurações nem pedir outra aprovação.
 
 #### Confira cada avaliação, mesmo sem proposta
 
@@ -269,6 +273,8 @@ python3 engine/session_learning.py --receipt "<slug>"
 
 **3. Confira o comprovante.** O Skill-Forge verifica o histórico e mostra o resultado. Nos testes funcionais, `passed` indica que os testes cadastrados passaram na versão instalada. Se aparecer `not_configured`, a skill não tem teste cadastrado. O kit ainda confere os arquivos, atualiza a busca e verifica os atalhos. Use `--receipt "<slug>" --json` para ver os detalhes. O campo `applied` informa se a instalação foi concluída e `functional_verified` indica se os testes passaram.
 
+Se o Skill-Forge recuperou a pasta original do Hermes, o comprovante mostra essa informação. No formato JSON, procure `Hermes` em `application.recovered_links`.
+
 **Quer conferir o teste agora?** Na pasta do kit, troque `orders` pelo nome da sua skill. O primeiro comando lista os testes. O segundo os executa sem abrir uma proposta nem alterar a decisão. Para conferir um cadastro automático, procure também os dois resultados `detected` em `application.controls` no comprovante.
 
 ```bash
@@ -286,7 +292,7 @@ Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadas
 
 **Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor trata comandos da proposta como texto. Se o teste isolado cobrir um programa Python da skill, o kit executa a versão instalada dentro do Docker.
 
-**Se algo der errado**, o Skill-Forge preserva sua aprovação. Consulte o motivo em `--pending`. Se o Codex estava indisponível, restabeleça o acesso e use `--retry "<slug>"` para criar o teste que falta. Se já houver um teste anexado, o kit reutiliza esse mesmo teste. Você não precisa aprovar de novo.
+**Se algo der errado**, o Skill-Forge preserva sua aprovação. Consulte o motivo em `--pending`. Se a pasta do Hermes sumiu, foi substituída ou redirecionada, o kit pausa a atualização e preserva os demais perfis. Restaure a pasta original ou, se o Codex estava indisponível, restabeleça o acesso. Depois, use `--retry "<slug>"` com o identificador completo da proposta. O kit reutiliza o teste anexado ou pede ao Codex que crie o teste que falta, se você aprovou essa opção.
 
 Ao atualizar uma skill, o kit faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior. Depois de resolver o problema, o agente pode repetir a mesma edição. Se a edição mudar, você recebe uma nova proposta.
 
@@ -359,6 +365,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 |---|---|---|
 | `SKILLFORGE_ROOT` | pasta do kit que contém `engine/` | Raiz da instalação do kit. O motor nunca lê `~/.skillforge/root`; esse arquivo é o último recurso dos trechos de shell dentro das skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (ou `PLUGIN_DATA`) | Pasta base para estado, logs e índice |
+| `HERMES_HOME` | `~/.hermes` | Caminho absoluto do perfil do Hermes. O instalador cria os atalhos das skills em `skills/skill-forge` dentro desse perfil. |
 | `SKILLFORGE_STORE` | Acervo salvo pela instalação, depois `$SKILLFORGE_DATA/skills` com skills ou `<root>/skills` | Define o acervo da sessão. A opção explícita `--store` tem prioridade. A instalação universal salva a seleção em `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 | `SKILLFORGE_HIGH_IMPACT` | não definida | Nomes das skills sensíveis, separados por vírgulas, para propor um teste após uma tarefa confirmada |

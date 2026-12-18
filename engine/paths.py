@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -108,15 +109,25 @@ def match_index_path() -> Path:
     return data_dir() / "skill-match-index.json"
 
 
+TOOL_SKILL_DIRS = {
+    "Claude Code": Path(".claude/skills"),
+    "Codex": Path(".codex/skills"),
+    "Grok CLI": Path(".grok/skills"),
+    "Antigravity": Path(".gemini/config/skills"),
+    "Hermes": Path("skills/skill-forge"),  # Relative to the selected Hermes profile.
+}
+
+
 def global_tool_targets(home: Optional[Path] = None) -> List[Tuple[Path, str]]:
     h = (home or Path.home()).expanduser().resolve()
-    return [
-        (h / ".claude" / "skills", "Claude Code"),
-        (h / ".codex" / "skills", "Codex"),
-        (h / ".grok" / "skills", "Grok CLI"),
-        (h / ".gemini" / "config" / "skills", "Antigravity"),
-        (h / ".hermes" / "skills" / "skill-forge", "Hermes"),
-    ]
+    profile = os.environ.get("HERMES_HOME") if home is None else None
+    hermes = Path(profile).expanduser() if profile else h / ".hermes"
+    if not hermes.is_absolute() or ".." in hermes.parts:
+        raise ValueError("Use an absolute path for HERMES_HOME.")
+    # macOS aliases for the system temporary directories, including profiles under /var/folders.
+    if sys.platform == "darwin" and hermes.parts[1:2] in (("var",), ("tmp",)):
+        hermes = Path("/private").joinpath(*hermes.parts[1:])
+    return [((hermes if name == "Hermes" else h) / suffix, name) for name, suffix in TOOL_SKILL_DIRS.items()]
 
 
 if __name__ == "__main__":

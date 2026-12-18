@@ -45,10 +45,12 @@ class Isolation(unittest.TestCase):
             "CLAUDE_PLUGIN_ROOT": "/elsewhere/plugin",
             "CLAUDE_PLUGIN_DATA": "/elsewhere/plugin-data",
             "PLUGIN_OPTION_TEAM": "private",
+            "HERMES_HOME": str(self.machine / "private-profile"),
         })
         leaked = sorted(k for k in case.env if k.startswith(ENGINE_PREFIXES) and k not in OWNED)
         self.assertEqual(leaked, [], "settings of this machine reached the tests")
         self.assertEqual(case.env["SKILLFORGE_TEST_AUTHOR"], "off")
+        self.assertNotIn("HERMES_HOME", case.env)
         res = subprocess.run(
             [sys.executable, "-c", "import paths; print(paths.skill_log_path())"],
             cwd=str(KIT_ROOT / "engine"), env=case.env, capture_output=True, text=True, check=False)

@@ -1,8 +1,14 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.9.0 can also suggest a functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.10.0 can also suggest a functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
+
+## Recover the installed Hermes profile
+
+An approval window may open under a different user profile. As long as it uses the same Skill-Forge data folder, skills store and log, the kit can find the original Hermes folder and complete the approved work. It checks the folder before asking Codex to write a test and again when syncing. A verified recovery lists `Hermes` in `application.recovered_links` on the JSON receipt.
+
+For an older installation that recorded only agent names, run the updated installer once from the original profile with the same store and data folder. Set `HERMES_HOME` to the full profile path if you use a custom location. If the original folder is missing or has been replaced or redirected, restore the correct folder before running `--retry SLUG`. The approval and any attached test stay on record.
 
 ## Review in sequence
 

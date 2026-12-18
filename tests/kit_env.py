@@ -32,7 +32,7 @@ BASH = _find_bash()
 # Settings of the machine that runs the suite. SKILLFORGE_LOG would point the engine at the owner's
 # real SKILL-LOG.md, and git exports GIT_DIR to the hooks it runs, which would send every
 # `git init` of a test to the real repository. None of them reaches a test.
-MACHINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_", "GIT_")
+MACHINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_", "GIT_", "HERMES_HOME")
 
 
 class KitEnvCase(unittest.TestCase):
