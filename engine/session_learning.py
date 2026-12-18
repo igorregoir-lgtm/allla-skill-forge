@@ -33,6 +33,7 @@ import paths  # noqa: E402
 import proposal_review  # noqa: E402
 import review_hooks  # noqa: E402
 import skill_match  # noqa: E402
+import skills_link  # noqa: E402
 import task_reviews  # noqa: E402
 import test_preparation  # noqa: E402
 import usage  # noqa: E402
@@ -864,7 +865,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
         if problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states):
             raise ledger.LedgerError("proposal changed during application")
 
-    def record(report, success):
+    def record(report, success, failure=None):
         # Nothing is committed until the original, still active acceptance is verified.
         with (_state_lock() if background else contextlib.nullcontext()):
             check_decision()
@@ -877,14 +878,20 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 report = dict(report, test_author="codex")
             if not success and "destination" in prop.get("application", {}):
                 report = dict(report, destination=prop["application"]["destination"])
+            if isinstance(failure, skills_link.DestinationError):
+                report["unverified_link"] = failure.label
+                if failure.conflict:
+                    report["link_conflict"] = True
             _record_attempt(fpath, prop, _now_iso(), report, success)
 
+    before_author = None
     if author:
         if not background or prop.get("application", {}).get("destination") != _destination():
             print("Use the original installation to prepare this test.", file=sys.stderr)
             return EXIT_REFUSED
         started = _now_iso()
         try:
+            before_author = auto_apply.check_destinations(paths.store_dir() / prop["skill"])
             source, target = test_preparation.generate(prop)
             with _state_lock():
                 check_decision()
@@ -892,12 +899,12 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 prop = _seal_test(fpath, prop, plan)
         except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else type(exc).__name__
-            attempt = {"number": 1, "stage": "author", "status": "failed", "error": reason,
+            attempt = {"number": 1, "stage": "prepare" if before_author is None else "author",
+                       "status": "failed", "error": reason,
                        "started_at": started, "finished_at": _now_iso(), "checks": [],
                        "functional": {"status": "not_run", "tests": []}}
             try:
-                record({"error": reason, "attempts": [attempt],
-                        "functional": attempt["functional"]}, False)
+                record({"error": reason, "attempts": [attempt], "functional": attempt["functional"]}, False, exc)
             except (OSError, ledger.LedgerError):
                 print("Approval changed or unavailable during test preparation.", file=sys.stderr)
                 return EXIT_ERROR
@@ -913,7 +920,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 with (_state_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
-                                  selection=selection) as report:
+                                  selection=selection, before_author=before_author) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
                 record(dict(report, attempts=attempts), True)
             return 0
@@ -930,7 +937,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                   file=sys.stderr)
             try:
                 record({"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
-                        "functional": attempt.get("functional", {"status": "not_run", "tests": []})}, False)
+                        "functional": attempt.get("functional", {"status": "not_run", "tests": []})}, False, exc)
             except (OSError, ledger.LedgerError):
                 print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
                 return EXIT_ERROR
@@ -1258,7 +1265,9 @@ def cmd_receipt(slug, as_json=False, language=""):
     summary = proposal_review.application_summary(prop, pt)
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
                   functional_verified=verified, application=app, summary=summary)
-    if (prop.get("advice", {}).get("test_base") and "change" not in prop
+    if prop["status"] == "accepted" and not applied and app.get("unverified_link"):
+        result["next_action"] = "--retry " + slug
+    elif (prop.get("advice", {}).get("test_base") and "change" not in prop
             and prop["status"] != "rejected" and app.get("state") not in ("queued", "running")):
         result["needs_test_case"] = True
         result["next_action"] = _case_action(slug)

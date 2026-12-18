@@ -139,7 +139,12 @@ def validate_store(store: Path, check_globals: bool = True, only_skill: Optional
 
     scan_dirs = [store]
     if check_globals:
-        for t, _ in paths.global_tool_targets():
+        try:
+            tools = paths.global_tool_targets()
+        except (ValueError, RuntimeError) as exc:
+            tools = []
+            errors.append(str(exc))
+        for t, _ in tools:
             if t.is_symlink() and not t.exists():
                 errors.append("broken symlink: %s" % t)
             elif t.is_dir():

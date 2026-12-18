@@ -102,6 +102,8 @@ You can also run the following command from the installed kit folder. For a mark
 
 **Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
 
+**Using a custom Hermes profile?** Before installing, set `HERMES_HOME` to the full path of that profile. The installer remembers where it linked each agent’s skills. If an older installation saved only agent names, run the installer again with the same profile, skills folder and data folder.
+
 ```bash
 git clone https://github.com/igorregoir-lgtm/allla-skill-forge.git
 cd allla-skill-forge
@@ -151,6 +153,8 @@ python3 engine/session_learning.py --review
 On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
+
+**Opened the review window under a different profile?** Keep the same skills folder, history and data folder (`SKILLFORGE_DATA` or `PLUGIN_DATA`). Even if `HOME`, `USERPROFILE` or `HERMES_HOME` points elsewhere, Skill-Forge automatically checks the original Hermes folder before writing the test and again when syncing. It uses that folder without changing your settings or asking for another approval.
 
 #### Check every review, even when there’s no proposal
 
@@ -269,6 +273,8 @@ python3 engine/session_learning.py --receipt "<slug>"
 
 **3. Check the receipt.** Skill-Forge verifies the history and shows the outcome. For functional tests, `passed` means the registered tests passed on the installed skill. With `not_configured`, there was no test to run. The kit still checks the files, updates search and verifies links. Use `--receipt "<slug>" --json` for details. Look for `applied` to confirm installation and `functional_verified` to confirm the tests passed.
 
+If Skill-Forge recovered the original Hermes folder, the receipt says so. In the JSON receipt, look for `Hermes` in `application.recovered_links`.
+
 **Want to check the test now?** From the kit folder, replace `orders` with your skill name. The first command lists the tests. The second runs them without opening a proposal or changing a decision. For an automatic registration, also look for two `detected` results in `application.controls` on the receipt.
 
 ```bash
@@ -286,7 +292,7 @@ If the test file changes, review it and register it again. To remove the registr
 
 **Writing proposals in the terminal?** For an existing skill, `--text` alone or `--text-from` now supplies the exact paragraph to append. To keep your explanation separate, use `--text` to explain and `--instruction` for the new paragraph. Use `--change-from` to replace a conflicting instruction, update supporting files or create a skill. The [automatic application guide](docs/automatic-application.md) shows how to include the agent’s example with `--tested` and automatic checks with `--must-contain` and `--must-not-contain`. The engine treats proposed commands as text. If an isolated test covers a bundled Python script, the kit runs the installed script inside Docker.
 
-**If something goes wrong**, Skill-Forge keeps your approval. Check `--pending` for the reason. If Codex was unavailable, restore access and use `--retry "<slug>"` to create the missing test. If a test is already attached, the kit reuses it. No second approval is needed.
+**If something goes wrong**, Skill-Forge keeps your approval. Check `--pending` for the reason. If the Hermes folder is missing, replaced or redirected, the kit pauses the update and leaves other profiles untouched. Restore the original folder or, if Codex was unavailable, restore access. Then use `--retry "<slug>"` with the full proposal ID. The kit reuses any attached test or asks Codex to write the missing one if you approved that option.
 
 For an edit, the kit retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version. After resolving the issue, the agent can retry the same edit. A different edit needs a new proposal.
 
@@ -359,6 +365,7 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 |---|---|---|
 | `SKILLFORGE_ROOT` | the kit folder that holds `engine/` | Path to the kit root. The engine never reads `~/.skillforge/root`; that file is the last fallback of the shell snippets inside the skills |
 | `SKILLFORGE_DATA` | `~/.skillforge` (or `PLUGIN_DATA`) | Base directory for state, logs, and index |
+| `HERMES_HOME` | `~/.hermes` | Absolute path to the Hermes profile. The installer links skills under `skills/skill-forge` in this profile. |
 | `SKILLFORGE_STORE` | Installed store, then a populated `$SKILLFORGE_DATA/skills` or `<root>/skills` | Selects the store for this session. An explicit `--store` takes priority. The universal installer saves the choice in `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 | `SKILLFORGE_HIGH_IMPACT` | unset | Comma-separated names of skills to consider for a test after one confirmed task |
