@@ -16,7 +16,8 @@ from unittest import mock
 from kit_env import KIT_ROOT, KitEnvCase
 
 # What KitEnvCase sets itself; anything else with these prefixes came from the machine.
-OWNED = {"SKILLFORGE_ROOT", "SKILLFORGE_DATA", "SKILLFORGE_STORE", "PLUGIN_ROOT", "PLUGIN_DATA"}
+OWNED = {"SKILLFORGE_ROOT", "SKILLFORGE_DATA", "SKILLFORGE_STORE", "SKILLFORGE_TEST_AUTHOR",
+         "PLUGIN_ROOT", "PLUGIN_DATA"}
 ENGINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_")
 
 
@@ -40,12 +41,14 @@ class Isolation(unittest.TestCase):
             "SKILLFORGE_LOG": str(real_log),
             "SKILLFORGE_LOG_PROMPTS": "1",
             "SKILLFORGE_PYTHON": "/elsewhere/python",
+            "SKILLFORGE_TEST_AUTHOR": "codex",
             "CLAUDE_PLUGIN_ROOT": "/elsewhere/plugin",
             "CLAUDE_PLUGIN_DATA": "/elsewhere/plugin-data",
             "PLUGIN_OPTION_TEAM": "private",
         })
         leaked = sorted(k for k in case.env if k.startswith(ENGINE_PREFIXES) and k not in OWNED)
         self.assertEqual(leaked, [], "settings of this machine reached the tests")
+        self.assertEqual(case.env["SKILLFORGE_TEST_AUTHOR"], "off")
         res = subprocess.run(
             [sys.executable, "-c", "import paths; print(paths.skill_log_path())"],
             cwd=str(KIT_ROOT / "engine"), env=case.env, capture_output=True, text=True, check=False)

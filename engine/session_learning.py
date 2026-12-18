@@ -34,6 +34,7 @@ import proposal_review  # noqa: E402
 import review_hooks  # noqa: E402
 import skill_match  # noqa: E402
 import task_reviews  # noqa: E402
+import test_preparation  # noqa: E402
 import usage  # noqa: E402
 import work_sources  # noqa: E402
 from review_window import ask as _ask_review  # noqa: E402
@@ -391,7 +392,7 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
             if body.get("withdrawn_job"):
                 states[slug].pop("application_sha", None)
         elif event in ("applied", "application_failed", "application_started"):
-            if "change_sha" in states[slug]:
+            if "change_sha" in states[slug] or "application_sha" in states[slug]:
                 states[slug]["application_sha"] = body.get("application_sha", "")
             if event == "applied":
                 states[slug]["applied"] = True
@@ -784,7 +785,10 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
             {"ts": now, "event": args.decision, "by": by, "via": via, "reason": reason}
         )
         event = {"event": args.decision, "slug": slug, "ts": now, "by": by, "via": via, "reason": reason}
-        queued = bool(batch and args.decision == "accepted" and "change" in prop)
+        # An unprepared test also needs a durable job. Only new suggestions that
+        # disclosed the author can request one. A prepared case always takes priority.
+        author = test_preparation.requested(prop) and test_preparation.enabled()
+        queued = args.decision == "accepted" and (author or bool(batch and "change" in prop))
         if queued:
             prop["application"] = {"state": "queued", "batch": batch, "destination": _destination()}
             event["application_sha"] = _projection(prop)["application_sha"]
@@ -796,7 +800,8 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         if not getattr(args, "as_json", False):
             print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
         if queued:
-            print("Queued for background checks. Use --pending to follow progress.", flush=True)
+            if not inline:
+                print("Queued for background checks. Use --pending to follow progress.", flush=True)
         elif args.decision == "accepted" and "change" in prop:
             result = _apply_accepted(fpath, prop)
         elif args.decision == "accepted" and not getattr(args, "as_json", False):
@@ -807,7 +812,11 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
                     print("Legacy test suggestion. No automatic registration authorized.")
             else:
                 print("No file edit attached. The active agent should implement, test and record this decision now.")
-    if inline and "change" in prop:
+    if inline and queued:
+        # Release the state lock while the author works. A concurrent rejection
+        # must still be able to withdraw this request.
+        result = cmd_resume(only=slug)
+    if inline and (queued or "change" in prop):
         receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
         return result or receipt_code
     if getattr(args, "as_json", False):
@@ -844,7 +853,8 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
 
 
 def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None) -> int:
-    if (prop["status"] != "accepted" or prop.get("applied") or "change" not in prop
+    author = test_preparation.requested(prop)
+    if (prop["status"] != "accepted" or prop.get("applied") or ("change" not in prop and not author)
             or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
         print("Expected an accepted, unapplied edit with a named decision", file=sys.stderr)
         return EXIT_REFUSED
@@ -863,7 +873,36 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 report = dict(report, batch=batch)
                 if not success:
                     report["previous_append"] = previous
+            if prop.get("change", {}).get("test_author") == "codex":
+                report = dict(report, test_author="codex")
+            if not success and "destination" in prop.get("application", {}):
+                report = dict(report, destination=prop["application"]["destination"])
             _record_attempt(fpath, prop, _now_iso(), report, success)
+
+    if author:
+        if not background or prop.get("application", {}).get("destination") != _destination():
+            print("Use the original installation to prepare this test.", file=sys.stderr)
+            return EXIT_REFUSED
+        started = _now_iso()
+        try:
+            source, target = test_preparation.generate(prop)
+            with _state_lock():
+                check_decision()
+                plan = test_preparation.plan(prop, source, target, generated=True)
+                prop = _seal_test(fpath, prop, plan)
+        except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
+            reason = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else type(exc).__name__
+            attempt = {"number": 1, "stage": "author", "status": "failed", "error": reason,
+                       "started_at": started, "finished_at": _now_iso(), "checks": [],
+                       "functional": {"status": "not_run", "tests": []}}
+            try:
+                record({"error": reason, "attempts": [attempt],
+                        "functional": attempt["functional"]}, False)
+            except (OSError, ledger.LedgerError):
+                print("Approval changed or unavailable during test preparation.", file=sys.stderr)
+                return EXIT_ERROR
+            print("Test not prepared. " + reason, file=sys.stderr)
+            return EXIT_REFUSED
 
     attempts, selection = [], {}
     for number in (1, 2):
@@ -925,7 +964,7 @@ def _launch_worker():
 
 def _previous_append(prop, states, applied):
     """Only an authenticated receipt from this review may extend an append's base."""
-    if prop["change"]["mode"] != "append":
+    if prop.get("change", {}).get("mode") != "append":
         return None
     for slug in reversed(applied):
         if states[slug]["skill"] != prop["skill"]:
@@ -941,7 +980,7 @@ def _previous_append(prop, states, applied):
     return None
 
 
-def cmd_resume():
+def cmd_resume(*, only=None):
     """The verified acceptances are the durable queue. A wake-up never carries an edit."""
     result = 0
     with _application_lock():
@@ -954,7 +993,7 @@ def cmd_resume():
                     if b.get("event") == "accepted" and "application_sha" in b]
             pending = {p["slug"] for p in _load_proposals() if p["status"] == "accepted" and not p.get("applied")}
         for slug in jobs:
-            if slug not in pending:
+            if slug not in pending or (only is not None and slug != only):
                 continue
             with _state_lock():
                 states, applied, problems = _ledger_view(start=False)
@@ -965,7 +1004,8 @@ def cmd_resume():
                     result = _refuse_on_ledger(["Missing or changed approval: " + slug], "--resume")
                     continue
                 progress = prop.get("application", {})
-                if (prop["status"] != "accepted" or prop.get("applied") or "change" not in prop
+                if (prop["status"] != "accepted" or prop.get("applied")
+                        or ("change" not in prop and not test_preparation.requested(prop))
                         or progress.get("state") not in ("queued", "running")):
                     continue
                 if progress["destination"] != _destination():
@@ -1022,25 +1062,34 @@ def cmd_review(args):
 
 
 def cmd_retry(slug: str, as_json=False, language="") -> int:
-    with _application_lock(), _state_lock():
-        states, applied, problems = _ledger_view(start=False)
-        if problems:
-            return _refuse_on_ledger(problems, "--retry")
-        prop = _find_single_proposal(slug)
-        if prop is None:
-            return EXIT_ERROR
-        refusal = _ledger_refusal(prop, states)
-        if refusal:
-            return _refuse_on_ledger([refusal], "--retry")
-        if prop.get("application", {}).get("state") in ("queued", "running"):
-            print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
-            return EXIT_REFUSED
-        app = prop.get("application", {})
-        previous = app.get("previous_append")
-        if previous and (not app.get("batch") or previous != _previous_append(prop, states, applied)):
-            print("The preceding approved edit changed. Check the skill before retrying.", file=sys.stderr)
-            return EXIT_REFUSED
-        result = _apply_accepted(Path(prop.pop("_file")), prop, previous=previous)
+    with _application_lock():
+        with _state_lock():
+            states, applied, problems = _ledger_view(start=False)
+            if problems:
+                return _refuse_on_ledger(problems, "--retry")
+            prop = _find_single_proposal(slug)
+            if prop is None:
+                return EXIT_ERROR
+            refusal = _ledger_refusal(prop, states)
+            if refusal:
+                return _refuse_on_ledger([refusal], "--retry")
+            if prop.get("application", {}).get("state") in ("queued", "running"):
+                print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
+                return EXIT_REFUSED
+            app = prop.get("application", {})
+            if "destination" in app and app["destination"] != _destination():
+                print("Use the original data folder, store and log for " + slug, file=sys.stderr)
+                return EXIT_REFUSED
+            previous = app.get("previous_append")
+            if previous and (not app.get("batch") or previous != _previous_append(prop, states, applied)):
+                print("The preceding approved edit changed. Check the skill before retrying.", file=sys.stderr)
+                return EXIT_REFUSED
+            fpath = Path(prop.pop("_file"))
+            if (test_preparation.requested(prop) and prop["status"] == "accepted"
+                    and not prop.get("applied") and app.get("error") and app.get("destination")):
+                progress = {"state": "running", "batch": app.get("batch", ""), "destination": app["destination"]}
+                prop = _record_attempt(fpath, prop, _now_iso(), progress, None)
+        result = _apply_accepted(fpath, prop, previous=previous, background=True)
     receipt_code = cmd_receipt(slug, as_json, language)
     return result or receipt_code
 
@@ -1101,6 +1150,21 @@ def cmd_applied(args: argparse.Namespace) -> int:
     return 0
 
 
+def _seal_test(fpath, prop, plan):
+    """Under both locks, attach exactly one case to the verified proposal."""
+    slug = prop["slug"]
+    stamp = _now_iso()
+    current = dict(prop, change=plan, history=prop["history"] + [{"event": "test_prepared", "ts": stamp}])
+    _atomic_write_json(fpath, current)
+    try:
+        ledger.append(paths.ledger_path(), {"event": "test_prepared", "ts": stamp, "slug": slug,
+                                             "change_sha": _projection(current)["change_sha"]})
+    except (OSError, ledger.LedgerError):
+        _atomic_write_json(fpath, prop)
+        raise
+    return current
+
+
 def cmd_prepare_test(args) -> int:
     """Seal a case outside the skill. Never give old, manual suggestions new authority."""
     with _application_lock(), _state_lock():
@@ -1121,47 +1185,16 @@ def cmd_prepare_test(args) -> int:
                 or "change" in prop):
             print("Expected an intact, unprepared test suggestion in this installation.", file=sys.stderr)
             return EXIT_REFUSED
-        folder = auto_apply._folder(store, prop["skill"], "improve")
-        raw = auto_apply._snapshot(folder, "SKILL.md")
-        if auto_apply.digest(raw) != advice["test_base"]:
-            raise ValueError("skill changed since suggestion")
-        base = {"SKILL.md": advice["test_base"]}
-        target = args.test_script or ""
-        if target:
-            target = target.replace("\\", "/")
-            # Accept a full path only when it names the same file in this installation.
-            supplied = Path(target)
-            if not functional_cases._SCRIPT.fullmatch(target) and ".." not in supplied.parts:
-                expected = folder / "scripts" / supplied.name
-                if (not supplied.drive.startswith("\\") and not target.startswith("//")
-                        and supplied.absolute().resolve() == expected):
-                    target = "scripts/" + supplied.name
-            if not functional_cases._SCRIPT.fullmatch(target) or auto_apply.DEVICE.fullmatch(Path(target).stem):
-                raise ValueError("Pass only scripts/<filename>.py relative to the skill. "
-                                 "Remove the directory prefix and retry. Keep the original filename.")
-            content = auto_apply._snapshot(folder, target)
-            if not content:
-                raise ValueError("missing target script")
-            base[target] = auto_apply.digest(content)
-        path = Path(args.case_from).expanduser().absolute()
-        if not auto_apply._regular(path) or store in path.resolve().parents:
-            raise ValueError("write the case outside the skill store")
-        source = functional_tests._read(path.resolve(strict=True))
-        case = functional_cases.prepare_python(source, target)
-        if functional_tests._read(functional_cases.source_path(case)) != source:
-            raise ValueError("could not verify the isolated case")
-        plan = {"mode": "functional-test", "store": advice["test_store"], "files": {},
-                "base": base, "case": case, "case_sha256": functional_cases.fingerprint(case)}
+        app = prop.get("application", {})
+        if app.get("state") in ("queued", "running"):
+            print("Already preparing this test. Check --receipt or use --resume.", file=sys.stderr)
+            return EXIT_REFUSED
+        if "destination" in app and app["destination"] != _destination():
+            print("Use the original data folder, store and log for " + slug, file=sys.stderr)
+            return EXIT_REFUSED
+        plan = test_preparation.from_file(prop, args.case_from, args.test_script or "")
         fpath = Path(prop.pop("_file"))
-        stamp = _now_iso()
-        current = dict(prop, change=plan, history=prop["history"] + [{"event": "test_prepared", "ts": stamp}])
-        _atomic_write_json(fpath, current)
-        try:
-            ledger.append(paths.ledger_path(), {"event": "test_prepared", "ts": stamp, "slug": slug,
-                                                 "change_sha": _projection(current)["change_sha"]})
-        except (OSError, ledger.LedgerError):
-            _atomic_write_json(fpath, prop)
-            raise
+        current = _seal_test(fpath, prop, plan)
         if prop["status"] == "accepted":
             result = _apply_accepted(fpath, current)
         else:
@@ -1225,7 +1258,8 @@ def cmd_receipt(slug, as_json=False, language=""):
     summary = proposal_review.application_summary(prop, pt)
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
                   functional_verified=verified, application=app, summary=summary)
-    if prop.get("advice", {}).get("test_base") and "change" not in prop and prop["status"] != "rejected":
+    if (prop.get("advice", {}).get("test_base") and "change" not in prop
+            and prop["status"] != "rejected" and app.get("state") not in ("queued", "running")):
         result["needs_test_case"] = True
         result["next_action"] = _case_action(slug)
     if as_json:
@@ -1297,7 +1331,8 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "title": str(p.get("title") or ""),
                 "status": str(p.get("status") or "pending"),
                 "decided_by": str(p.get("decided_by") or ""),
-                **({"automatic": True} if "change" in p else {}),
+                **({"automatic": True} if "change" in p or
+                   (test_preparation.requested(p) and test_preparation.enabled()) else {}),
                 **({"test_suggestion": True} if _test_suggestion_store(p) else {}),
                 **({"background": p["application"]["state"]} if "state" in p.get("application", {}) else {}),
                 **({"application_error": p["application"]["error"]}
@@ -1424,6 +1459,12 @@ def _suggest_test_locked(entry: dict, store: str, language: str) -> dict:
                 "The skill stays unchanged.")
         else:
             suggestion["advice"]["test_base"] = auto_apply.digest(raw)
+            if test_preparation.offer(suggestion["advice"], paths.store_dir() / skill, raw):
+                suggestion["text"] += (
+                    " Se faltar o teste, seu aceite autoriza o Codex CLI a criá-lo. O provedor do Codex "
+                    "pode receber o SKILL.md e os módulos Python da skill citados nele." if language == "pt-BR" else
+                    " If the test is missing, approval authorizes Codex CLI to write it. The Codex provider "
+                    "may receive SKILL.md and the bundled Python modules it references.")
             suggestion["text"] += (
                 " O agente prepara um caso isolado. Ao aprovar, o kit usa Docker local e só cadastra "
                 "o teste se passar na versão instalada e detectar duas falhas simuladas." if language == "pt-BR" else

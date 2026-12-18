@@ -1,6 +1,6 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.8.0 can also suggest a functional test, check that it catches mistakes and register it with one approval. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.9.0 can also suggest a functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
 
@@ -8,7 +8,7 @@ The single-decision command `--decide` waits for the checks, installation, searc
 
 Run `python3 engine/session_learning.py --review` on macOS or Linux, or `py -3 engine/session_learning.py --review` on Windows. Without IDs the review shows all proposals pending at the start. To pick the order, pass full IDs after `--review`. Repeated, nonpending or unknown IDs stop the review before it starts. Use `--language en` or `--language pt-BR` for labels. The proposed text stays in its original language.
 
-Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ideas without an attached edit still need the working agent.
+Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
 
 The local process starts on approval. It can finish after the review closes. Each prepared edit waits its turn, even if two approvals land in the same second. Two paragraphs for the same original skill can be appended in one review if the current file exactly matches the verified output of the preceding append. A full replacement based on an older file stops for inspection. An unrelated edit never gets silently merged.
 
@@ -34,7 +34,7 @@ On approval the engine checks the exact candidate and the files read back from d
 
 A confirmed use can create a separate test suggestion after three distinct tasks in one store, or after one for a skill named in `SKILLFORGE_HIGH_IMPACT`. An invocation or explicit `--use` counts immediately. A file read needs an assessment. There is one open automatic test suggestion at a time. Other skills can qualify again when used or assessed. Declining a test leaves the skill unchanged. A missing test never blocks ordinary improvements.
 
-A test proposal authorizes a new **test**, with no edits to the skill. The kit binds it to the installation and the version you reviewed. Use `--show SLUG` to see its purpose and `--receipt SLUG --json` to check the outcome. As with an edit, a named approval in chat or the review window is enough for a prepared case. Approval of an older suggestion that offered only a review keeps its original meaning.
+Approving a test proposal authorizes a new **test** and leaves the skill unchanged. The kit binds the test to the installation and version you reviewed. Use `--show SLUG` to see the proposal and `--receipt SLUG --json` to check the outcome. The same approval covers writing the test if the proposal offers that option. Older proposals keep their original meaning.
 
 ### Decision tables with Python alone
 
@@ -49,7 +49,7 @@ On approval the engine builds a regression test for the existing input and actio
 
 ### An agent-written case for prose or a Python module
 
-The engine requests a separate Python case when it cannot identify a decision table. The working agent needs the project rules, access to the engine and permission to write a case outside the skills store. It can prepare the case before showing the proposal without running it. If approval came first, the same preparation command starts the checks immediately. A terminal with no active agent cannot write a missing case. `needs_test_case` on the receipt means the work remains open.
+When the kit cannot identify a decision table, the working agent can prepare a separate Python case before you decide. It needs the project rules, access to the engine and permission to write a file outside the skills store. Preparation alone never runs the case. If you approve before the case is ready, [Codex can take over](#when-the-agent-could-not-prepare-the-test), even after the chat ends.
 
 **Set up isolation once** for this option. Use a local Docker engine running Linux containers on macOS, Windows or Linux, with the normal local socket or Windows named pipe. The engine does not download images, use remote Docker contexts or fall back to running the generated file directly on your computer. Install the exact Python image below on the machine that will run the tests.
 
@@ -79,9 +79,21 @@ python3 engine/session_learning.py --prepare-test SLUG --case-from case.py --tes
 
 The kit seals a copy outside the store and checks its fingerprint each time. Only the test, the installed document and the selected script go into each disposable container. The container has no network, host mounts or administrator privileges. Its filesystem is read-only except for temporary storage. Time, memory and processes are limited. An unavailable image, a changed file or an inconclusive control leaves the test unregistered. Resolve the reported cause, then use `--retry SLUG` for the same prepared case. No second approval is needed.
 
+### When the agent could not prepare the test
+
+Suppose Hermes suggests a test for duplicate confirmations. Its draft lacks the required `check` function, so the kit refuses to attach it. If the new automatic test proposal says Codex can write the missing case, one approval starts the rest of the work. Skill-Forge asks Codex for the test, checks it in local Docker, registers it if it passes both controls and runs the registered copy again. With `--review` the work runs in the background. With `--decide` the command waits for the result.
+
+**Set up the fallback on macOS, Windows or Linux.** Install Codex CLI, sign in and make sure `codex` is on `PATH` for the process that handles the approval. Use a version that supports `codex exec` with `--ignore-user-config`, `--ephemeral`, `--sandbox read-only`, `--output-schema` and `--output-last-message`. You also need the local Docker image above to execute the test.
+
+**Check what you share.** The kit runs Codex CLI in read-only mode and supplies the text of `SKILL.md` and the bundled Python modules it references by paths such as `scripts/seats.py`. Codex may send that content to its model provider. To disable this call, set `SKILLFORGE_TEST_AUTHOR=off` in the environment running Skill-Forge before approval.
+
+The fallback only applies to new automatic test proposals that disclose it. Look for `advice.test_author` set to `codex` in `--show SLUG --json`. The kit checks that the skill and referenced scripts still match the proposal before calling Codex. An attached test, a decision table, an older proposal without the notice, an ordinary suggestion or a rejection never triggers the call.
+
+**If the test is still missing**, check `--pending --json` and `--receipt SLUG --json`. Leave queued or running work to the kit. If Codex was unavailable or could not produce a usable case, the approval stays on record. Fix the cause and use `--retry SLUG` to try writing the missing case again. Alternatively, when the receipt shows `needs_test_case`, the working agent can use `--prepare-test` as shown above. Attaching a case after approval starts the checks immediately. Once a test is attached, `--retry` reuses that exact test.
+
 ### Verify registration
 
-The engine registers the case only after a pass on the original and detection of both faults. It then reruns the registered test before recording success. Check `applied`, `functional_verified` and both `application.controls` entries on the receipt. The receipt describes the installation at that time. To check the current version, use the following commands.
+The engine registers the case only after a pass on the original and detection of both faults. It then reruns the registered test before recording success. Check `applied`, `functional_verified` and both `application.controls` entries on the receipt. When Codex wrote the missing case, look for `"test_author": "codex"` under `application`. The receipt describes the installation at that time. To check the current version, use the following commands.
 
 ```bash
 python3 engine/session_learning.py --list-tests --skill orders

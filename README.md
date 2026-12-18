@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Missing a functional test? Skill-Forge can propose one, check it and register it with a single approval. You can see what ran after every update.<br />
+  Missing a functional test? With one approval, Skill-Forge can write it, run it and register it for future updates. You can see what ran each time.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine every test for your online store has passed. As your agent reviews the s
 
 What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-**One approval is enough.** If your skill has no functional test, Skill-Forge can suggest one. Approve a prepared case and the kit runs it, checks that it catches mistakes and registers it for you. It runs the test again on the installed skill with every approved update and saves the result. A skill can keep improving even without a registered test.
+**One approval is enough, even after you close the chat.** Suppose Hermes suggests a test for duplicate orders but can’t finish writing it. If the proposal offers [Codex CLI](#data-and-providers), Skill-Forge asks Codex to write the missing test when you approve. The kit checks that the test catches mistakes, registers it and runs it again with each approved update. No follow-up message needed.
 
 Reject the suggestion and your skill stays as it was. If someone else has edited the same file, Skill-Forge protects their work and explains why the update stopped.
 
@@ -48,7 +48,7 @@ Reject the suggestion and your skill stays as it was. If someone else has edited
 - **Keep your skills up to date.** `skill-stocktake` shows what changed. `skills_doctor.py` flags overly long instructions, missing scripts, broken links, and unavailable commands.
 - **Recap the session whenever you like.** The optional `/skill-end` command brings together open proposals, recorded corrections, and requests that didn’t match a skill.
 
-**Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). The core engine runs offline on your computer using only the Python 3.9+ standard library.
+**Sub-second periodic audits** [in tests with 300 simulated skills](docs/claims.md). Routing and audits run offline on your computer using only the Python 3.9+ standard library.
 
 **Your week in skills, in one place.** [Get a private report](#your-weekly-skill-report) on macOS, Windows or Linux. See what changed and open the proposals that need your decision. No Slack, Cursor, API key or model required.
 
@@ -130,11 +130,11 @@ From the kit folder, check saved proposals with `python3 engine/session_learning
 Suppose your workshop reserves a seat when an order is confirmed and releases it when the order is canceled. **If a future update switches those actions, you want the test to catch it.**
 
 1. **Skill-Forge spots the gap.** After three different tasks in the same installation, it checks whether the skill has a functional test. If it needs one, the kit suggests a case and explains why. You don’t have to report an error or run `/skill-end`.
-2. **You decide.** The kit can prepare a case from a decision table like the one in the workshop example. For instructions written in prose or a bundled Python program, your agent prepares a custom test with sample data.
+2. **You decide.** The kit can prepare a test from a decision table like the one in the workshop example. For written instructions or a Python program, your agent can prepare a test with sample data. If the proposal offers Codex and no test is attached, your approval starts [automatic test writing](docs/automatic-application.md#when-the-agent-could-not-prepare-the-test). This also works if the kit rejected the agent’s draft during preparation.
 3. **Skill-Forge tests the test.** Once you approve, the kit checks the installed version and two deliberately broken copies. In the workshop example, one has no rules and the other swaps the reserve and release actions. The test must pass on the original and catch both mistakes.
 4. **The kit registers and rechecks the test.** It saves the test outside the skill, runs the registered copy and [records the result](#what-happens-when-you-approve). Creating the test leaves the skill untouched. If an update later fails the test, the kit tries to restore the previous version and explains what happened.
 
-**On macOS, Windows and Linux**, table tests need only Python 3.9 or later. Tests written by an agent use [local Docker with a specific image](docs/automatic-application.md#automatic-functional-tests). If the environment is missing or the test fails, the kit keeps your approval and leaves registration open. The receipt shows what actually ran. Each test covers the chosen scenario.
+**On macOS, Windows and Linux**, table tests need only Python 3.9 or later. To have Codex write a missing test, install Codex CLI and sign in. To run any agent-written test, set up [local Docker with the required image](docs/automatic-application.md#automatic-functional-tests). If a step fails, your approval stays on record. The receipt shows what ran and what still needs attention. A missing test never blocks other improvements.
 
 **Want to prioritize sensitive skills?** Set `SKILLFORGE_HIGH_IMPACT=deploy,invoice-import` in the agent’s environment for a suggestion on the first confirmed use. The engine counts calls and declared uses. A read counts only after the agent assesses the skill for that task. One automatic test suggestion can await a decision at a time. Other skills get another chance at their next use or review. The kit remembers your decision for each skill and keeps the improvement queue open.
 
@@ -218,6 +218,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Python 3.9+ engine | `engine/skill_match.py` | Offline TF-IDF skill router with EN/PT bridge, word roots and fingerprint cache invalidation |
 | Python 3.9+ engine | `engine/session_learning.py` | Locked JSONL telemetry, correction capture, approval-gated proposals, and hook adapters |
 | Python 3.9+ engine | `engine/functional_cases.py` | Decision tests and isolated execution of agent-written cases |
+| Python 3.9+ engine | `engine/test_author.py` | Asks Codex CLI to write a missing test after approval |
 | Python 3.9+ engine | `engine/work_sources.py` | Reads local graphs and repositories for evidence of what the project does |
 | Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
@@ -240,6 +241,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Correction detection via hooks | Yes | Yes | No | No |
 | Skill assessment during each task | Rules and plugin reminders | Rules and plugin reminders | Rules and optional reminder | Rules and optional Hermes reminder |
 | Register a prepared functional test | On approval | On approval | On approval | On approval |
+| Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
@@ -284,7 +286,9 @@ If the test file changes, review it and register it again. To remove the registr
 
 **Writing proposals in the terminal?** For an existing skill, `--text` alone or `--text-from` now supplies the exact paragraph to append. To keep your explanation separate, use `--text` to explain and `--instruction` for the new paragraph. Use `--change-from` to replace a conflicting instruction, update supporting files or create a skill. The [automatic application guide](docs/automatic-application.md) shows how to include the agent’s example with `--tested` and automatic checks with `--must-contain` and `--must-not-contain`. The engine treats proposed commands as text. If an isolated test covers a bundled Python script, the kit runs the installed script inside Docker.
 
-**If something goes wrong**, Skill-Forge retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version and keeps your approval. See `--pending` for the reason. After resolving it, the agent can use `--retry "<slug>"` for the same edit without another vote. A different edit needs a new proposal.
+**If something goes wrong**, Skill-Forge keeps your approval. Check `--pending` for the reason. If Codex was unavailable, restore access and use `--retry "<slug>"` to create the missing test. If a test is already attached, the kit reuses it. No second approval is needed.
+
+For an edit, the kit retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version. After resolving the issue, the agent can retry the same edit. A different edit needs a new proposal.
 
 **Ideas without an edit.** Use `--suggestion-only` to save an idea. For these ideas, older proposals without edits or a skill the kit can’t locate, the active agent should implement, test and log the change immediately after approval. A standalone terminal records the decision and keeps the work open. The weekly report only reads the queue.
 
@@ -324,7 +328,9 @@ Agent notes recorded with `--observe` are not prompt text, and they stay. A tele
 
 ## Data and providers
 
-The Python engine runs offline and has no built-in model API. Telemetry, proposals, the ledger, the router index and the stocktake verdicts stay in `SKILLFORGE_DATA` on your machine. A test fails if an engine file imports a network module.
+The Python engine stores telemetry, proposals, the ledger, the router index and stocktake verdicts locally in `SKILLFORGE_DATA`. It has no built-in model API.
+
+**When Codex writes a missing test**, Skill-Forge calls the Codex CLI installed on your computer. The CLI may send `SKILL.md` and the Python modules it references by path under `scripts/` to the Codex provider. This fallback is on by default for new automatic test proposals that disclose it. Prepared tests and decision tables skip this call. To disable it, set `SKILLFORGE_TEST_AUTHOR=off` in the environment running Skill-Forge before approval.
 
 Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders. The receipt omits console output.
 
@@ -356,6 +362,7 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_STORE` | Installed store, then a populated `$SKILLFORGE_DATA/skills` or `<root>/skills` | Selects the store for this session. An explicit `--store` takes priority. The universal installer saves the choice in `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 | `SKILLFORGE_HIGH_IMPACT` | unset | Comma-separated names of skills to consider for a test after one confirmed task |
+| `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |

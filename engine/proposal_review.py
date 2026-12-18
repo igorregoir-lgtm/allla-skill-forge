@@ -329,6 +329,21 @@ def card(proposal: dict, language: str = "") -> str:
         if "links" in report and proposal.get("applied"):
             rows.append(("Busca atualizada e atalhos conferidos" if pt else "Search refreshed and links verified",
                              ", ".join(report["links"]) or ("sem atalhos" if pt else "no links configured")))
+    elif review.get("test_base"):
+        report = proposal.get("application", {})
+        if report.get("error"):
+            rows.append(("Falha no preparo" if pt else "Preparation failed", report["error"]))
+        elif report.get("state") in ("queued", "running"):
+            rows.append(("Segundo plano" if pt else "Background",
+                         "Preparando o teste." if pt else "Preparing the test."))
+        elif review.get("test_author") == "codex":
+            rows.append(("Aplicação" if pt else "Application",
+                         "Se faltar o caso, o kit solicita o teste ao Codex após o aceite. A execução usa Docker."
+                         if pt else "If the case is missing, approval requests it from Codex. Tests run in Docker."))
+        else:
+            rows.append(("Aplicação" if pt else "Application",
+                         "O agente deve preparar o teste. O kit usa o mesmo aceite para verificá-lo no Docker."
+                         if pt else "The agent must prepare the case. The same approval covers Docker checks."))
     elif review.get("test_store"):
         rows.append(("Aplicação" if pt else "Application",
                      "O aceite autoriza preparar um teste separado da skill. Revise o teste antes de cadastrá-lo. "

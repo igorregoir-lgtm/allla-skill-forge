@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 
 import proposal_review
+import test_preparation
 
 
 def _safe(value):
@@ -35,7 +36,7 @@ def _terminal(title, card, name, pt, automatic, validate):
 
 def ask(prop, position, total, name, language, terminal, validate):
     pt = language == "pt-BR"
-    automatic = "change" in prop
+    automatic = "change" in prop or (test_preparation.requested(prop) and test_preparation.enabled())
     title = f"Skill-Forge   {position} {'de' if pt else 'of'} {total}   ·   {_safe(prop.get('skill', ''))}"
     card = _safe(prop["slug"]) + "\n" + _safe(prop.get("title", "")) + "\n\n" + proposal_review.card(prop, language)
     if "advice" not in prop and "review" not in prop:
