@@ -137,6 +137,8 @@ DECISION_TRANSITIONS: Dict[str, frozenset] = {
 }
 # The table is also the list of statuses a proposal file may carry: anything else is damage.
 KNOWN_STATUSES = frozenset(DECISION_TRANSITIONS)
+# A step of a proposal waits under this name, next to its final one, until its event is in the ledger.
+STAGED_PREFIX = ".staged-"
 
 # A decision carries the name of a person and a reason. The command line cannot prove who typed
 # them: these checks stop the honest mistakes (no name, a placeholder copied from the docs, an
@@ -178,6 +180,15 @@ def _slugify(text: str) -> str:
 def _state_lock(*, read_only: bool = False) -> ContextManager[None]:
     """The lock every writer of the state folder holds: telemetry, proposals and the ledger."""
     return kit_io.exclusive_lock(paths.state_dir() / ".lock", read_only=read_only)
+
+
+@contextlib.contextmanager
+def _queue_lock():
+    """The state lock for a command that changes the queue. What an interrupted command left is
+    finished or discarded first, so the command starts from a ledger and files that agree."""
+    with _state_lock():
+        _settle_interrupted()
+        yield
 
 
 def _application_lock():
@@ -299,7 +310,7 @@ def _scan_proposals() -> Tuple[List[Dict[str, Any]], List[str]]:
         return items, unreadable
     for p in sorted(pdir.glob("*.json")):
         if p.name.startswith("."):
-            continue  # a temporary file left by an interrupted atomic write
+            continue  # a staged step (see _commit), or a temporary file an atomic write left
         try:
             obj = ledger.loads(p.read_text(encoding="utf-8"))
             ledger.canon(obj)
@@ -422,14 +433,19 @@ def _ledger_view(start: bool) -> Tuple[Dict[str, Dict[str, Any]], List[str], Lis
     return _replay(ledger.read_bodies(lpath))
 
 
+def _differences(prop: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
+    """The fields in which a proposal file and the state the ledger tells for it disagree."""
+    actual = _projection(prop)
+    return sorted(k for k in state.keys() | actual.keys() if state.get(k) != actual.get(k))
+
+
 def _ledger_refusal(prop: Dict[str, Any], states: Dict[str, Dict[str, Any]]) -> str:
     """Why this proposal file cannot be trusted as the ledger's projection; empty when it can."""
     slug = str(prop.get("slug") or "")
     state = states.get(slug)
     if state is None:
         return "proposal %s is not in the ledger. Check the files and restore the matching backup" % slug
-    actual = _projection(prop)
-    differs = sorted(k for k in state.keys() | actual.keys() if state.get(k) != actual.get(k))
+    differs = _differences(prop, state)
     if differs:
         return "proposal %s differs from the ledger in %s: its file was edited by hand" % (
             slug, ", ".join(field.replace("_sha", "") for field in differs))
@@ -518,6 +534,7 @@ def ledger_started() -> bool:
 
 
 def cmd_verify_chain(args: argparse.Namespace) -> int:
+    _settle_if_torn()
     if not ledger_started():
         waiting = len(_load_proposals())
         print("nothing to verify: no ledger yet%s" % (
@@ -532,6 +549,80 @@ def cmd_verify_chain(args: argparse.Namespace) -> int:
     for problem in problems:
         print("  [ERROR] %s" % problem)
     return EXIT_REFUSED if problems else 0
+
+
+def _staged_path(target: Path) -> Path:
+    return target.with_name(STAGED_PREFIX + target.name)
+
+
+def _commit(target: Path, obj: Dict[str, Any], event: Dict[str, Any]) -> None:
+    """One step of a proposal. The new file is staged next to its final name, the event goes to the
+    ledger, and only then the staged file takes the name. The ledger line is the point of no
+    return: whatever stops this half-way, _settle_interrupted finishes the step when the line is
+    there and drops it when it is not."""
+    staged = _staged_path(target)
+    _atomic_write_json(staged, obj)
+    ledger.append(paths.ledger_path(), event)
+    os.replace(staged, target)
+
+
+def _staged_step_is_recorded(staged: Path, slug: str, states: Dict[str, Dict[str, Any]]) -> bool:
+    """Whether the ledger holds exactly the step this staged file describes, under this name."""
+    try:
+        obj = ledger.loads(staged.read_text(encoding="utf-8"))
+        return (isinstance(obj, dict) and obj.get("slug") == slug and slug in states
+                and not _differences(obj, states[slug]))
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
+def _settle_interrupted() -> None:
+    """Runs with the exclusive state lock held. A command that stopped half-way leaves one of two
+    things, and each is finished or discarded here:
+
+    - a ledger line without its anchor: the anchor is brought up to it (ledger.reanchor);
+    - a staged proposal file (see _commit): it takes its final name when the ledger holds exactly
+      the step it describes, and is deleted when it does not, because then the step never
+      happened. The ledger decides. A staged file is never a way around it.
+
+    A damaged ledger settles nothing: the files stay as they are, for a person to look at."""
+    try:
+        if ledger.reanchor(paths.ledger_path()):
+            print("[skill-forge] finished an interrupted write: the ledger anchor now holds its last record",
+                  file=sys.stderr)
+        pdir = _proposals_dir()
+        staged = sorted(pdir.glob(STAGED_PREFIX + "*.json")) if pdir.is_dir() else []
+        if not staged:
+            return
+        states, _, problems = _ledger_view(start=False)
+        if problems:
+            return
+        for path in staged:
+            target = path.with_name(path.name[len(STAGED_PREFIX):])
+            if _staged_step_is_recorded(path, target.stem, states):
+                os.replace(path, target)
+                print("[skill-forge] finished an interrupted write: proposal %s" % target.stem, file=sys.stderr)
+            else:
+                path.unlink()
+                print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
+                      file=sys.stderr)
+    except OSError as exc:
+        print("[skill-forge] an interrupted write could not be settled (%s)" % exc.__class__.__name__,
+              file=sys.stderr)
+
+
+def _settle_if_torn() -> None:
+    """For a command that only reads. When an interrupted write is waiting, the writers' lock is
+    taken once so it is settled before the reading starts. A state that cannot be written, such as
+    a read-only copy, is left alone: the reader then reports what it sees."""
+    pdir = _proposals_dir()
+    try:
+        if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))
+                or ledger.has_unanchored_tail(paths.ledger_path())):
+            with _queue_lock():
+                pass
+    except OSError:
+        pass
 
 
 def _refuse_on_ledger(problems: List[str], command: str) -> int:
@@ -657,9 +748,8 @@ def _save_proposal_locked(proposal: dict, states: dict) -> tuple:
         "applied": False,
         "history": [{"ts": now, "event": "created"}],
     }
-    # The ledger first: the file is its projection, never the other way round.
-    ledger.append(paths.ledger_path(), {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
-    _atomic_write_json(target, obj)
+    # The file is the ledger's projection, never the other way round.
+    _commit(target, obj, {"event": "created", "slug": obj["slug"], "ts": now, "state": _projection(obj)})
     return obj, target
 
 
@@ -709,7 +799,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
     except (ValueError, RecursionError) as exc:
         print(f"Review refused. {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    with _state_lock():
+    with _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--propose")
@@ -753,7 +843,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
     if shown is not None:
         via = "interactive-review"
     inline = args.decision == "accepted" and not batch
-    with (_application_lock() if inline else contextlib.nullcontext()), _state_lock():
+    with (_application_lock() if inline else contextlib.nullcontext()), _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--decide")
@@ -796,8 +886,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         elif args.decision == "rejected" and prop.get("application", {}).get("state") in ("queued", "running"):
             prop.pop("application")
             event["withdrawn_job"] = True
-        ledger.append(paths.ledger_path(), event)
-        _atomic_write_json(fpath, prop)
+        _commit(fpath, prop, event)
         if not getattr(args, "as_json", False):
             print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
         if queued:
@@ -867,7 +956,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
 
     def record(report, success, failure=None):
         # Nothing is committed until the original, still active acceptance is verified.
-        with (_state_lock() if background else contextlib.nullcontext()):
+        with (_queue_lock() if background else contextlib.nullcontext()):
             check_decision()
             batch = prop.get("application", {}).get("batch")
             if batch:
@@ -893,7 +982,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
         try:
             before_author = auto_apply.check_destinations(paths.store_dir() / prop["skill"])
             source, target = test_preparation.generate(prop)
-            with _state_lock():
+            with _queue_lock():
                 check_decision()
                 plan = test_preparation.plan(prop, source, target, generated=True)
                 prop = _seal_test(fpath, prop, plan)
@@ -917,7 +1006,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
         attempts.append(attempt)
         try:
             if number > 1:
-                with (_state_lock() if background else contextlib.nullcontext()):
+                with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
                                   selection=selection, before_author=before_author) as report:
@@ -991,7 +1080,7 @@ def cmd_resume(*, only=None):
     """The verified acceptances are the durable queue. A wake-up never carries an edit."""
     result = 0
     with _application_lock():
-        with _state_lock():
+        with _queue_lock():
             problems = ledger.verify(paths.ledger_path())
             if problems:
                 return _refuse_on_ledger(problems, "--resume")
@@ -1002,7 +1091,7 @@ def cmd_resume(*, only=None):
         for slug in jobs:
             if slug not in pending or (only is not None and slug != only):
                 continue
-            with _state_lock():
+            with _queue_lock():
                 states, applied, problems = _ledger_view(start=False)
                 if problems:
                     return _refuse_on_ledger(problems, "--resume")
@@ -1030,7 +1119,7 @@ def cmd_resume(*, only=None):
 
 
 def cmd_review(args):
-    with _state_lock():
+    with _queue_lock():
         items, unreadable = _scan_proposals()
         states, _, problems = _ledger_view(start=False)
         problems += _queue_problems(items, unreadable, states)
@@ -1070,7 +1159,7 @@ def cmd_review(args):
 
 def cmd_retry(slug: str, as_json=False, language="") -> int:
     with _application_lock():
-        with _state_lock():
+        with _queue_lock():
             states, applied, problems = _ledger_view(start=False)
             if problems:
                 return _refuse_on_ledger(problems, "--retry")
@@ -1102,7 +1191,7 @@ def cmd_retry(slug: str, as_json=False, language="") -> int:
 
 
 def cmd_applied(args: argparse.Namespace) -> int:
-    with _state_lock():
+    with _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--applied")
@@ -1149,32 +1238,25 @@ def cmd_applied(args: argparse.Namespace) -> int:
         prop["applied_at"] = now
         prop["applied_note"] = args.reason or ""
         prop.setdefault("history", []).append({"ts": now, "event": "applied", "reason": args.reason or ""})
-        ledger.append(paths.ledger_path(), {
-            "event": "applied", "slug": prop["slug"], "ts": now, "note": args.reason or "",
-        })
-        _atomic_write_json(fpath, prop)
+        _commit(fpath, prop, {"event": "applied", "slug": prop["slug"], "ts": now, "note": args.reason or ""})
     print("proposal %s marked applied" % prop["slug"])
     return 0
 
 
 def _seal_test(fpath, prop, plan):
-    """Under both locks, attach exactly one case to the verified proposal."""
+    """Under both locks, attach exactly one case to the verified proposal. A step like the others:
+    the file takes the case only once the ledger holds it (see _commit)."""
     slug = prop["slug"]
     stamp = _now_iso()
     current = dict(prop, change=plan, history=prop["history"] + [{"event": "test_prepared", "ts": stamp}])
-    _atomic_write_json(fpath, current)
-    try:
-        ledger.append(paths.ledger_path(), {"event": "test_prepared", "ts": stamp, "slug": slug,
-                                             "change_sha": _projection(current)["change_sha"]})
-    except (OSError, ledger.LedgerError):
-        _atomic_write_json(fpath, prop)
-        raise
+    _commit(fpath, current, {"event": "test_prepared", "ts": stamp, "slug": slug,
+                             "change_sha": _projection(current)["change_sha"]})
     return current
 
 
 def cmd_prepare_test(args) -> int:
     """Seal a case outside the skill. Never give old, manual suggestions new authority."""
-    with _application_lock(), _state_lock():
+    with _application_lock(), _queue_lock():
         states, _, problems = _ledger_view(start=False)
         if problems:
             return _refuse_on_ledger(problems, "--prepare-test")
@@ -1240,6 +1322,7 @@ def cmd_tests(args):
 
 def cmd_receipt(slug, as_json=False, language=""):
     """One verified local snapshot. Never present unverified success from an edited file."""
+    _settle_if_torn()
     try:
         problems, events, items, unreadable = _verified_snapshot()
     except (OSError, ValueError, ledger.LedgerError) as exc:
@@ -1294,6 +1377,7 @@ def cmd_show(args: argparse.Namespace) -> int:
     if not paths.state_dir().exists():
         print("No proposals yet", file=sys.stderr)
         return EXIT_ERROR
+    _settle_if_torn()
     with _state_lock(read_only=True):
         prop = _find_single_proposal(args.show)
         if prop is None:
@@ -1317,6 +1401,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
     # On a first read a missing directory already gives a complete empty snapshot.
     all_p, unreadable = [], []
     if paths.state_dir().exists():
+        _settle_if_torn()
         with _state_lock(read_only=True):
             all_p, unreadable = _scan_proposals()
             states, _, problems = _ledger_view(start=False)
@@ -1432,6 +1517,8 @@ def _suggest_test_locked(entry: dict, store: str, language: str) -> dict:
         count = task_reviews.confirmed_tasks(entry["task"], skill, store)
         if count < (1 if urgent else 3) or _proposals_dir().is_symlink():
             return entry
+        # This use may add a proposal, so what an interrupted command left is settled first.
+        _settle_interrupted()
         items, unreadable = _scan_proposals()
         if unreadable:
             return entry
@@ -1564,7 +1651,7 @@ def _review_report(args: argparse.Namespace) -> dict:
 
 
 def _record_review(args: argparse.Namespace) -> dict:
-    with _state_lock():
+    with _queue_lock():
         if args.proposal:
             proposal = _find_single_proposal(args.proposal)
             states, _, problems = _ledger_view(start=False)
