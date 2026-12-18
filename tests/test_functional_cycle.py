@@ -183,6 +183,175 @@ class Cycle(KitEnvCase):
                         encoding="utf-8")
         return self.use(), script, file
 
+    def unprepared(self):
+        self.env.pop("SKILLFORGE_TEST_AUTHOR")
+        os.environ.pop("SKILLFORGE_TEST_AUTHOR", None)
+        return self.custom()
+
+    def test_hermes_draft_is_refused_before_sealing_without_executing_it(self):
+        slug, _, file = self.unprepared()
+        for invalid in ("# SCRIPT\ndef test_seats(): pass", "def check(document): return True",
+                        "async def check(doc, mod): return True"):
+            file.write_text(invalid, encoding="utf-8")
+            self.cli("--prepare-test", slug, "--case-from", str(file), ok=False)
+        self.assertTrue(json.loads(self.cli("--receipt", slug, "--json"))["needs_test_case"])
+        self.assertEqual(list(self.data.glob("functional-*.case")), [])
+        self.cli("--verify-chain")
+
+    def test_review_without_a_case_starts_author_once_and_registers_the_result(self):
+        slug, script, file = self.unprepared()
+        (script.parent / "unrelated.py").write_text("PRIVATE = 42", encoding="utf-8")
+        before = self.doc.read_bytes()
+        self.assertIn("Codex", self.cli("--show", slug))
+        with mock.patch.object(engine, "_ask_review", return_value=VOTE), \
+                mock.patch.object(engine, "_launch_worker") as launch:
+            self.assertEqual(engine.main(["--review", slug]), 0)
+        launch.assert_called_once()
+        waiting = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertEqual(waiting["application"]["state"], "queued")
+        self.assertNotIn("needs_test_case", waiting)
+        with mock.patch("test_author.generate", return_value=(file.read_bytes(), "scripts/seats.py")) as author, \
+                mock.patch.object(engine.functional_cases, "execute", side_effect=[0, 1, 1, 0]) as execute:
+            self.assertEqual(engine.main(["--resume"]), 0)
+            self.assertEqual(engine.main(["--resume"]), 0)
+        author.assert_called_once_with(before, {"scripts/seats.py": script.read_bytes()})
+        self.assertEqual(execute.call_count, 4)
+        receipt = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertTrue(receipt["applied"] and receipt["functional_verified"], receipt)
+        self.assertEqual(receipt["application"]["controls"], {"empty": "detected", "broken": "detected"})
+        self.assertEqual(receipt["application"]["test_author"], "codex")
+        self.assertEqual(len(self.registered()), 1)
+        self.assertEqual(self.doc.read_bytes(), before)
+        self.assertEqual((self.data / "SKILL-LOG.md").read_text(encoding="utf-8").count(slug), 1)
+        self.cli("--verify-chain")
+
+    def test_author_failure_keeps_approval_for_retry_without_a_second_decision(self):
+        slug, _, file = self.unprepared()
+        with mock.patch("test_author.generate", side_effect=ValueError("Codex is unavailable")):
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        outcome = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertTrue(outcome["needs_test_case"])
+        self.assertEqual(outcome["status"], "accepted")
+        self.assertFalse(outcome["functional_verified"])
+        self.assertIn("Codex", outcome["application"]["error"])
+        self.assertEqual(self.registered(), [])
+        with mock.patch.dict(os.environ, SKILLFORGE_LOG=str(self.home / "wrong-log.md")):
+            self.assertNotEqual(engine.main(["--prepare-test", slug, "--case-from", str(file),
+                                             "--test-script", "scripts/seats.py"]), 0)
+
+        def recovered(*_):
+            running = json.loads(self.cli("--receipt", slug, "--json"))
+            self.assertEqual(running["application"]["state"], "running")
+            self.assertNotIn("needs_test_case", running)
+            return file.read_bytes(), "scripts/seats.py"
+
+        with mock.patch("test_author.generate", side_effect=recovered) as author, \
+                mock.patch.object(engine.functional_cases, "execute", side_effect=[0, 1, 1, 0]):
+            self.assertEqual(engine.main(["--retry", slug]), 0)
+        author.assert_called_once()
+        self.assertEqual(len(self.registered()), 1)
+        self.cli("--verify-chain")
+
+    def test_changed_module_before_approval_does_not_reach_author(self):
+        slug, script, _ = self.unprepared()
+        script.write_text("def seats(ids): return 42\n", encoding="utf-8")
+        with mock.patch("test_author.generate") as author:
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        author.assert_not_called()
+        self.assertEqual(self.registered(), [])
+        self.cli("--verify-chain")
+
+    def test_withdrawal_while_writing_does_not_seal_or_run_a_case(self):
+        slug, _, file = self.unprepared()
+
+        def revoke(*_):
+            self.assertEqual(engine.main(["--decide", slug, "--decision", "rejected",
+                                          "--by", VOTE[1], "--reason", "Changed my mind."]), 0)
+            return file.read_bytes(), "scripts/seats.py"
+
+        with mock.patch("test_author.generate", side_effect=revoke) as author, \
+                mock.patch.object(engine.functional_cases, "execute") as execute:
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        author.assert_called_once()
+        execute.assert_not_called()
+        self.assertEqual(json.loads(self.cli("--receipt", slug, "--json"))["status"], "rejected")
+        self.assertFalse(list(self.data.glob("functional-*.case")))
+        self.cli("--verify-chain")
+
+    def test_direct_acceptance_retries_only_the_sealed_test_after_runner_failure(self):
+        slug, _, file = self.unprepared()
+        with mock.patch("test_author.generate", return_value=(file.read_bytes(), "scripts/seats.py")) as author, \
+                mock.patch.object(engine.functional_cases, "execute", side_effect=[2, 0, 1, 1, 0]):
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+            receipt = json.loads(self.cli("--receipt", slug, "--json"))
+            self.assertNotIn("needs_test_case", receipt)
+            self.assertEqual(receipt["application"]["test_author"], "codex")
+            with mock.patch.dict(os.environ, SKILLFORGE_LOG=str(self.home / "wrong-log.md")):
+                self.assertNotEqual(engine.main(["--retry", slug]), 0)
+            self.assertEqual(engine.main(["--retry", slug]), 0)
+        author.assert_called_once()
+        self.assertEqual(len(self.registered()), 1)
+        self.cli("--verify-chain")
+
+    def test_opt_out_or_prepared_test_never_calls_author(self):
+        slug, _, file = self.unprepared()
+        with mock.patch.dict(os.environ, SKILLFORGE_TEST_AUTHOR="off"), mock.patch("test_author.generate") as author:
+            self.assertEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                          "--reason", VOTE[2]]), 0)
+            author.assert_not_called()
+        self.assertTrue(json.loads(self.cli("--receipt", slug, "--json"))["needs_test_case"])
+        with mock.patch("test_author.generate") as author, \
+                mock.patch.object(engine.functional_cases, "execute", side_effect=[0, 1, 1, 0]):
+            self.assertEqual(engine.main(["--prepare-test", slug, "--case-from", str(file),
+                                          "--test-script", "scripts/seats.py"]), 0)
+            author.assert_not_called()
+        self.cli("--verify-chain")
+
+    def test_older_suggestion_without_disclosure_cannot_trigger_author(self):
+        slug, _, _ = self.custom()  # author disabled when suggested
+        os.environ.pop("SKILLFORGE_TEST_AUTHOR", None)
+        with mock.patch("test_author.generate") as author:
+            self.assertEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                          "--reason", VOTE[2]]), 0)
+            self.assertNotEqual(engine.main(["--retry", slug]), 0)
+            author.assert_not_called()
+        self.assertTrue(json.loads(self.cli("--receipt", slug, "--json"))["needs_test_case"])
+        self.cli("--verify-chain")
+
+    def test_fallback_does_not_send_partial_filename_matches(self):
+        self.env.pop("SKILLFORGE_TEST_AUTHOR")
+        os.environ.pop("SKILLFORGE_TEST_AUTHOR", None)
+        folder = self.doc.parent / "scripts"
+        folder.mkdir()
+        (folder / "secret.py").write_text("PRIVATE = 42", encoding="utf-8")
+        self.doc.write_text(HEADER + "Do not use scripts/secret.py.bak or ../scripts/secret.py", encoding="utf-8")
+        slug = self.use()
+        with mock.patch("test_author.generate", side_effect=ValueError("no usable case")) as author:
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        author.assert_called_once_with(self.doc.read_bytes(), {})
+        self.cli("--verify-chain")
+
+    def test_author_fallback_with_real_docker(self):
+        if os.environ.get("SF_EXERCISE_DOCKER") != "1":
+            self.skipTest("optional pinned local Docker image")
+        slug, script, file = self.unprepared()
+        with mock.patch("test_author.generate", return_value=(file.read_bytes(), "scripts/seats.py")) as author:
+            self.assertEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                          "--reason", VOTE[2]]), 0)
+        author.assert_called_once()
+        receipt = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertTrue(receipt["applied"] and receipt["functional_verified"])
+        self.assertEqual(receipt["application"]["test_author"], "codex")
+        self.assertEqual(receipt["application"]["controls"], {"empty": "detected", "broken": "detected"})
+        script.write_text("def seats(ids): return len(ids)\n", encoding="utf-8")
+        self.assertEqual(self.check(False)["status"], "failed")
+        self.cli("--verify-chain")
+
     def test_prepare_pins_case_and_target_never_runs_python_at_registration_or_on_host(self):
         slug, script, file = self.custom()
         self.cli("--prepare-test", slug, "--case-from", str(file), "--test-script", "../other.py", ok=False)

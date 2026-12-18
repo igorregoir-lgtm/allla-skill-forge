@@ -1,6 +1,7 @@
 """Portable generated checks. Never evaluate skill contents in the host interpreter."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import os
 import re
@@ -145,9 +146,21 @@ def prepare_python(source, target):
     if target and not _SCRIPT.fullmatch(target):
         raise ValueError("select a single scripts/name.py file")
     try:
-        compile(source.decode("utf-8-sig"), "case.py", "exec", dont_inherit=True)
+        tree = ast.parse(source.decode("utf-8-sig"), "case.py")
+        compile(tree, "case.py", "exec", dont_inherit=True)
     except (SyntaxError, OverflowError, RecursionError) as exc:
         raise ValueError("invalid Python test") from exc
+    # A syntactically valid draft with the wrong entry point must not occupy
+    # the only case slot and suppress authorship after the user's approval.
+    checks = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and node.name == "check"]
+    if len(checks) != 1 or isinstance(checks[0], ast.AsyncFunctionDef):
+        raise ValueError("define a standalone def check(document, module)")
+    args = checks[0].args
+    positional = len(args.posonlyargs) + len(args.args)
+    if (positional - len(args.defaults) > 2 or (positional < 2 and not args.vararg)
+            or None in args.kw_defaults):
+        raise ValueError("check must be callable with two positional arguments")
     case = {"type": "isolated-python", "source_sha256": hashlib.sha256(source).hexdigest(), "target": target}
     path = source_path(case)
     if path == paths.skill_log_path() or paths.store_dir() in path.parents or path.is_symlink():

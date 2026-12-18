@@ -1,6 +1,6 @@
 {
   "name": "allla-skill-forge",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Your agent reviews its skills and proposes improvements automatically. See which skills it checked, why it kept them and where a review is missing. Review proposals in sequence while Skill-Forge checks, applies, syncs and logs approved edits in the background. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes.",
   "icon": "./assets/allla-skill-forge-light.png",
   "license": "MIT",

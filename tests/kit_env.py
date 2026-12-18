@@ -53,6 +53,8 @@ class KitEnvCase(unittest.TestCase):
         self.env["USERPROFILE"] = str(self.home)
         self.env["SKILLFORGE_ROOT"] = str(KIT_ROOT)
         self.env["SKILLFORGE_DATA"] = str(self.data)
+        # Disposable suites must never start a developer's authenticated test author.
+        self.env["SKILLFORGE_TEST_AUTHOR"] = "off"
         self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")
         self.env["PLUGIN_ROOT"] = str(KIT_ROOT)
         self.env["PLUGIN_DATA"] = str(self.data)

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Falta um teste funcional? O Skill-Forge pode propor, verificar e cadastrar o teste com uma única aprovação. Você vê o que foi testado a cada atualização.<br />
+  Falta um teste funcional? Com uma única aprovação, o Skill-Forge pode criá-lo, executá-lo e cadastrá-lo para as próximas atualizações. Você vê o que foi testado a cada mudança.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,7 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Você aprova uma vez. O Skill-Forge cuida do teste.** Se a skill ainda não tem um teste funcional, o kit pode propor um. Ao aprovar um caso preparado, você dá ao kit autorização para executá-lo, verificar se ele detecta erros e cadastrá-lo. A cada melhoria aprovada, o kit repete o teste na versão instalada e guarda o resultado. A skill pode continuar evoluindo mesmo sem um teste cadastrado.
+**Basta aprovar uma vez, mesmo depois de fechar a conversa.** Imagine que o Hermes proponha um teste para detectar pedidos duplicados, mas não consiga terminar de escrevê-lo. Se a proposta oferecer o uso do [Codex CLI](#dados-e-provedores), o Skill-Forge chama o Codex para criar o teste assim que você aprovar. O kit confere se o teste detecta erros, faz o cadastro e repete o teste a cada melhoria aprovada. Você não precisa pedir de novo.
 
 Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
 
@@ -48,7 +48,7 @@ Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver ed
 - **Ajuda a manter as skills em dia.** A `skill-stocktake` mostra o que mudou. O `skills_doctor.py` encontra instruções longas demais, scripts ausentes, atalhos quebrados e comandos indisponíveis.
 - **Resume a sessão quando você quiser.** O comando opcional `/skill-end` reúne as propostas em aberto, as correções registradas e os pedidos que ficaram sem uma skill adequada.
 
-**Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). O motor funciona no seu computador, sem internet, e usa apenas a biblioteca padrão do Python 3.9 ou superior.
+**Auditorias periódicas em menos de 1 segundo** [nos testes com 300 skills simuladas](docs/claims.md). A busca de skills e as auditorias funcionam no seu computador, sem internet, e usam apenas a biblioteca padrão do Python 3.9 ou superior.
 
 **Sua semana de skills em um só lugar.** [O relatório local](#seu-relatório-semanal-de-skills) chega no macOS, Windows e Linux. Veja o que mudou e abra as propostas que aguardam sua decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
 
@@ -130,11 +130,11 @@ Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learni
 Imagine que sua oficina reserve uma vaga quando uma encomenda é confirmada e a libere quando a encomenda é cancelada. **Se alguém inverter essas ações na próxima atualização, o teste deve perceber.**
 
 1. **O kit identifica a oportunidade.** Após três tarefas diferentes na mesma instalação, ele verifica se a skill tem um teste funcional. Se faltar, propõe um caso e explica por que vale a pena. Você não precisa apontar um erro nem usar o `/skill-end`.
-2. **Você decide.** O kit consegue preparar o caso a partir de uma tabela de decisão como a da oficina. Para regras em texto livre ou em um programa Python da skill, o agente prepara um teste específico com dados fictícios.
+2. **Você decide.** O kit consegue preparar o teste a partir de uma tabela de decisão como a da oficina. Para regras em texto livre ou em um programa Python da skill, o agente pode preparar um teste com dados fictícios. Se a proposta oferecer o uso do Codex e ainda não tiver um teste anexado, sua aprovação inicia a [criação automática do teste](docs/automatic-application.md#when-the-agent-could-not-prepare-the-test). Isso vale também quando o kit recusou o rascunho do agente durante o preparo.
 3. **O kit testa o próprio teste.** Após o aceite, ele verifica o caso na versão instalada e em duas cópias com defeito. Na oficina, uma fica sem regras e a outra troca as ações de reservar e liberar. O teste precisa acertar o caso original e detectar os dois erros.
 4. **O kit cadastra e confere.** Ele guarda o teste fora da skill, executa a cópia cadastrada e [registra o resultado](#o-que-acontece-quando-você-aprova). A criação do teste preserva a skill. Se uma atualização futura falhar no teste, o kit tenta restaurar a versão anterior e indica o motivo.
 
-**No macOS, Windows e Linux**, o teste de tabela usa apenas Python 3.9 ou superior. Para rodar um teste escrito pelo agente, o kit usa [Docker local com uma imagem específica](docs/automatic-application.md#automatic-functional-tests). Sem esse ambiente, ou se o caso falhar, a aprovação continua salva e o cadastro fica pendente. O comprovante informa o que de fato rodou. Cada teste cobre o cenário escolhido.
+**No macOS, Windows e Linux**, o teste de tabela usa apenas Python 3.9 ou superior. Para que o Codex escreva o teste que falta, instale o Codex CLI e entre na sua conta. Para executar qualquer teste escrito por um agente, prepare o [Docker local com a imagem necessária](docs/automatic-application.md#automatic-functional-tests). Se uma etapa falhar, sua aprovação continua salva. O comprovante mostra o que foi executado e o que falta resolver. Uma skill pode continuar evoluindo mesmo sem teste cadastrado.
 
 **Quer priorizar skills sensíveis?** Defina `SKILLFORGE_HIGH_IMPACT=deploy,invoice-import` no ambiente do agente para receber a proposta no primeiro uso confirmado. O motor conta chamadas e usos declarados. A leitura de uma skill só conta depois da avaliação da tarefa. Há uma vaga para sugestões automáticas de teste. Se estiver ocupada, o motor volta a verificar a outra skill no próximo uso ou avaliação. Ele respeita a decisão anterior para cada skill e mantém a fila de melhorias disponível.
 
@@ -218,6 +218,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Motor Python 3.9+ | `engine/skill_match.py` | Roteador offline TF-IDF com ponte português-inglês, raiz das palavras e invalidação automática por impressão digital |
 | Motor Python 3.9+ | `engine/session_learning.py` | Telemetria JSONL com trava, captura de correções, fila de propostas com aprovação e adaptadores de hooks |
 | Motor Python 3.9+ | `engine/functional_cases.py` | Testes de decisão e execução isolada de casos escritos pelo agente |
+| Motor Python 3.9+ | `engine/test_author.py` | Aciona o Codex CLI para escrever o teste que falta após a aprovação |
 | Motor Python 3.9+ | `engine/work_sources.py` | Consulta grafos e repositórios locais para identificar o que o projeto desenvolve |
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
@@ -240,6 +241,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Detecção de correções por hook | Sim | Sim | Não | Não |
 | Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras e lembrete opcional | Regras e lembrete opcional no Hermes |
 | Cadastro de teste funcional preparado | Ao aprovar | Ao aprovar | Ao aprovar | Ao aprovar |
+| Criação do teste que falta quando a proposta oferece o uso do Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
@@ -284,7 +286,9 @@ Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadas
 
 **Para quem cria propostas pelo terminal.** Ao melhorar uma skill existente, `--text` sozinho ou `--text-from` agora fornece o parágrafo exato que será acrescentado. Para separar a explicação da instrução, use `--text` para explicar e `--instruction` para dizer o que entra na skill. Use `--change-from` para substituir um trecho contraditório, alterar outros arquivos ou criar uma skill. O [guia de aplicação automática](docs/automatic-application.md) mostra como incluir o teste do agente com `--tested` e as verificações automáticas com `--must-contain` e `--must-not-contain`. O motor trata comandos da proposta como texto. Se o teste isolado cobrir um programa Python da skill, o kit executa a versão instalada dentro do Docker.
 
-**Se algo der errado**, o Skill-Forge faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior e preserva sua aprovação. Consulte o motivo em `--pending`. Depois de resolvê-lo, o agente pode usar `--retry "<slug>"` para a mesma edição, sem novo voto. Se a edição mudar, você recebe uma nova proposta.
+**Se algo der errado**, o Skill-Forge preserva sua aprovação. Consulte o motivo em `--pending`. Se o Codex estava indisponível, restabeleça o acesso e use `--retry "<slug>"` para criar o teste que falta. Se já houver um teste anexado, o kit reutiliza esse mesmo teste. Você não precisa aprovar de novo.
+
+Ao atualizar uma skill, o kit faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior. Depois de resolver o problema, o agente pode repetir a mesma edição. Se a edição mudar, você recebe uma nova proposta.
 
 **Ideias sem edição pronta.** Use `--suggestion-only` para registrar apenas uma ideia. Nesse caso, em propostas antigas sem edição ou quando o kit não encontra a skill, o agente da conversa deve implementar, testar e registrar a melhoria após o aceite. O terminal sozinho registra a decisão e mantém a aplicação em aberto. O relatório semanal apenas consulta a fila.
 
@@ -324,7 +328,9 @@ As notas de agente gravadas com `--observe` não são texto de pedido e ficam. U
 
 ## Dados e provedores
 
-O motor Python roda sem internet e não inclui uma API de modelo. A telemetria, as propostas, o livro, o índice do roteador e os vereditos do inventário ficam em `SKILLFORGE_DATA`, na sua máquina. Um teste falha se algum arquivo do motor importar um módulo de rede.
+O motor Python guarda a telemetria, as propostas, o livro, o índice do roteador e os vereditos do inventário em `SKILLFORGE_DATA`, na sua máquina. Ele não inclui uma API de modelo.
+
+**Quando o Codex escreve o teste que falta**, o Skill-Forge chama o Codex CLI instalado no seu computador. Ele pode enviar ao provedor do Codex o arquivo `SKILL.md` e os módulos Python indicados nele por caminhos como `scripts/vagas.py`. Essa opção vem ativada nas novas propostas automáticas de teste que trazem esse aviso. Testes já preparados e tabelas de decisão dispensam essa chamada. Para desativá-la, defina `SKILLFORGE_TEST_AUTHOR=off` no ambiente que executa o Skill-Forge antes de aprovar.
 
 Os testes Python que você cadastra manualmente rodam com as permissões da sua conta. Cadastre apenas código em que confia. Os testes escritos pelo agente rodam em um ambiente Docker local, sem rede nem pastas compartilhadas. O comprovante omite o que eles escrevem no terminal.
 
@@ -356,6 +362,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_STORE` | Acervo salvo pela instalação, depois `$SKILLFORGE_DATA/skills` com skills ou `<root>/skills` | Define o acervo da sessão. A opção explícita `--store` tem prioridade. A instalação universal salva a seleção em `$SKILLFORGE_DATA/active-store.json`. |
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 | `SKILLFORGE_HIGH_IMPACT` | não definida | Nomes das skills sensíveis, separados por vírgulas, para propor um teste após uma tarefa confirmada |
+| `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |
