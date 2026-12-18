@@ -587,14 +587,25 @@ def _staged_step_is_recorded(staged: Path, slug: str, states: Dict[str, Dict[str
         return False
 
 
-def _staged_as_applied(staged: Path) -> bool:
-    """Whether a staged file is the receipt of a finished application. One the ledger never
-    recorded was staged after the effect was in place and checked, by a process that then died."""
+def _finishes_application(staged: Path, target: Path) -> str:
+    """The command that finishes the application a staged receipt describes, or nothing when the
+    staged file is no such receipt. One the ledger never recorded was staged after the effect was
+    in place and checked, by a process that then died: a job of the worker goes back to the
+    worker, any other one is finished by --retry, and both find the effect in place. The worker
+    never replays an automatic retry that stopped half-way: it records the stop, and only then
+    does --retry take the application."""
     try:
         obj = ledger.loads(staged.read_text(encoding="utf-8"))
-        return isinstance(obj, dict) and obj.get("applied") is True and "application" in obj
+        if not (isinstance(obj, dict) and obj.get("applied") is True and "application" in obj):
+            return ""
+        current = ledger.loads(target.read_text(encoding="utf-8"))
+        progress = current.get("application") if isinstance(current, dict) else None
+        retry = "--retry %s" % target.stem
+        if isinstance(progress, dict) and progress.get("state") in ("queued", "running"):
+            return "--resume and then " + retry if "retry" in progress else "--resume"
+        return retry
     except (OSError, ValueError, RecursionError):
-        return False
+        return ""
 
 
 def _settle_interrupted() -> None:
@@ -630,12 +641,12 @@ def _settle_interrupted() -> None:
                 os.replace(path, target)
                 print("[skill-forge] finished an interrupted write: proposal %s" % target.stem, file=sys.stderr)
             else:
-                installed = _staged_as_applied(path)
+                finish = _finishes_application(path, target)
                 path.unlink()
-                if installed:
+                if finish:
                     print("[skill-forge] the application of proposal %s was interrupted before its record: its "
-                          "effect may already be in place. Run --retry %s to finish it."
-                          % (target.stem, target.stem), file=sys.stderr)
+                          "effect may already be in place. Run %s to finish it." % (target.stem, finish),
+                          file=sys.stderr)
                 else:
                     print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
                           file=sys.stderr)
@@ -1083,6 +1094,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
     with (_queue_lock() if background else contextlib.nullcontext()):
         states, applied, _ = _ledger_view(start=False)
         lineage = _approved_lineage(prop, states, applied)
+        answered = _answered_files(prop, states, applied)
     progress = prop.get("application", {})
     retry = progress.get("retry")
     attempts = list(progress["attempts"]) if retry else []
@@ -1100,7 +1112,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
                                   selection=selection, before_author=before_author, rejection=rejection,
-                                  lineage=lineage, durable=lambda: bool(in_ledger)) as report:
+                                  lineage=lineage, durable=lambda: bool(in_ledger), answered=answered) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
                 record(dict(report, attempts=attempts), True, recorded=lambda: in_ledger.append(True))
             # Outside the application: a stumble here can no longer undo the installed edit.
@@ -1233,6 +1245,17 @@ def _approved_lineage(prop, states, applied):
                 and earlier["base"]["SKILL.md"] in reached):
             reached.add(receipt.get("files", {}).get("SKILL.md"))
     return frozenset(reached)
+
+
+def _answered_files(prop, states, applied):
+    """The files the ledger says each other application put in this skill. What one of them accounts
+    for was not left by an interrupted application of this proposal. The event does not name its
+    store, so the same files approved for this skill in another store count too: that is a refusal,
+    never a false record."""
+    others = {slug for slug in applied if states[slug]["skill"] == prop["skill"]}
+    bodies = ledger.read_bodies(paths.ledger_path()) if others else []
+    return [set(body.get("files", {}).items()) for body in bodies
+            if body.get("event") == "applied" and body["slug"] in others]
 
 
 def cmd_resume(*, only=None):

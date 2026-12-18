@@ -22,7 +22,7 @@ The local process starts on approval. It can finish after the review closes. Eac
 |---|---|
 | Decisions and outstanding edits | `--pending --json` shows `background` as `queued` or `running`, and `application_error` on failure. See [automatic retries](#automatic-retries) for scheduled work. |
 | A specific result | `--receipt SLUG` checks the history and summarizes the result. Add `--json` for tools. |
-| Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. If the worker stopped during an active retry, inspect the installation before retrying. |
+| Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. An installation that stopped before its record is found in place and checked again, never written twice; its receipt says `resumed`. If the worker stopped during an active automatic retry, `--resume` records the stop: inspect the installation, then use `--retry SLUG`. |
 | A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
 | History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
 

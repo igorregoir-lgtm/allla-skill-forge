@@ -311,6 +311,9 @@ def application_summary(proposal: dict, pt: bool) -> str:
         names = ", ".join(app["recovered_links"])
         status += (f" O kit recuperou automaticamente o perfil original do {names}." if pt else
                    f" Automatically recovered the installed folder for {names}.")
+    if proposal.get("applied") and app.get("resumed"):
+        status += (" Ela já estava no lugar, de uma aplicação interrompida, e foi conferida de novo." if pt else
+                   " It was found in place, left by an interrupted application, and checked again.")
     functional = app.get("functional", {})
     code = functional.get("status", "not_run")
     if code == "passed" and not functional_verified(proposal):
