@@ -110,10 +110,12 @@ jobs:
 
   # Plants each known mutant in a copy of the kit and fails if the suite still passes,
   # so a weakened test turns CI red (tools/mutants.py; exit 2 means a mutant survived).
+  # The list grows with every guard and runners differ in speed. On `main` the job took
+  # 5 min 28 s, 7 min 43 s and 8 min 46 s in two days; 30 new mutants were about one minute of it.
   mutants:
     name: mutants
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
