@@ -6,9 +6,10 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from unittest import mock
 
-from kit_env import KIT_ROOT, KitEnvCase
+from kit_env import KIT_ROOT, KitEnvCase, read_json_while_replaced
 
 sys.path.insert(0, str(KIT_ROOT / "engine"))
 import kit_io
@@ -43,7 +44,8 @@ class Sequence(KitEnvCase):
         return out.stdout.split("proposal saved: ")[1].split()[0]
 
     def read(self, slug):
-        return json.loads((self.state / "proposals" / (slug + ".json")).read_text(encoding="utf-8"))
+        # The detached worker may be rewriting this file at the same instant.
+        return read_json_while_replaced(self.state / "proposals" / (slug + ".json"))
 
     def review(self, replies, *ids):
         with mock.patch.object(engine, "_ask_review", side_effect=replies) as ask, \
@@ -116,6 +118,25 @@ class Sequence(KitEnvCase):
         self.assertFalse(self.log.exists())
         self.assertEqual(engine.verify_chain()[0], [])
 
+    def test_a_read_refused_while_the_worker_swaps_the_file_is_tried_again(self):
+        # What Windows answers when a file is opened at the instant os.replace swaps it. The
+        # test below polls a proposal while the worker rewrites it, and met this on CI.
+        slug = self.propose()
+        target = self.state / "proposals" / (slug + ".json")
+        real, refusals = Path.read_text, [PermissionError(13, "Permission denied", str(target))]
+
+        def swapping(path, *args, **kwargs):
+            if path == target and refusals:
+                raise refusals.pop()
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", swapping):
+            try:
+                seen = self.read(slug)
+            except PermissionError:
+                self.fail("one refused read of a file being swapped ended the test")
+        self.assertEqual((seen["status"], refusals), ("pending", []))
+
     def test_worker_outlives_review_and_does_not_block_next_decision(self):
         a, b = self.propose(), self.propose(SECOND)
         ready = self.home / "ready"
@@ -131,7 +152,8 @@ def ask(*args, **kwargs):
         ready.touch()
     else:
         deadline = time.monotonic() + 12
-        while app._find_single_proposal(sys.argv[2]).get("application", {}).get("state") != "running":
+        # A proposal the worker is rewriting at this instant can be missing from one scan on Windows.
+        while (app._find_single_proposal(sys.argv[2]) or {}).get("application", {}).get("state") != "running":
             if time.monotonic() > deadline:
                 raise RuntimeError("first approval did not start")
             time.sleep(.03)

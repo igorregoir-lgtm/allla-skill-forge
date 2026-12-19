@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Optional
@@ -28,6 +29,23 @@ def _find_bash() -> str:
 
 
 BASH = _find_bash()
+
+
+def read_json_while_replaced(path: Path, *, attempts: int = 40, pause: float = 0.05) -> dict:
+    """Reads a JSON file that another process may be replacing right now. os.replace gives a reader
+    the old file or the new one, but on Windows opening the file at the instant of the swap is
+    refused with PermissionError. That refusal passes on its own, so the read is tried again, a
+    bounded number of times. A file that stays refused is still an error, and nothing else is
+    tried again."""
+    left = max(attempts, 1)
+    while True:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            left -= 1
+            if left <= 0:
+                raise
+            time.sleep(pause)
 
 # Settings of the machine that runs the suite. SKILLFORGE_LOG would point the engine at the owner's
 # real SKILL-LOG.md, and git exports GIT_DIR to the hooks it runs, which would send every

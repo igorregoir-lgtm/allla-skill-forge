@@ -637,6 +637,23 @@ MUTANTS: List[Mutant] = [
            "self.env = {k: v for k, v in os.environ.items() if not k.startswith(MACHINE_PREFIXES)}",
            "self.env = dict(os.environ)",
            ["test_isolation"]),
+    # A test that polls a file while the worker replaces it survives the refusal Windows gives
+    # at the instant of the swap, and nothing more than that (CI of `main`, 2026-12-19).
+    Mutant("WR1", "a read refused during a swap is not tried again", "tests/kit_env.py",
+           "            if left <= 0:\n                raise", "            if True:\n                raise",
+           ["test_replaced_reads.ReplacedReads.test_a_read_refused_while_the_file_is_swapped_is_tried_again"]),
+    Mutant("WR2", "a read that stays refused is waited for without a bound", "tests/kit_env.py",
+           "            if left <= 0:\n                raise", "            if False:\n                raise",
+           ["test_replaced_reads.ReplacedReads."
+            "test_a_read_that_stays_refused_is_an_error_after_a_bounded_number_of_tries"]),
+    Mutant("WR3", "every error of a read is waited for, not only the refusal of a swap", "tests/kit_env.py",
+           "        except PermissionError:\n            left -= 1", "        except OSError:\n            left -= 1",
+           ["test_replaced_reads.ReplacedReads.test_nothing_but_the_refusal_of_a_swap_is_tried_again"]),
+    Mutant("WR4", "the review test reads a proposal the worker is swapping without a second try",
+           "tests/test_sequential_review.py",
+           'return read_json_while_replaced(self.state / "proposals" / (slug + ".json"))',
+           'return json.loads((self.state / "proposals" / (slug + ".json")).read_text(encoding="utf-8"))',
+           ["test_sequential_review.Sequence.test_a_read_refused_while_the_worker_swaps_the_file_is_tried_again"]),
     Mutant("Q2", "a missing store is scanned as an empty one", "engine/stocktake.py",
            "    if store.is_dir():\n        return store\n", "    if True:\n        return store\n",
            ["test_exit_codes.StocktakeExitCodes"]),
