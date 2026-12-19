@@ -52,7 +52,7 @@ Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver ed
 
 **Sua semana de skills em um só lugar.** [O relatório local](#seu-relatório-semanal-de-skills) chega no macOS, Windows e Linux. Veja o que mudou e abra as propostas que aguardam sua decisão. Funciona sem Slack, Cursor, chave de API ou modelo de IA.
 
-**Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes.
+**Trabalha em equipe?** O robô opcional `steward-bot` faz um inventário semanal das skills e avisa a equipe no Slack quando há novidades ou pendências. Ele informa quantas propostas estão em aberto sem expor o conteúdo delas. Também revisa mudanças nas skills no GitHub e pede aprovação antes de abrir um pull request para reunir skills semelhantes. Até agora ele só foi testado contra um Slack e um GitHub simulados; [ensaie-o](steward-bot/REHEARSAL.md) antes que a equipe dependa dele.
 
 ## Instalação Rápida
 
@@ -441,7 +441,7 @@ npx agent-sdk eval --dir . --list
 
 ### Conectar Slack, GitHub e Executar ou Publicar
 
-Antes de apontar o robô para a equipe, ensaie uma vez num canal e num repositório de teste: o roteiro está em [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md), com a parte que dispensa credenciais já executada.
+Antes de apontar o robô para a equipe, ensaie uma vez num canal e num repositório de teste: o roteiro está em [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md), com a parte que dispensa credenciais já executada. O resto não foi executado: até 19 de dezembro de 2026, o robô nunca postou num canal real do Slack nem revisou um pull request real.
 
 ```bash
 cd steward-bot

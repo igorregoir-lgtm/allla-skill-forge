@@ -5,6 +5,10 @@ Slack channel and a GitHub repository made for the purpose. This page is the scr
 needs no credentials and was run on 2026-12-15; stages 1 and 2 need a person, because they
 sign in to accounts and create a Slack app.
 
+**Status on 2026-12-19:** stages 1 and 2 have not been run. The maintainer chose not to set up
+a Slack app for now, so the bot's path through real Slack and GitHub is unrehearsed. Whoever
+deploys the bot first runs them, and records the results here.
+
 ## Stage 0: the real runtime, no credentials
 
 `agent-sdk tool call` runs one tool inside the real SDK runtime, against the real engine, with

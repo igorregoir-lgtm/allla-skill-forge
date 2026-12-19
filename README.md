@@ -52,7 +52,7 @@ Reject the suggestion and your skill stays as it was. If someone else has edited
 
 **Your week in skills, in one place.** [Get a private report](#your-weekly-skill-report) on macOS, Windows or Linux. See what changed and open the proposals that need your decision. No Slack, Cursor, API key or model required.
 
-**Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills.
+**Working with a team?** The optional `steward-bot` takes a weekly inventory of your skills and alerts your team on Slack when something changes or needs attention. It reports how many proposals are open without sharing their contents. It also reviews skill changes on GitHub and asks for approval before opening a pull request to combine similar skills. So far it has only been tested against simulated Slack and GitHub; [rehearse it](steward-bot/REHEARSAL.md) before your team relies on it.
 
 ## Quick Install
 
@@ -441,7 +441,7 @@ npx agent-sdk eval --dir . --list
 
 ### Connect Slack, GitHub & Run or Deploy
 
-Before pointing the bot at your team, rehearse it once against a test channel and a test repository: [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md) is the script, with the part that needs no credentials already run.
+Before pointing the bot at your team, rehearse it once against a test channel and a test repository: [`steward-bot/REHEARSAL.md`](steward-bot/REHEARSAL.md) is the script, with the part that needs no credentials already run. The rest has not been run: as of 2026-12-19 the bot has never posted to a real Slack channel or reviewed a real pull request.
 
 ```bash
 cd steward-bot
