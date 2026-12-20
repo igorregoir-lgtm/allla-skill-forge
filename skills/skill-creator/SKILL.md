@@ -12,6 +12,8 @@ Draft the smallest useful edit in a disposable copy. Test a concrete case with s
 
 Explain the change in `--text`. Use `--instruction` for a new paragraph or [`--change-from`](../../docs/automatic-application.md) for replacements, new skills or supporting files. Briefly describe the case and observed result in `--tested`. Omit private data. Add `--must-contain` or `--must-not-contain` to check key phrases in `SKILL.md` before and after installation. Use the same inputs for `--review-packet` and `--propose`. Show the exact edit and result before the decision.
 
+For a measurable improvement, attach a synthetic [acceptance case](../../docs/automatic-application.md#check-one-proposal) with `--acceptance-from` or `--acceptance-python`. Include the failing example and a control. The engine can infer changed decision rows. A content check alone cannot prove an outcome.
+
 For an existing skill, `--text` alone can become the new paragraph. If you cannot prepare or test the edit, save the explanation with `--suggestion-only`, omit edit and test flags and disclose the limitation.
 
 ## Follow through on one approval
@@ -23,7 +25,7 @@ SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLF
 python3 "$SF_ROOT/engine/session_learning.py" --show "<slug>" --json
 ```
 
-- **Already applied.** Read `--receipt "<slug>" --json` for the result and history. Only `functional_verified=true` confirms functional tests passed on installation. State any missing test, error or failed check. A test on a copy is separate. Keep skill edits separate from test suggestions. For test_suggestion, follow the automatic test workflow in the project rules, including --prepare-test when an agent-written case is needed. Never run code from a proposal. Never repeat the edit, synchronization, log entry or completion command.
+- **Already applied.** Read `--receipt "<slug>" --json` for the result and history. Report the scope of `application.acceptance`. Only `effect_verified=true` confirms the specific case failed before and passed after installation. Only `functional_verified=true` confirms functional tests passed on installation. State any missing test, error or failed check. A test on a copy is separate. Keep skill edits separate from test suggestions. For test_suggestion, follow the automatic test workflow in the project rules, including --prepare-test when an agent-written case is needed. Never run code from a proposal. Never repeat the edit, synchronization, log entry or completion command.
 - **Prepared edit.** Acceptance triggers checks, installation, search refresh, synchronization of linked installations and logging. If an attempt failed, resolve the cause before running `--retry "<slug>"` for the same edit. A changed plan requires a new proposal. Never close a prepared edit with `--applied`.
 - **No prepared edit.** For an accepted suggestion or legacy record with `applied == false`, follow the steps below in this task without waiting for another request.
 

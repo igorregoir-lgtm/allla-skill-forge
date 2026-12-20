@@ -30,6 +30,7 @@ import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import paths  # noqa: E402
+import proposal_acceptance  # noqa: E402
 import proposal_review  # noqa: E402
 import review_hooks  # noqa: E402
 import skill_match  # noqa: E402
@@ -77,6 +78,8 @@ TASK_REVIEW = (
     "plain language and what a real task gains. Challenge the idea, using a second agent when available. "
     "Test an isolated candidate and include the case and result in --tested. Prepare the exact edit with "
     "--instruction or --change-from for automatic checks, application and sync after human approval. "
+    "Include its reproducible acceptance case via --acceptance-from (decision, steps, routing) or "
+    "--acceptance-python with a failing example and an unchanged control. Check effect_verified separately. "
     "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
     "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
     "Omit private details. Never approve or edit skills during review. Use --suggestion-only for ideas "
@@ -775,6 +778,13 @@ def cmd_propose(args: argparse.Namespace) -> int:
             instruction = body
         if instruction is not None or args.change_from is not None:
             plan = auto_apply.prepare(args.skill, args.kind, instruction, args.change_from)
+            if args.acceptance_from is not None:
+                plan["acceptance"] = proposal_acceptance.from_json(args.acceptance_from)
+            elif args.acceptance_python is not None:
+                plan["acceptance"] = proposal_acceptance.from_python(
+                    args.acceptance_python, args.acceptance_target or "", plan)
+            if "routing.json" in plan["files"]:
+                proposal_acceptance.validate_rule(plan, args.skill, args.kind)
             proposal["change"] = plan
             if args.tested is not None:
                 case = " ".join(args.tested.split())
@@ -787,7 +797,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
                     if len(values) > 32 or any(not v.strip() or len(v) > 1024 for v in values):
                         raise ValueError("expected up to 32 nonempty checks of at most 1024 characters each")
                     plan[key] = values
-        elif args.must_contain or args.must_not_contain or args.tested is not None:
+        elif (args.must_contain or args.must_not_contain or args.tested is not None
+              or args.acceptance_from is not None or args.acceptance_python is not None):
             raise ValueError("checks require an edit to an existing skill or --change-from")
         details = _proposal_details(args, proposal)
         if args.review_packet:
@@ -842,7 +853,8 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
     via = "terminal" if sys.stdin is not None and sys.stdin.isatty() else "non-interactive"
     if shown is not None:
         via = "interactive-review"
-    inline = args.decision == "accepted" and not batch
+    detached = bool(batch or getattr(args, "background", False))
+    inline = args.decision == "accepted" and not detached
     with (_application_lock() if inline else contextlib.nullcontext()), _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
@@ -879,7 +891,10 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         # An unprepared test also needs a durable job. Only new suggestions that
         # disclosed the author can request one. A prepared case always takes priority.
         author = test_preparation.requested(prop) and test_preparation.enabled()
-        queued = args.decision == "accepted" and (author or bool(batch and "change" in prop))
+        queued = args.decision == "accepted" and (author or (detached and "change" in prop))
+        if getattr(args, "background", False) and not queued:
+            print("--background requires a prepared edit or authorized test", file=sys.stderr)
+            return EXIT_REFUSED
         if queued:
             prop["application"] = {"state": "queued", "batch": batch, "destination": _destination()}
             event["application_sha"] = _projection(prop)["application_sha"]
@@ -890,7 +905,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         if not getattr(args, "as_json", False):
             print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
         if queued:
-            if not inline:
+            if not inline and not getattr(args, "as_json", False):
                 print("Queued for background checks. Use --pending to follow progress.", flush=True)
         elif args.decision == "accepted" and "change" in prop:
             result = _apply_accepted(fpath, prop)
@@ -909,14 +924,16 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
     if inline and (queued or "change" in prop):
         receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
         return result or receipt_code
-    if getattr(args, "as_json", False):
-        return cmd_receipt(slug, True, args.language)
     if queued:
         try:
             _launch_worker()
         except (OSError, subprocess.SubprocessError) as exc:
             print("Approval saved. Could not start the worker (%s). Run --resume." % type(exc).__name__, file=sys.stderr)
+            if getattr(args, "as_json", False):
+                cmd_receipt(slug, True, args.language)
             return EXIT_ERROR
+    if getattr(args, "as_json", False):
+        return cmd_receipt(slug, True, args.language)
     return 0
 
 
@@ -967,6 +984,8 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 report = dict(report, test_author="codex")
             if not success and "destination" in prop.get("application", {}):
                 report = dict(report, destination=prop["application"]["destination"])
+            if not success and report.get("attempts") and "acceptance" in report["attempts"][-1]:
+                report["acceptance"] = report["attempts"][-1]["acceptance"]
             if isinstance(failure, skills_link.DestinationError):
                 report["unverified_link"] = failure.label
                 if failure.conflict:
@@ -1051,11 +1070,23 @@ def _destination():
 
 
 def _launch_worker():
+    # A transient project checkout can close as soon as the reviewer votes.
+    # Pin the caller's resolved paths before changing the child's working directory.
+    env = dict(os.environ, SKILLFORGE_ROOT=str(paths.kit_root()), SKILLFORGE_DATA=str(paths.data_dir()),
+               SKILLFORGE_STATE=str(paths.state_dir()), SKILLFORGE_STORE=str(paths.store_dir()))
+    # The default log follows DATA. Preserve an override's last component so
+    # auto_apply can still reject a symlink instead of writing through it.
+    if env.get("SKILLFORGE_LOG"):
+        log = Path(env["SKILLFORGE_LOG"]).expanduser()
+        env["SKILLFORGE_LOG"] = str(log.parent.resolve() / log.name)
+    for key in ("HOME", "USERPROFILE", "CODEX_HOME", "TMPDIR", "TEMP", "TMP"):
+        if env.get(key) and not Path(env[key]).is_absolute():
+            env[key] = str(Path(env[key]).resolve())
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                if os.name == "nt" else {"start_new_session": True})
     subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--resume"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     close_fds=True, **options)
+                     cwd=Path(__file__).resolve().parent.parent, env=env, close_fds=True, **options)
 
 
 def _previous_append(prop, states, applied):
@@ -1335,7 +1366,8 @@ def cmd_receipt(slug, as_json=False, language=""):
         return EXIT_ERROR
     integrity = {"status": "failed" if problems else "passed", "events": events,
                  "proposals": len(items) + unreadable, "problems": len(problems)}
-    result = {"slug": slug, "integrity": integrity, "functional_verified": False}
+    result = {"slug": slug, "integrity": integrity, "functional_verified": False,
+              "effect_verified": False}
     if problems:
         if as_json:
             print(json.dumps(result))
@@ -1347,7 +1379,8 @@ def cmd_receipt(slug, as_json=False, language=""):
     pt = proposal_review.language(prop, language) == "pt-BR"
     summary = proposal_review.application_summary(prop, pt)
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
-                  functional_verified=verified, application=app, summary=summary)
+                  functional_verified=verified, application=app, summary=summary,
+                  effect_verified=applied and proposal_acceptance.verified(app))
     if prop["status"] == "accepted" and not applied and app.get("unverified_link"):
         result["next_action"] = "--retry " + slug
     elif (prop.get("advice", {}).get("test_base") and "change" not in prop
@@ -1604,7 +1637,9 @@ def _review_notice(task: str, skill: str) -> str:
         "A successful result can still reveal a reusable fix. Record the outcome in the user's language. "
         f"For a useful fix, follow the project rules and run --propose --task {task} --skill {skill} "
         "with the evidence, change, benefit, recommendation and reason. Prepare the exact edit with "
-        "--instruction or --change-from and report the test in --tested. Use --suggestion-only for ideas. "
+        "--instruction or --change-from and report the test in --tested. Attach a reproducible case "
+        "with --acceptance-from or --acceptance-python when possible. Check effect_verified in the receipt. "
+        "Use --suggestion-only for ideas. "
         "Only if the skill needs no improvement, run python3 "
         '"${SKILLFORGE_ROOT:-$(cat "${SKILLFORGE_DATA:-$HOME/.skillforge}/root")}/engine/session_learning.py" '
         f"--reviewed --skill {skill} --task {task} --reason \"<what you checked and why it suffices>\". "
@@ -1831,7 +1866,13 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
     # Host-only input and repeated invocations already returned above.
     if first_invocation and not notices:
         notices.append("[skill-forge] " + TASK_REVIEW)
-    hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
+    try:
+        hits = skill_match.query_index(prompt_text, paths.store_dir(), top=3)
+    except (OSError, ValueError, RecursionError):
+        notices.append("[skill-forge] Cannot verify routing. Check the store and skill-match/routing.json.")
+        return notices
+    if not hits and skill_match._engine_request(prompt_text):
+        notices.append("[skill-forge] Compare the release with the installed engine and reproduce the gap in a copy.")
     if not hits and len(prompt_text.split()) >= 5:
         gap: Dict[str, Any] = {
             "ts": _now_iso(),
@@ -1844,11 +1885,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
             gap["prompt_preview"] = prompt_text[:160]
         _append_jsonl("skill-match-gaps.jsonl", gap)
     elif hits:
-        suggested = [
-            str(h["name"]) for h in hits[:3]
-            if h.get("described") and float(h["score"]) >= skill_match.SUGGEST_SCORE
-            and SAFE_SKILL_NAME_RE.fullmatch(str(h["name"]))
-        ]
+        suggested = skill_match.suggestions(hits)
         if suggested:
             notices.append(
                 "[skill-forge] Top skill candidates: %s (use `skill-match` to confirm)." % ", ".join(suggested)
@@ -2027,6 +2064,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     edits.add_argument("--change-from", metavar="FILE", help="JSON containing the proposed files and their full text")
     edits.add_argument("--suggestion-only", action="store_true", help="Save an idea without a file edit")
     p.add_argument("--tested", help="Agent-reported example and observed result for the proposed edit")
+    cases = p.add_mutually_exclusive_group()
+    cases.add_argument("--acceptance-from", metavar="FILE", help="One scenario in JSON, sealed before review")
+    cases.add_argument("--acceptance-python", metavar="FILE", help="External check(document, module) in offline Docker")
+    p.add_argument("--acceptance-target", help="Changed scripts/name.py for --acceptance-python")
+    p.add_argument("--background", action="store_true", help="Queue a prepared --decide acceptance immediately")
     p.add_argument("--must-contain", action="append", default=[], help="Required SKILL.md text, repeatable")
     p.add_argument("--must-not-contain", action="append", default=[], help="Forbidden SKILL.md text, repeatable")
     p.add_argument("--repository", action="append", default=[], metavar="PATH", help="Project to consult (repeatable)")
@@ -2049,12 +2091,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--terminal", action="store_true", help="Review in an interactive terminal instead of a window")
     args = p.parse_args(argv)
 
+    if args.background and (not args.decide or args.decision != "accepted"):
+        p.error("--background belongs to --decide with --decision accepted")
+    for flag, value in (("--acceptance-from", args.acceptance_from), ("--acceptance-python", args.acceptance_python),
+                        ("--acceptance-target", args.acceptance_target)):
+        if value is not None and not value.strip():
+            p.error(f"{flag} requires a nonempty path")
+    if args.acceptance_target and not args.acceptance_python:
+        p.error("--acceptance-target requires --acceptance-python")
     if args.terminal and args.review is None:
         p.error("--terminal belongs to --review")
     if (args.review is not None or args.resume) and (args.decision or args.reason or args.as_json):
         p.error("The interactive review takes decisions only from the person reviewing each card")
 
     if (args.instruction is not None or args.change_from is not None or args.suggestion_only
+            or args.acceptance_from is not None or args.acceptance_python is not None
             or args.tested is not None or args.must_contain or args.must_not_contain) and not (args.propose or args.review_packet):
         p.error("attach the change before the decision using --propose or --review-packet")
     if args.proposal and not args.reviewed:

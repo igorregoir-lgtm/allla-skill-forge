@@ -15,11 +15,12 @@ import functional_tests
 import kit_io
 import ledger
 import paths
+import proposal_acceptance
 import skill_match
 import skills_link
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-FILE = re.compile(r"SKILL\.md|(?:scripts/[a-zA-Z0-9_-]+\.py|references/[a-zA-Z0-9_-]+\.md|evals/[a-zA-Z0-9_-]+\.json)")
+FILE = re.compile(r"SKILL\.md|routing\.json|(?:scripts/[a-zA-Z0-9_-]+\.py|references/[a-zA-Z0-9_-]+\.md|evals/[a-zA-Z0-9_-]+\.json)")
 DEVICE = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
 LIMIT = 1024 * 1024
 
@@ -101,11 +102,16 @@ def prepare(name: str, kind: str, instruction: Optional[str], source: Optional[s
     if kind == "new" and "SKILL.md" not in files:
         raise ValueError("new skills require SKILL.md")
     base = {}
+    original = None
     for rel in sorted(set(files) | {"SKILL.md"}):
         data = _snapshot(folder, rel)
+        if rel == "SKILL.md":
+            original = data
         base[rel] = None if data is None else digest(data)
-    return {"store": _store_id(folder.parent), "base": base, "files": files,
+    plan = {"store": _store_id(folder.parent), "base": base, "files": files,
             "mode": "append" if instruction is not None else "replace"}
+    plan["acceptance"] = proposal_acceptance.automatic(plan, original)
+    return plan
 
 
 def _check(folder: Path, contents: dict) -> list:
@@ -286,6 +292,8 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             raise ValueError("target changed since proposal")
     candidate = before if testing else _result(plan, before)
     attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
+    if not testing:
+        acceptance = proposal_acceptance.start(plan, before, candidate, attempt, folder.name)
     changed = {k: v for k, v in candidate.items() if v != before[k]}
     log = _log_path(folder)
     if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json",
@@ -339,6 +347,10 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 checks.extend(["installed case", "empty control", "broken control"])
                 registration = functional_tests.install_generated(folder, case)
                 selection = {"tests": [dict(registration, name="generated")]}
+            elif acceptance["kind"] != "routing":
+                proposal_acceptance.finish(acceptance, actual, attempt, folder.name, plan)
+                evidence["acceptance"] = attempt["acceptance"]
+                attempt["stage"] = "functional"
             functional = functional_tests.run(folder, selection=selection)
             attempt["functional"] = functional
             if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != registration["sha256"]):
@@ -356,6 +368,10 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 checks.append("linked destinations")
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
                 raise ValueError("skill changed during synchronization")
+            if not testing and acceptance["kind"] == "routing":
+                # Exercise the same public query and refreshed index as the next prompt.
+                proposal_acceptance.finish(acceptance, actual, attempt, folder.name, plan)
+                evidence["acceptance"] = attempt["acceptance"]
             attempt["stage"] = "log"
             if (log.read_bytes() if _regular(log) else None) != prior:
                 raise ValueError("change log changed during application")

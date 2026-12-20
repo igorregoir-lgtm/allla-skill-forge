@@ -115,7 +115,9 @@ def prove(case, raw, script=None, read=None):
 # is an immutable Linux image, not a command, interpreter or tag from a proposal.
 IMAGE = "python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7"
 _SCRIPT = re.compile(r"scripts/[a-zA-Z0-9_-]+\.py")
-_BOOT = """import sys, json, types
+_CHECK = """import sys, json, os, types
+reply = os.dup(1)
+os.dup2(2, 1)
 data = json.load(sys.stdin)
 module = None
 if data['script'] is not None:
@@ -128,9 +130,18 @@ exec(compile(data['test'], '/tmp/case.py', 'exec'), scope)
 try:
     result = scope['check'](data['document'], module)
 except AssertionError:
-    sys.exit(10)
-sys.exit(11 if result is True else 10 if result is False else 3)
+    result = False
+if result is True or result is False:
+    os.write(reply, b'pass' if result else b'fail')
 """
+# Only the supervisor inside the container assigns the two verdict codes.
+# An early exit from the module, the test file or check() leaves no reply,
+# even if its exit code happens to be 10 or 11. Discard ordinary output.
+_BOOT = """import subprocess, sys
+child = subprocess.run([sys.executable, '-I', '-B', '-S', '-c', %r],
+                       stdin=sys.stdin.buffer, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+sys.exit({(0, b'pass'): 11, (0, b'fail'): 10}.get((child.returncode, child.stdout), 3))
+""" % _CHECK
 
 
 def source_path(case):
