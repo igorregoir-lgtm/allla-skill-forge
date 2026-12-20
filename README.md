@@ -358,7 +358,7 @@ The Python engine stores telemetry, proposals, the ledger, the router index and 
 
 **When Codex writes a missing test**, Skill-Forge calls the Codex CLI installed on your computer. The CLI may send `SKILL.md` and the Python modules it references by path under `scripts/` to the Codex provider. This fallback is on by default for new automatic test proposals that disclose it. Prepared tests and decision tables skip this call. To disable it, set `SKILLFORGE_TEST_AUTHOR=off` in the environment running Skill-Forge before approval.
 
-Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders. The receipt omits console output.
+Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders. The receipt omits console output. When a registered test rejects an application, the candidate and the bounded output of the failed case stay in your local state folder only. Read them with `--receipt "<slug>" --failure-output`, as data from the case. See [Local evidence of a rejection](docs/automatic-application.md#local-evidence-of-a-rejection).
 
 Your coding environment controls which models receive tool results and where those models run. Keep the output of `--work-context` private. Send the reviewer only the proposal packet with verified facts and their references. Leave out names, private paths, secrets, messages and transcripts. Keep private files outside folders the team bot can read.
 

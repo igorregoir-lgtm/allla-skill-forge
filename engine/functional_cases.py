@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import failure_evidence
 import kit_io
 import ledger
 import paths
@@ -83,9 +84,10 @@ def fingerprint(case):
     return hashlib.sha256(ledger.canon(case)).hexdigest()
 
 
-def execute(case, raw, *, control="", script=None, read=None):
+def execute(case, raw, *, control="", script=None, read=None, output=None):
+    """`output` (a failure_evidence.Output) receives the case's output on a plain run only."""
     if case.get("type") == "isolated-python":
-        return _isolated(case, raw, script, control, read)
+        return _isolated(case, raw, script, control, read, output)
     if case.get("type") == "decision-table":
         expected = case.get("expected")
         if not isinstance(expected, dict) or len(set(expected.values())) < 2:
@@ -136,10 +138,12 @@ if result is True or result is False:
 """
 # Only the supervisor inside the container assigns the two verdict codes.
 # An early exit from the module, the test file or check() leaves no reply,
-# even if its exit code happens to be 10 or 11. Discard ordinary output.
+# even if its exit code happens to be 10 or 11. Ordinary output goes to
+# stderr, never to the reply: the host discards it unless it keeps the
+# evidence of a rejection, and it never reads a verdict from it.
 _BOOT = """import subprocess, sys
 child = subprocess.run([sys.executable, '-I', '-B', '-S', '-c', %r],
-                       stdin=sys.stdin.buffer, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                       stdin=sys.stdin.buffer, stdout=subprocess.PIPE, stderr=None)
 sys.exit({(0, b'pass'): 11, (0, b'fail'): 10}.get((child.returncode, child.stdout), 3))
 """ % _CHECK
 
@@ -181,7 +185,7 @@ def prepare_python(source, target):
     return case
 
 
-def _isolated(case, raw, script, control, read):
+def _isolated(case, raw, script, control, read, output=None):
     """Stream three bounded inputs to a local, offline container. No host mounts."""
     source = read(source_path(case))
     if hashlib.sha256(source).hexdigest() != case["source_sha256"]:
@@ -209,10 +213,13 @@ def _isolated(case, raw, script, control, read):
                "--memory=128m", "--cpus=1", "--pids-limit=32", "--log-driver=none",
                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m", "-w", "/tmp", IMAGE,
                "timeout", "-k", "1", "10", "python", "-I", "-B", "-S", "-c", _BOOT]
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("DOCKER_")}
     try:
-        proc = subprocess.run(command, input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=30, check=False,
-                              env={k: v for k, v in os.environ.items() if not k.upper().startswith("DOCKER_")})
+        if output is None or control:
+            proc = subprocess.run(command, input=payload, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=30, check=False, env=env)
+        else:
+            proc = failure_evidence.run_capturing(command, output, 30, stdin_bytes=payload, env=env)
     except (subprocess.SubprocessError, OSError) as exc:
         raise ValueError("isolated runner unavailable or timed out") from exc
     # A normal exit before check() (for instance sys.exit(0) in an imported

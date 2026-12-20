@@ -260,8 +260,12 @@ def _log_path(folder: Path) -> Path:
 
 @contextlib.contextmanager
 def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None,
-          lineage=frozenset()):
-    """Caller serializes installations. Keep originals until the application event is durable."""
+          rejection=None, lineage=frozenset()):
+    """Caller serializes installations. Keep originals until the application event is durable.
+
+    When a registered test rejects the edit, `rejection` (a dict) receives the candidate bytes and
+    the bounded case output, in memory, for the caller to keep after the rollback. Never `attempt`
+    nor the receipt fields this function yields: both become the receipt."""
     if attempt is None:
         attempt = {}
     attempt.update(stage="prepare", checks=[], functional={"status": "not_run", "tests": []})
@@ -356,11 +360,15 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 proposal_acceptance.finish(acceptance, actual, attempt, folder.name, plan)
                 evidence["acceptance"] = attempt["acceptance"]
                 attempt["stage"] = "functional"
-            functional = functional_tests.run(folder, selection=selection)
+            outputs = [] if rejection is not None and not testing else None
+            functional = functional_tests.run(folder, selection=selection, evidence=outputs)
             attempt["functional"] = functional
             if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != registration["sha256"]):
                 raise ValueError("generated test registration changed")
             if functional["status"] not in ("passed", "not_configured"):
+                if outputs:
+                    rejection.update(candidate=dict(candidate), changes=dict(changed), outputs=outputs,
+                                    before=None if before["SKILL.md"] is None else digest(before["SKILL.md"]))
                 raise ValueError("functional test " + functional["status"])
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
                 raise ValueError("skill changed during functional tests")
