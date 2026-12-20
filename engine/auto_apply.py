@@ -259,7 +259,8 @@ def _log_path(folder: Path) -> Path:
 
 
 @contextlib.contextmanager
-def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None):
+def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None,
+          lineage=frozenset()):
     """Caller serializes installations. Keep originals until the application event is durable."""
     if attempt is None:
         attempt = {}
@@ -285,10 +286,13 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
     if previous and digest(before["SKILL.md"]) != previous:
         raise ValueError("target changed after the preceding approved append")
-    if {k: None if v is None else digest(v) for k, v in before.items()} != plan["base"]:
-        # Concurrent approvals may append to the exact verified output of the preceding
-        # append in this review. A replacement or an external edit never qualifies.
-        if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not previous:
+    found = {k: None if v is None else digest(v) for k, v in before.items()}
+    if found != plan["base"]:
+        # An approved append may land on the exact verified output of other approved appends
+        # to this skill: the preceding one in this review, or a chain of receipts the ledger
+        # vouches for. A replacement or an external edit never qualifies.
+        if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not (
+                previous or found["SKILL.md"] in lineage):
             raise ValueError("target changed since proposal")
     candidate = before if testing else _result(plan, before)
     attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
@@ -316,7 +320,8 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         created = []
         created_links = []
         registration = None
-        evidence = {}
+        # The receipt says when the change did not land on the text the proposal was written for.
+        evidence = {"appended_onto": found["SKILL.md"]} if found != plan["base"] else {}
         try:
             attempt["stage"] = "install"
             # The lock serializes engine writes. Recheck for an editor outside this process.
