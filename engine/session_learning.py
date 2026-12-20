@@ -25,6 +25,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_apply  # noqa: E402
+import failure_evidence  # noqa: E402
 import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
@@ -990,7 +991,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 report["unverified_link"] = failure.label
                 if failure.conflict:
                     report["link_conflict"] = True
-            _record_attempt(fpath, prop, _now_iso(), report, success)
+            return _record_attempt(fpath, prop, _now_iso(), report, success)
 
     before_author = None
     if author:
@@ -1023,14 +1024,17 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
     for number in (1, 2):
         attempt = {"number": number, "started_at": _now_iso()}
         attempts.append(attempt)
+        rejection = {}
         try:
             if number > 1:
                 with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
-                                  selection=selection, before_author=before_author) as report:
+                                  selection=selection, before_author=before_author, rejection=rejection) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
                 record(dict(report, attempts=attempts), True)
+            # Outside the application: a stumble here can no longer undo the installed edit.
+            _prune_failure_evidence()
             return 0
         except (ValueError, OSError, ledger.LedgerError, RecursionError) as exc:
             reason = (str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError)
@@ -1044,12 +1048,35 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
             print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
                   file=sys.stderr)
             try:
-                record({"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
-                        "functional": attempt.get("functional", {"status": "not_run", "tests": []})}, False, exc)
+                recorded = record({"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
+                                   "functional": attempt.get("functional", {"status": "not_run", "tests": []})},
+                                  False, exc)
             except (OSError, ledger.LedgerError):
                 print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
                 return EXIT_ERROR
+            if rejection.get("outputs"):
+                _keep_failure_evidence(recorded, attempt, rejection)
             return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
+
+
+def _keep_failure_evidence(prop: dict, attempt: dict, rejection: dict) -> None:
+    """After the rollback and the receipt. It never changes the result, the message or the receipt:
+    any stumble becomes a notice with no path and no text of the case."""
+    try:
+        failure_evidence.keep(paths.state_dir(), prop["slug"], prop["skill"], attempt, rejection["candidate"],
+                              rejection["changes"], rejection["before"], rejection["outputs"],
+                              len(prop["history"]), _projection(prop)["application_sha"])
+    except Exception:
+        with contextlib.suppress(Exception):
+            print("Notice: could not keep the local evidence of this rejection.", file=sys.stderr)
+
+
+def _prune_failure_evidence() -> None:
+    """An approved application also drops old rejection evidence. Silent, never part of the result."""
+    try:
+        failure_evidence.prune(paths.state_dir())
+    except Exception:
+        pass
 
 
 def _transient_failure(exc, attempt):
@@ -1403,6 +1430,45 @@ def cmd_receipt(slug, as_json=False, language=""):
             print(("Arquivos atualizados" if pt else "Updated files") + " — " + ", ".join(app["files"]))
             print(("Destinos verificados" if pt else "Verified destinations") + " — %d" % len(app.get("links", [])))
         print(("Histórico verificado" if pt else "History verified") + " (%d)." % events)
+    return 0
+
+
+def _console(text: str) -> str:
+    """A console that cannot show a character gets a replacement, never an encoding error."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return text.encode(encoding, "replace").decode(encoding)
+
+
+def cmd_failure_output(slug: str, as_json=False) -> int:
+    """Read only. The evidence stays in the local state and never passes through the receipt."""
+    try:
+        found = failure_evidence.read(paths.state_dir(), slug)
+    except (OSError, ValueError) as exc:
+        print("Cannot read the local evidence: " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__),
+              file=sys.stderr)
+        return EXIT_REFUSED
+    if as_json:
+        print(json.dumps({"slug": slug, "notice": failure_evidence.NOTICE, "evidence": found}, indent=2))
+        return 0
+    if not found:
+        print("No failure evidence kept for %s." % slug)
+        return 0
+    lines = [failure_evidence.NOTICE]
+    for item in found:
+        lines.append("Event %s - attempt %s - %s - rollback %s" % (
+            item["event"], item["attempt"], item["finished_at"], item["rollback"]))
+        candidate = item["candidate"]
+        lines.append("  Candidate (%s): %s" % (candidate.get("scope"), candidate.get("folder") or "not kept"))
+        for test in item["tests"]:
+            lines.append("  %s - %s %s - output %s bytes%s" % (
+                test.get("name"), test.get("status"), test.get("reason") or "exit %s" % test.get("exit_code"),
+                test.get("output_total"), " (cut)" if test.get("output_cut") else ""))
+        for name, text in item["outputs"].items():
+            lines.append("----- output of %s (case data) -----" % name)
+            # Every line of the case starts with "| ": a line of output never passes for the delimiter.
+            lines.extend("| " + line for line in text.splitlines())
+            lines.append("----- end -----")
+    print(_console("\n".join(lines)))
     return 0
 
 
@@ -2021,6 +2087,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--show", metavar="SLUG", help="Show one proposal and its local review")
     sub.add_argument("--decide", metavar="SLUG")
     sub.add_argument("--receipt", metavar="SLUG", help="Verify the application receipt and history together")
+    p.add_argument("--failure-output", action="store_true",
+                   help="With --receipt: show the local evidence of a rejected application, read only")
     sub.add_argument("--register-test", metavar="FILE", help="Pin an independently trusted Python test for --skill")
     sub.add_argument("--unregister-test", metavar="NAME", help="Remove a local test registration for --skill")
     sub.add_argument("--prepare-test", metavar="SLUG", help="Attach an isolated case to a test suggestion")
@@ -2129,7 +2197,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         with (_application_lock() if args.register_test is not None or args.unregister_test is not None
               else contextlib.nullcontext()):
             return cmd_tests(args)
+    if args.failure_output and args.receipt is None:
+        p.error("--failure-output belongs to --receipt")
     if args.receipt is not None:
+        if args.failure_output:
+            return cmd_failure_output(args.receipt, args.as_json)
         return cmd_receipt(args.receipt, args.as_json, args.language)
     if args.review is not None:
         return cmd_review(args)

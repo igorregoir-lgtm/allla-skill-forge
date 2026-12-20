@@ -17,6 +17,7 @@ import sys
 import time
 from pathlib import Path
 
+import failure_evidence
 import functional_cases
 import kit_io
 import ledger
@@ -204,7 +205,7 @@ def _configured(store: Path, skill: str) -> list[dict]:
     return result
 
 
-def _run_one(row: dict, folder: Path) -> dict:
+def _run_one(row: dict, folder: Path, output=None) -> dict:
     report = {"name": row["name"], "sha256": row["sha256"], "exit_code": None, "status": "not_run"}
     try:
         if "case" in row:
@@ -213,7 +214,8 @@ def _run_one(row: dict, folder: Path) -> dict:
             if target and not functional_cases._SCRIPT.fullmatch(target):
                 raise ValueError("invalid target")
             program = _read(folder / target) if target else None
-            code = functional_cases.execute(row["case"], _read(folder / "SKILL.md"), script=program, read=_read)
+            code = functional_cases.execute(row["case"], _read(folder / "SKILL.md"), script=program, read=_read,
+                                            output=output)
             return dict(report, exit_code=code, status="passed" if code == 0 else "failed",
                         duration_ms=round((time.monotonic() - started) * 1000))
         path = Path(row["script"])
@@ -228,11 +230,14 @@ def _run_one(row: dict, folder: Path) -> dict:
     try:
         env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "LANG", "TMPDIR", "TMP", "TEMP")
                if k in os.environ}
-        result = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", _BOOTSTRAP, str(path), str(folder / "SKILL.md")],
-            input=raw, cwd=path.parent, timeout=row["timeout"], env=env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-        )
+        command = [sys.executable, "-I", "-B", "-c", _BOOTSTRAP, str(path), str(folder / "SKILL.md")]
+        if output is None:
+            result = subprocess.run(command, input=raw, cwd=path.parent, timeout=row["timeout"], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        else:
+            # A pipe with a bound, never a file: a case printing in a loop fills a disk fast.
+            result = failure_evidence.run_capturing(command, output, row["timeout"], stdin_bytes=raw,
+                                                    cwd=path.parent, env=env)
     except subprocess.TimeoutExpired:
         report.update(status="error", reason="timeout")
     except OSError as exc:
@@ -249,11 +254,23 @@ def _run_one(row: dict, folder: Path) -> dict:
     return report
 
 
+def _observed(row: dict, folder: Path, evidence) -> dict:
+    """Without `evidence` the output is discarded as before. With it, a rejection or a timeout
+    adds the bounded output of its case to the list. The report is the same either way."""
+    if evidence is None:
+        return _run_one(row, folder)
+    output = failure_evidence.Output()
+    report = _run_one(row, folder, output)
+    if (report["status"] == "failed" and report["exit_code"]) or report.get("reason") == "timeout":
+        evidence.append({"test": dict(report), "output": output})
+    return report
+
+
 def _transient(exc: OSError) -> bool:
     return exc.errno in _TRANSIENT or getattr(exc, "winerror", None) in (32, 33)
 
 
-def run(folder: Path, *, selection=None) -> dict:
+def run(folder: Path, *, selection=None, evidence=None) -> dict:
     """Run each registered check once. Only the caller can retry an approved edit."""
     try:
         if folder.parent != paths.store_dir() or folder.resolve(strict=True) != folder:
@@ -270,7 +287,7 @@ def run(folder: Path, *, selection=None) -> dict:
         return {"status": "error", "tests": [], "retryable": _transient(exc), "reason": "unavailable"}
     except (ValueError, RuntimeError):
         return {"status": "error", "tests": [], "retryable": False, "reason": "invalid_configuration"}
-    reports = [_run_one(row, folder) for row in tests]
+    reports = [_observed(row, folder, evidence) for row in tests]
     errors = [t for t in reports if t["status"] != "passed"]
     status = "failed" if any(t["status"] == "failed" for t in errors) else "error" if errors else "passed"
     retry = bool(errors) and all(t.get("reason") in ("timeout", "temporary") for t in errors)
