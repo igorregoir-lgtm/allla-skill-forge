@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_io  # noqa: E402
 import paths  # noqa: E402
+import routing_rules  # noqa: E402
 
 TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_-]{1,}")
 PART_SPLIT_RE = re.compile(r"[-_]+")
@@ -152,16 +153,37 @@ def serialize_index(index: Dict[str, object]) -> str:
 
 def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
     """Builds the index and saves it. With strict=False a failed save is tolerated."""
+    idx = _index(store)
+    try:
+        kit_io.atomic_write_text(paths.match_index_path(), serialize_index(idx), newline="")
+    except OSError:
+        # The saved index is only a cache: a query still answers when it cannot be written.
+        if strict:
+            raise
+    return idx
+
+
+def _index(store: Path, *, replace_name="", document=None) -> Dict[str, object]:
+    """Evaluate a proposed description against the real alternatives without publishing a cache."""
     docs: List[Dict[str, object]] = []
     df: Counter = Counter()
     if store.is_dir():
-        for entry in sorted(store.iterdir()):
-            if not entry.is_dir() or entry.name.startswith((".", "_")) or entry.name == "__pycache__":
+        entries = set(store.iterdir())
+        if replace_name:
+            entries.add(store / replace_name)
+        for entry in sorted(entries):
+            if entry.name.startswith((".", "_")) or entry.name == "__pycache__":
                 continue
             sm = entry / "SKILL.md"
-            if not sm.is_file():
+            if entry.name == replace_name:
+                if document is None:
+                    continue
+                header = kit_io.read_frontmatter(document.decode("utf-8-sig")) or {}
+                name, desc = header.get("name") or entry.name, header.get("description") or ""
+            elif entry.is_dir() and sm.is_file():
+                name, desc = parse_frontmatter(sm)
+            else:
                 continue
-            name, desc = parse_frontmatter(sm)
             tf = Counter(tokenize(name + " " + desc, expand_bridge=False))
             for k in tf:
                 df[k] += 1
@@ -184,12 +206,6 @@ def build_index(store: Path, strict: bool = True) -> Dict[str, object]:
         "df": dict(df),
         "docs": docs,
     }
-    try:
-        kit_io.atomic_write_text(paths.match_index_path(), serialize_index(idx), newline="")
-    except OSError:
-        # The saved index is only a cache: a query still answers when it cannot be written.
-        if strict:
-            raise
     return idx
 
 
@@ -212,27 +228,77 @@ def load_index(store: Path) -> Dict[str, object]:
     return build_index(store, strict=False)
 
 
+def _engine_request(query: str) -> bool:
+    """A version gap in the installed kit is a debugging task, even in Portuguese."""
+    text = _norm(query)
+    return bool(
+        re.search(r"\bskill[- ]?forge\b", text)
+        and re.search(r"\b(?:vers(?:ao|oes)|versions?|release\w*|motor|engine|v?\d+\.\d+|upgrade\w*"
+                      r"|atualiz\w*|update\w*|instal\w*|diverg\w*)\b", text)
+        and re.search(r"\b(?:verifi\w*|confer\w*|confir\w*|compar\w*|chec\w*|check\w*|verify|fix\w*"
+                      r"|corrij\w*|corrig\w*|atualiz\w*|update\w*|upgrade\w*|complet\w*|implement\w*)\b", text)
+        and not re.search(r"\b(?:crie|criar?|create|write|edit\w*|melhor\w*|improve\w*|atualiz\w*|update)"
+                          r"\s+(?:(?:a|a new|an|the|uma|uma nova|nova|minha|existing)\s+)?skills?\b(?![- ]?forge)"
+                          r"|\b(?:readme|changelog|documentacao|documentation)\b", text)
+    )
+
+
+def installed_rules(store: Path):
+    """Read separately from the TF-IDF cache so a rule takes effect immediately."""
+    from functional_tests import _read
+    try:
+        return routing_rules.parse(_read(store / "skill-match" / "routing.json"))
+    except FileNotFoundError:
+        return []
+
+
 def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]]:
-    idx = load_index(store)
+    store = store.resolve()
+    return rank(query, load_index(store), top, rules=installed_rules(store))
+
+
+def suggestions(hits):
+    """The same candidates can reach the agent during a task and in a proposal check."""
+    from task_reviews import SAFE_SKILL_NAME_RE
+
+    return [
+        str(h["name"]) for h in hits[:3]
+        if h.get("described") and (h.get("intent") or float(h["score"]) >= SUGGEST_SCORE)
+        and SAFE_SKILL_NAME_RE.fullmatch(str(h["name"]))
+    ]
+
+
+def rank(query: str, idx: dict, top: int, *, rules=()) -> List[Dict[str, object]]:
     docs = idx.get("docs", [])
     n_docs = max(1, int(idx.get("total", len(docs))))
     df = idx.get("df", {})
     q_toks = tokenize(query, expand_bridge=True)
-    if not q_toks:
+    intent = routing_rules.pick(query, rules) if rules else ""
+    source = "approved-rule" if intent else "engine-maintenance"
+    if not q_toks and not intent:
         return []
     # Only words some skill uses take part: the rest of a prompt says nothing about any skill.
     q_weights = {
         tok: math.log(1.0 + qcnt) * _idf(n_docs, df[tok]) for tok, qcnt in Counter(q_toks).items() if df.get(tok)
     }
     q_norm = math.sqrt(sum(w * w for w in q_weights.values()))
-    if not q_norm:
+    if not intent and _engine_request(query):
+        available = {d["name"] for d in docs if str(d.get("description") or "").strip()}
+        intent = next((name for name in ("allla-defeitos-loop", "systematic-debugging") if name in available), None)
+        if not intent:
+            return []
+    if not q_norm and not intent:
         return []
     scored: List[Tuple[bool, float, Dict[str, object]]] = []
     for doc in docs:
+        if intent and (doc["name"] != intent or not str(doc.get("description") or "").strip()):
+            continue
         tf = doc.get("tf", {})
         dot = sum(w * float(tf[tok]) * _idf(n_docs, df[tok]) for tok, w in q_weights.items() if tok in tf)
-        score = dot / (q_norm * float(doc.get("norm") or 1.0))
-        if score >= MIN_SCORE and score > 0.0:
+        score = dot / (q_norm * float(doc.get("norm") or 1.0)) if q_norm else 0.0
+        if intent:
+            scored.append((True, score, doc))
+        elif score >= MIN_SCORE and score > 0.0:
             described = bool(str(doc.get("description") or "").strip())
             scored.append((described, score, doc))
     # A skill with no description is short, so its name alone would score high. Missing
@@ -247,6 +313,8 @@ def query_index(query: str, store: Path, top: int = 5) -> List[Dict[str, object]
             "description": doc.get("description", ""),
             "described": described,
         })
+        if doc["name"] == intent:
+            out[-1]["intent"] = source
     return out
 
 
@@ -279,15 +347,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.print_help()
         return 2
 
-    hits = query_index(q, st, top=args.top)
+    try:
+        hits = query_index(q, st, top=args.top)
+    except (ValueError, OSError, RecursionError) as exc:
+        print("skill_match: check the store and skill-match/routing.json (%s)" % type(exc).__name__, file=sys.stderr)
+        return 1
     if args.as_json:
         print(json.dumps(hits, ensure_ascii=False, indent=2))
         return 0
     if not hits:
+        if _engine_request(q):
+            print("Engine maintenance. Compare the release with the installed kit and reproduce the difference in a copy.")
+            return 0
         print("no skill matched above the floor (%.2f)" % MIN_SCORE)
         return 0
     for h in hits:
         shown = str(h["description"])[:90] if h["described"] else "(no description: run skills_doctor)"
+        if h.get("intent"):
+            shown = "[" + str(h["intent"]).replace("-", " ") + "] " + shown
         print("  %.3f  %-28s  %s" % (h["score"], h["name"], shown))
     return 0
 

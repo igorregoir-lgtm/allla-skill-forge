@@ -7,6 +7,7 @@ import unicodedata
 from pathlib import Path
 
 import ledger
+import proposal_acceptance
 
 
 INSTRUCTIONS = (
@@ -271,6 +272,27 @@ def application_summary(proposal: dict, pt: bool) -> str:
         status = "Aceita, mas a aplicação falhou." if pt else "Accepted, but application failed."
     else:
         status = "Aceita, aplicação pendente." if pt else "Accepted, application pending."
+    case = app.get("acceptance", {})
+    if proposal.get("applied") and case:
+        if proposal_acceptance.verified(app):
+            scope = {"decision": ("da tabela", "Decision table"), "routing": ("do roteamento", "Routing"),
+                     "steps": ("das instruções", "Instruction sequence"),
+                     "isolated-python": ("do caso isolado", "Isolated check")}[case["kind"]]
+            status += (f" O teste {scope[0]} falhou antes e passou na instalação." if pt else
+                       f" {scope[1]} failed before the change and passed on installation.")
+        elif case.get("kind") == "content":
+            status += (" Conteúdo conferido. Efeito específico sem comprovação." if pt else
+                       " Content verified. The specific effect remains unverified.")
+        elif case.get("before") == "passed":
+            status += (" O caso já passava antes da mudança." if pt else " The case passed before the change too.")
+        else:
+            status += (" Caso aprovado sem versão anterior para comparar." if pt else
+                       " Case passed without a previous version to compare.")
+    elif app.get("error") and case:
+        if "error" in case.values():
+            status += (" Erro ao executar o teste específico." if pt else " The acceptance test could not run.")
+        elif case.get("candidate") == "failed" or case.get("installed") == "failed":
+            status += (" O teste específico falhou." if pt else " The acceptance test failed.")
     if proposal.get("applied") and app.get("recovered_links"):
         names = ", ".join(app["recovered_links"])
         status += (f" O kit recuperou automaticamente o perfil original do {names}." if pt else
@@ -290,6 +312,23 @@ def application_summary(proposal: dict, pt: bool) -> str:
     count = len(app.get("attempts", []))
     extra = (" Tentativas: %d." if pt else " Attempts: %d.") % count if count > 1 else ""
     return "%s %s [%s]%s" % (status, message, code, extra)
+
+
+def _acceptance_text(case, pt):
+    if case["kind"] == "content":
+        return ("Conferir o conteúdo aprovado. O efeito ainda precisa de um exemplo verificável." if pt else
+                "Check the approved content. The effect still needs a reproducible example.")
+    if case["kind"] == "isolated-python":
+        return "Docker · " + (case.get("target") or "SKILL.md") + " · SHA-256 " + case["source_sha256"]
+    if case["kind"] == "steps":
+        return " → ".join([case["input"], *case["ordered"]])
+    pairs = case.get("pairs") or {case["input"]: case["expected"]}
+    text = ", ".join(k + " → " + v for k, v in pairs.items())
+    for prompt in case.get("also", []):
+        text += ", " + prompt + " → " + case["expected"]
+    for prompt, skill in case.get("preserve", {}).items():
+        text += (" · Preservar " if pt else " · Keep ") + prompt + " → " + skill
+    return text
 
 
 def card(proposal: dict, language: str = "") -> str:
@@ -322,6 +361,9 @@ def card(proposal: dict, language: str = "") -> str:
         if plan.get("case"):
             rows.append(("Teste isolado em Docker" if pt else "Isolated Docker test",
                          (plan["case"].get("target") or "SKILL.md") + " · SHA-256 " + plan["case"]["source_sha256"]))
+        if plan.get("acceptance"):
+            rows.append(("Teste de aceitação" if pt else "Acceptance test",
+                         _acceptance_text(plan["acceptance"], pt)))
         if plan.get("tested"):
             rows.append(("Teste relatado pelo agente" if pt else "Test reported by the agent", plan["tested"]))
         for text in plan.get("must_contain", []):

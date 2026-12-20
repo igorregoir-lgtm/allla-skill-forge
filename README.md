@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Missing a functional test? With one approval, Skill-Forge can write it, run it and register it for future updates. You can see what ran each time.<br />
+  Approve a prepared change once. Skill-Forge 2.11.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,11 @@ Imagine every test for your online store has passed. As your agent reviews the s
 
 What if the idea were to block orders with identical items? The recommendation would be to **reject it**. A customer can buy the same shirt in two separate orders.
 
-**One approval is enough, even after you close the chat.** Suppose Hermes suggests a test for duplicate orders but can’t finish writing it. If the proposal offers [Codex CLI](#data-and-providers), Skill-Forge asks Codex to write the missing test when you approve. The kit checks that the test catches mistakes, registers it and runs it again with each approved update. No follow-up message needed.
+**You approve once. Skill-Forge takes it from there.** When you approve a prepared edit in the review window, you can close the chat. Skill-Forge tests the change, installs it, updates the linked tools and records the result on your computer.
+
+**Did it fix the problem?** Suppose a skill counts the same order twice. With a [reproducible example](docs/automatic-application.md#check-one-proposal), Skill-Forge checks the original, the proposed change and the installed version. Your receipt shows whether the same example failed before and passed after the change. If all it could verify was the wording of an instruction, it says so.
+
+**Missing a functional test?** If a test proposal offers [Codex CLI](#data-and-providers), your approval also lets it write the missing test. Skill-Forge checks that the test catches mistakes, registers it and runs it again on future updates.
 
 Reject the suggestion and your skill stays as it was. If someone else has edited the same file, Skill-Forge protects their work and explains why the update stopped.
 
@@ -102,6 +106,8 @@ You can also run the following command from the installed kit folder. For a mark
 
 **Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
 
+**Did the agent suggest the wrong skill?** It can propose a [routing rule](docs/automatic-application.md#change-a-routing-rule) with examples of what should change and what should stay the same. After approval, the kit replays the requests and checks which skill it actually suggests first.
+
 **Using a custom Hermes profile?** Before installing, set `HERMES_HOME` to the full path of that profile. The installer remembers where it linked each agent’s skills. If an older installation saved only agent names, run the installer again with the same profile, skills folder and data folder.
 
 ```bash
@@ -153,6 +159,10 @@ python3 engine/session_learning.py --review
 On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
+
+**On macOS, Windows and Linux**, decision tables, ordered instructions and routing examples run with Python alone. A Python test supplied by an agent runs in [local Docker](docs/automatic-application.md#an-agent-written-case-for-prose-or-a-python-module).
+
+For one approval from another app, add `--background` to the accepted `--decide` command. The kit saves the decision and starts the work from its own folder. You can close the chat and follow the result with `--receipt SLUG --json`.
 
 **Opened the review window under a different profile?** Keep the same skills folder, history and data folder (`SKILLFORGE_DATA` or `PLUGIN_DATA`). Even if `HOME`, `USERPROFILE` or `HERMES_HOME` points elsewhere, Skill-Forge automatically checks the original Hermes folder before writing the test and again when syncing. It uses that folder without changing your settings or asking for another approval.
 
@@ -263,15 +273,23 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
-**2. Approve once.** In chat, identify the proposal and give your name and reason for the decision. Your agent records your choice and checks the result. In the terminal, review the proposal and run the decision line only if you approve. That command applies the edit. The other lines below let you inspect the result.
+**2. Approve once.** Open the review window with the full proposal ID. Enter your name and reason and choose **Approve and apply**. The local queue keeps working after the window closes. You can check your receipt at any time.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
-python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --review "<slug>"
 python3 engine/session_learning.py --receipt "<slug>"
 ```
 
-**3. Check the receipt.** Skill-Forge verifies the history and shows the outcome. For functional tests, `passed` means the registered tests passed on the installed skill. With `not_configured`, there was no test to run. The kit still checks the files, updates search and verifies links. Use `--receipt "<slug>" --json` for details. Look for `applied` to confirm installation and `functional_verified` to confirm the tests passed.
+**3. Check the receipt.** Use `--receipt "<slug>" --json` for the details. Once the history check passes, the receipt answers three separate questions.
+
+| Question | What to look for |
+|---|---|
+| Was the edit installed and recorded? | `applied` is true. |
+| Did the registered tests pass on the installation? | `functional_verified` is true. A status of `not_configured` means there were no registered tests. |
+| Did this change resolve the specific case? | `effect_verified` is true. The same check failed before the edit and passed on both the candidate and the installation. |
+
+See `application.acceptance` for all three results. An example that already passed before the edit can protect existing behavior. It cannot establish that the edit fixed a problem. A check of written steps confirms their order in the document. It cannot predict every agent response.
 
 If Skill-Forge recovered the original Hermes folder, the receipt says so. In the JSON receipt, look for `Hermes` in `application.recovered_links`.
 
@@ -358,6 +376,8 @@ Self-hosting (`agent-sdk serve`) keeps the repository on your server; the model 
 ## Routing and Usage
 
 `skill_match.py` scores a skill by the cosine between the prompt and the skill's name and description, from 0 to 1. Prompt words that no skill uses are left out, function words ("to", "what", "de") are ignored, and a hyphenated word also counts as its parts. A skill under `0.10` is not shown; the prompt hook suggests skills from `0.20` up. Both lines were set on the labelled prompts in `tests/test_router_ranking.py`, which fail when a change moves a prompt across them. The saved index carries a version and is rebuilt when the engine's differs. Words are reduced to a short root, in English and Portuguese, so "create" matches a description that says "creating" and "auditar" one that says "audit". A root of three letters stays whole, so "criando" does not reach "criar".
+
+A request to compare the installed Skill-Forge engine with a release takes priority over the usual score thresholds. The offline router prefers `allla-defeitos-loop`, then `systematic-debugging`, when installed. If neither is available, it recommends reproducing the difference in a copy. Requests to create a skill still follow the usual ranking.
 
 The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: a skill opened three times in one session is one use, and the `SKILL.md` reads of a stocktake session are not uses. Host blocks pasted into a prompt, such as system reminders and automatic notices, neither route nor count as a correction.
 

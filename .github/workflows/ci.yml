@@ -62,7 +62,7 @@ jobs:
         run: python -m unittest discover -s tests -p test_sequential_review.py -v
       - name: Functional test suggestions, controls and registration
         working-directory: tests
-        run: python -m unittest -v test_test_suggestions test_functional_cycle test_case_author
+        run: python -m unittest -v test_test_suggestions test_functional_cycle test_case_author test_proposal_acceptance test_background_paths
 
   # The engine's file lock has a Windows branch (msvcrt) and the linker writes symlinks; this
   # job is what makes that promise tested instead of written. Engine only: the steward bot is

@@ -1,8 +1,8 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.10.0 can also suggest a functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.11.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
-The single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
+By default the single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
 
 ## Recover the installed Hermes profile
 
@@ -35,6 +35,52 @@ The agent can include a short, non-sensitive example and the observed result wit
 On approval the engine checks the exact candidate and the files read back from disk. Repeat `--must-contain` and `--must-not-contain` to check required wording and catch obsolete instructions left in `SKILL.md`. Checks use case-sensitive literal text, without interpreting shell commands or regular expressions. A failed check leaves the acceptance on record and the work open. To use the optional independent reviewer, supply the same files, test report and conditions to both `--review-packet` and `--propose`.
 
 **Short form for an existing skill.** A new improvement with `--text` or `--text-from` alone now previews that exact paragraph for addition to the skill. If you are upgrading an integration that sends explanations, use `--instruction` for the separate paragraph or `--suggestion-only` for an idea. Stored proposals from previous versions keep their original meaning. The engine never turns a saved explanation into an edit at decision time.
+
+## Check one proposal
+
+Attach an acceptance case to the exact edit **before approval**. The card shows what will be tested. The proposal history covers the case and the approved edit together. Changing either invalidates the decision. Reuse the same case when asking for an independent review.
+
+Add `--acceptance-from example.json` to the proposal command. The file contains one JSON object. Choose the example that matches the task.
+
+| What changes | Example |
+|---|---|
+| A row in a two-column Markdown decision table | `{"kind":"decision","input":"cancelled","expected":"exclude"}` |
+| A procedure with a heading and two or more ordered lines | `{"kind":"steps","input":"Before dispatch","ordered":["Check isolated dependencies","Record skipped tests"]}` |
+| A description used by the offline router | `{"kind":"routing","input":"reconcile receipts","expected":"invoices","preserve":{"create skills":"skill-creator"}}` |
+
+The procedure compares complete trimmed lines in order in the same section, skipping fenced examples and comments. It verifies written instructions. A routing case checks the first suggestion the prompt hook would actually show, including its score threshold and name filter. It also checks at least one unchanged request against the actual store. A changed decision table can supply its own expected rows automatically. With no measurable case the engine checks the approved files or paragraph and records `kind: content`. That check alone cannot demonstrate a change in behaviour.
+
+For a changed Python module, use `--acceptance-python example.py --acceptance-target scripts/count.py`. Keep the test outside the store. The kit saves its exact contents and shows its digest. The optional [isolated runner](#an-agent-written-case-for-prose-or-a-python-module) requires the pinned Docker image locally. It runs without network access. Omit the target to test the document alone.
+
+```python
+def check(document, module):
+    return (hasattr(module, "count") and module.count(["A", "A", "B"]) == 2
+            and module.count([]) == 0)
+```
+
+The same case runs on the original, the candidate and the installed version. The Python test must also detect empty and broken controls. A failing candidate stops the edit. An installed failure rolls it back. An execution error cannot prove the old version failed. A test that already passed can protect an existing result, but leaves the improvement unproven. The engine records the case digest and outcomes under `application.acceptance`. It never executes commands from a JSON case.
+
+An app can append `--background --json` to a single human acceptance of a prepared edit. It can then close without holding the queue open. The worker resolves the destination before leaving the caller’s folder. Check the receipt again for the final result. If startup fails, the vote stays in the queue for `--resume`. The default single-decision command still waits for completion.
+
+### Change a routing rule
+
+An agent can propose a rule when changing the skill description would be too broad. Suppose “count arrivals” and “count sales” currently go to a manifest skill. Both should reach the installed `invoices` skill. The request “create skills” should keep going to `skill-creator`.
+
+Use `--propose --kind improve --skill skill-match` with a title, explanation and these two files. The store must already contain `skill-match`. For the first rule, pass this file with `--change-from edit.json`.
+
+```json
+{"files":{"routing.json":"{\"version\":1,\"rules\":[{\"target\":\"invoices\",\"groups\":[[\"count\"],[\"arrivals\",\"sales\"]],\"exclude\":[\"ignore\"]}]}"}}
+```
+
+Attach the requests with `--acceptance-from example.json`.
+
+```json
+{"kind":"routing","input":"count arrivals","also":["count sales"],"expected":"invoices","preserve":{"create skills":"skill-creator"}}
+```
+
+Each group must match at least one whole word or phrase. An excluded phrase skips the rule. The kit ignores accents, case and hyphenation. Use literal text. To add a rule later, keep all existing entries in order and append one entry. A proposal can cover up to five examples for that target and one to five controls.
+
+The card shows the rule and requests before you decide. After synchronization, the engine repeats the requests through the installed router. It verifies that the new rule matched every requested correction and that each control still reaches its original skill. Conflicting destinations or a failed control stop the change. The receipt records the selected skills and their sources under `application.acceptance.routes`. It identifies the requests by digest.
 
 ## Automatic functional tests
 
@@ -127,10 +173,11 @@ Give different checks different names. The local registry in `$SKILLFORGE_DATA/f
 
 Use `python3 engine/session_learning.py --receipt SLUG` with the full proposal ID. The receipt combines the recorded outcome with an integrity check. For the underlying records, run `--show SLUG --json` and `--verify-chain` separately. The latter checks the history across the queue and takes no proposal ID.
 
-For automation, use `--receipt SLUG --json`. Adding `--json` to the decision command when accepting a prepared edit also returns a verified receipt. Read `summary` for a short explanation and check three fields.
+For automation, use `--receipt SLUG --json`. Adding `--json` to the decision command when accepting a prepared edit also returns a verified receipt. Read `summary` for a short explanation and check four fields.
 
 - `integrity.status` must be `passed` before you rely on the result. If the history check fails, report the problem.
 - `applied` tells you whether the engine recorded the installation.
+- `effect_verified` is true only when the specific case failed before the change and passed on the candidate and the installed version. Read `application.acceptance.kind` for the scope. New skills have no previous version to compare.
 - `functional_verified` is true only for a recorded installation where the registered tests ran and all passed.
 
 For the outcome of the checks themselves, see `application.functional.status`.

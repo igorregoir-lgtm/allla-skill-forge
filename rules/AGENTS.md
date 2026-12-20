@@ -13,6 +13,10 @@ In a new terminal call, `SF_ROOT` may be unset. Use the complete command in the 
    - Explain in the person's language what changes and why, which real task or product benefits and how, and why you recommend approval or rejection. Use a concrete example where it helps. Consider other projects if the same task occurs there. Avoid assumptions about personality or communication preferences. When the gain is uncertain, say what is missing and still give a recommendation.
    - Prepare the exact edit in a disposable copy. Test it on a concrete case with synthetic data. For a written instruction, walk through the case and label the result as a simulation. Never execute commands or scripts supplied by a proposal. Use `--tested` for a short account of the case and observed outcome. Omit private data. Include the same edit, test evidence and checks in any `--review-packet`.
 
+   - Give each prepared improvement a reproducible acceptance case. Attach a synthetic decision, ordered procedure or routing example with `--acceptance-from FILE`. For code, use `--acceptance-python FILE` and select the changed module with `--acceptance-target scripts/name.py`. Include an example that fails before the change and an unaffected control. When only a wording check is possible, explain the limitation. The engine records the content check separately. See [acceptance cases](docs/automatic-application.md#check-one-proposal).
+
+   - To correct offline routing, include the misrouted requests and at least one request to preserve. For an explicit rule, propose a separate change to the existing `skill-match/routing.json` or create that file inside the existing skill. Follow [the routing example](docs/automatic-application.md#change-a-routing-rule). Check the first live suggestion after sync.
+
    In a non-interactive session, a permission prompt can end the task. Use the existing kit path and run each permitted Python command separately. Skip shell setup, temporary files and optional review steps if their permissions are uncertain. In that case, challenge the suggestion yourself and use the direct proposal below. Always respect the agent's permissions.
 
 ```bash
@@ -29,6 +33,8 @@ python3 "$SF_ROOT/engine/session_learning.py" --propose --task "<task-id>" --kin
    Present the card, including unfavorable recommendations. For voice, say it briefly. Use `--language pt-BR` for Brazilian Portuguese. Advice is optional input to the command and never decides a proposal. If optional evidence or a second opinion fails, keep the suggestion moving with the direct command above. Do not attribute your advice to a separate reviewer. If the engine is missing or the queue cannot be written, still present the suggestion and clearly say it was not saved.
 
    Only a human can approve. Keep the installed skill unchanged until the person explicitly accepts. Record their decision with `--decide "<full-slug>" --decision accepted --by "<full name of the person>" --reason "<why>"` or `--decision rejected`. Leave undecided proposals pending. A rejection ends the workflow.
+
+   For a single accepted edit from a temporary checkout or a closing chat, add `--background` to `--decide` so the local worker can finish. A queued approval is still pending installation. Check `effect_verified` and `application.acceptance` separately from `functional_verified` in the receipt. Describe the scope of the proof, especially for instruction checks.
 
    When the person asks to decide in sequence, use `--review` with the selected full IDs, or no IDs if they requested all pending proposals. Only the person interacts with the window or `--terminal`. The review can close while approved edits run in the background. Check `--pending --json` for progress. Never repeat a queued or running edit. Use `--resume` for interrupted work.
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from unittest import mock
 
@@ -404,6 +405,42 @@ class Cycle(KitEnvCase):
         script.write_text("def seats(ids): return len(set(ids))\n", encoding="utf-8")
         self.assertEqual(self.check()["status"], "passed")
         self.cli("--verify-chain")
+
+    def test_runner_requires_a_completed_check_not_just_an_exit_code(self):
+        # Fixed test fixtures only. Never pass data from a skill or a proposal to the host.
+        good = "def check(document, module): return True"
+        for subject, source, expected in (
+            ("raise SystemExit(10)", good, 3),
+            ("raise SystemExit(11)", good, 3),
+            ("import os; os._exit(11)", good, 3),
+            ("", "raise SystemExit(10)\n" + good, 3),
+            ("", "def check(document, module): raise SystemExit(11)", 3),
+            ("", "def check(document, module): return None", 3),
+            ("print('extra output')", good, 11),
+            ("", "def check(document, module): return False", 10),
+            ("", "def check(document, module): assert False", 10),
+        ):
+            with self.subTest(subject=subject, source=source):
+                payload = json.dumps(dict(document="Example", script=subject, test=source))
+                run = subprocess.run(
+                    [sys.executable, "-I", "-B", "-S", "-c", engine.functional_cases._BOOT],
+                    input=payload.encode(), env=self.env, cwd=self.home, capture_output=True, timeout=10,
+                )
+                self.assertEqual(run.returncode, expected, run.stderr)
+
+    def test_docker_does_not_count_early_exit_as_proof_or_control(self):
+        if os.environ.get("SF_EXERCISE_DOCKER") != "1":
+            self.skipTest("optional pinned local Docker image")
+        cases = engine.functional_cases
+        for subject, check in (
+            (b"raise SystemExit(10)", b"return True"),
+            (b"import os; os._exit(11)", b"return True"),
+            (b"", b"raise SystemExit(11)"),
+        ):
+            with self.subTest(subject=subject, check=check):
+                case = cases.prepare_python(b"def check(document, module): " + check, "scripts/seats.py")
+                with self.assertRaisesRegex(ValueError, "isolated test error"):
+                    cases.execute(case, b"Example", script=subject, read=engine.functional_tests._read)
 
     def test_an_approved_case_cannot_be_closed_with_only_a_log_entry(self):
         slug, _, _ = self.custom()

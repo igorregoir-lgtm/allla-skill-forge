@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Falta um teste funcional? Com uma única aprovação, o Skill-Forge pode criá-lo, executá-lo e cadastrá-lo para as próximas atualizações. Você vê o que foi testado a cada mudança.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.11.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -38,7 +38,11 @@ Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que
 
 E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **rejeitar**. Um cliente pode comprar a mesma camiseta em dois pedidos diferentes.
 
-**Basta aprovar uma vez, mesmo depois de fechar a conversa.** Imagine que o Hermes proponha um teste para detectar pedidos duplicados, mas não consiga terminar de escrevê-lo. Se a proposta oferecer o uso do [Codex CLI](#dados-e-provedores), o Skill-Forge chama o Codex para criar o teste assim que você aprovar. O kit confere se o teste detecta erros, faz o cadastro e repete o teste a cada melhoria aprovada. Você não precisa pedir de novo.
+**Você aprova uma vez e o Skill-Forge cuida do resto.** Quando a proposta já traz a alteração pronta, basta aprová-la na janela de revisão. Pode fechar a conversa. O kit testa a mudança, instala a melhoria, atualiza as ferramentas conectadas e registra o resultado no seu computador.
+
+**Resolveu o problema?** Imagine que uma skill conte o mesmo pedido duas vezes. Com um [exemplo que possa repetir](docs/automatic-application.md#check-one-proposal), o kit confere a versão anterior, a mudança proposta e a versão instalada. Você pode ver no comprovante se o erro apareceu antes e desapareceu depois. Se só foi possível conferir a redação de uma instrução, o comprovante deixa isso claro.
+
+**Falta um teste funcional?** Se a proposta de teste oferecer o uso do [Codex CLI](#dados-e-provedores), sua aprovação também autoriza a criação do teste que falta. O kit confirma que ele detecta erros, faz o cadastro e volta a executá-lo nas próximas atualizações.
 
 Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
 
@@ -102,6 +106,8 @@ Se preferir, execute o comando abaixo na pasta do kit instalado. Se usou o marke
 
 **Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. A opção `--project-rules` faz essa inclusão por você.
 
+**O agente indicou a skill errada?** Ele pode propor uma [regra de roteamento](docs/automatic-application.md#change-a-routing-rule) com exemplos do que deve mudar e do que precisa continuar igual. Depois da aprovação, o kit repete os pedidos e confere qual skill ficou em primeiro lugar.
+
 **Usa um perfil personalizado do Hermes?** Antes de instalar, defina `HERMES_HOME` com o caminho completo desse perfil. O instalador guarda a pasta em que criou os atalhos de cada agente. Se uma instalação antiga guardou apenas os nomes dos agentes, rode o instalador novamente com o mesmo perfil, acervo e pasta de dados.
 
 ```bash
@@ -153,6 +159,10 @@ python3 engine/session_learning.py --review
 No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo.
 
 Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
+
+**No macOS, Windows e Linux**, basta ter Python para testar tabelas de decisão, a ordem das instruções e a indicação de skills. Testes em Python escritos por um agente usam o [Docker local](docs/automatic-application.md#an-agent-written-case-for-prose-or-a-python-module).
+
+Para aprovar uma proposta por outro aplicativo, acrescente `--background` ao comando de aceite `--decide`. O kit salva a decisão e inicia o trabalho a partir da própria pasta. Você pode fechar a conversa e acompanhar o resultado com `--receipt SLUG --json`.
 
 **Abriu a janela de aprovação em outro perfil?** Mantenha o mesmo acervo, o histórico e a pasta de dados (`SKILLFORGE_DATA` ou `PLUGIN_DATA`). Mesmo que `HOME`, `USERPROFILE` ou `HERMES_HOME` aponte para outro lugar, o Skill-Forge reencontra a pasta original do Hermes e a confere antes de criar o teste e ao sincronizar. Tudo acontece automaticamente, sem alterar suas configurações nem pedir outra aprovação.
 
@@ -263,15 +273,23 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. A recomendação é apenas um conselho. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
-**2. Aprove uma vez.** Na conversa, identifique a proposta e informe seu nome e o motivo da decisão. O agente registra a escolha e confere o resultado. Pelo terminal, consulte a proposta e execute a linha de decisão somente se quiser aprová-la. O próprio comando de decisão aplica a mudança. As demais linhas abaixo servem para consulta.
+**2. Aprove uma vez.** Abra a janela de revisão com o identificador completo da proposta. Informe seu nome e o motivo e escolha **Aprovar e aplicar**. A fila local continua trabalhando mesmo depois que a janela fecha. Você pode consultar o comprovante quando quiser.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
-python3 engine/session_learning.py --decide "<slug>" --decision accepted --by "<full name>" --reason "<your reason>"
+python3 engine/session_learning.py --review "<slug>"
 python3 engine/session_learning.py --receipt "<slug>"
 ```
 
-**3. Confira o comprovante.** O Skill-Forge verifica o histórico e mostra o resultado. Nos testes funcionais, `passed` indica que os testes cadastrados passaram na versão instalada. Se aparecer `not_configured`, a skill não tem teste cadastrado. O kit ainda confere os arquivos, atualiza a busca e verifica os atalhos. Use `--receipt "<slug>" --json` para ver os detalhes. O campo `applied` informa se a instalação foi concluída e `functional_verified` indica se os testes passaram.
+**3. Confira o comprovante.** Use `--receipt "<slug>" --json` para consultar os detalhes. Depois de verificar a integridade do histórico, o kit responde a três perguntas.
+
+| Pergunta | O que conferir |
+|---|---|
+| A melhoria foi instalada e registrada? | `applied` aparece como `true`. |
+| Os testes cadastrados passaram na instalação? | `functional_verified` aparece como `true`. O estado `not_configured` indica que não havia testes cadastrados. |
+| A melhoria resolveu o caso que motivou a proposta? | `effect_verified` aparece como `true`. O mesmo teste falhou antes e passou tanto na cópia proposta quanto na instalação. |
+
+O campo `application.acceptance` mostra os três resultados. Se o exemplo já funcionava antes, o kit pode confirmar que continua funcionando. A correção fica sem comprovação. Quando o teste examina a ordem das instruções, a conclusão vale para o documento. A resposta do agente pode variar de uma conversa para outra.
 
 Se o Skill-Forge recuperou a pasta original do Hermes, o comprovante mostra essa informação. No formato JSON, procure `Hermes` em `application.recovered_links`.
 
@@ -358,6 +376,8 @@ Na execução própria (`agent-sdk serve`), o repositório fica no seu servidor;
 ## Roteamento e Uso
 
 O `skill_match.py` dá a cada skill o cosseno entre o pedido e o nome e a descrição da skill, de 0 a 1. Palavras do pedido que nenhuma skill usa ficam de fora, palavras funcionais ("to", "what", "de") são ignoradas, e uma palavra com hífen conta também pelas partes. Uma skill abaixo de `0.10` não aparece; o gancho do pedido sugere skills a partir de `0.20`. Os dois cortes foram fixados sobre os pedidos rotulados de `tests/test_router_ranking.py`, que falham quando uma mudança faz um pedido cruzar a linha. O índice salvo leva versão e é refeito quando a do motor muda. As palavras são reduzidas a uma raiz curta, em inglês e em português, então "create" casa com uma descrição que diz "creating", e "auditar" com uma que diz "audit". Uma raiz de três letras fica inteira, e por isso "criando" não chega a "criar".
+
+Pedidos para comparar o motor instalado do Skill-Forge com uma versão publicada têm prioridade sobre os limites de pontuação. Sem rede, o roteador procura primeiro `allla-defeitos-loop` e depois `systematic-debugging`. Se nenhuma estiver instalada, recomenda reproduzir a diferença em uma cópia. Pedidos para criar uma skill continuam seguindo a classificação habitual.
 
 O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leituras: uma skill aberta três vezes na mesma sessão é um uso, e as leituras de `SKILL.md` feitas durante um inventário não contam como uso. Os blocos que o ambiente cola no pedido, como lembretes do sistema e avisos automáticos, não roteiam nem contam como correção.
 
