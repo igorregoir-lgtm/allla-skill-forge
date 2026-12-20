@@ -16,7 +16,7 @@ Run `python3 engine/session_learning.py --review` on macOS or Linux, or `py -3 e
 
 Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
 
-The local process starts on approval. It can finish after the review closes. Each prepared edit waits its turn, even if two approvals land in the same second. Two paragraphs for the same original skill can be appended in one review if the current file exactly matches the verified output of the preceding append. A full replacement based on an older file stops for inspection. An unrelated edit never gets silently merged.
+The local process starts on approval. It can finish after the review closes. Each prepared edit waits its turn, even if two approvals land in the same second. Two paragraphs written for the same original skill can both be appended, in one review or in separate decisions. The second one lands when the current file is exactly what approved appends alone made of that original, and the ledger vouches for every receipt in between. Its receipt then records `appended_onto`, the file it landed on. A full replacement based on an older file stops for inspection, and so does a file edited outside the kit. An unrelated edit never gets silently merged.
 
 | To check | Use with `engine/session_learning.py` |
 |---|---|

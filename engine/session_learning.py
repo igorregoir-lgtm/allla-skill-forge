@@ -1020,6 +1020,10 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
             print("Test not prepared. " + reason, file=sys.stderr)
             return EXIT_REFUSED
 
+    # Read once: the application lock keeps every other installation out until this one ends.
+    with (_queue_lock() if background else contextlib.nullcontext()):
+        states, applied, _ = _ledger_view(start=False)
+        lineage = _approved_lineage(prop, states, applied)
     attempts, selection = [], {}
     for number in (1, 2):
         attempt = {"number": number, "started_at": _now_iso()}
@@ -1030,7 +1034,8 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
-                                  selection=selection, before_author=before_author, rejection=rejection) as report:
+                                  selection=selection, before_author=before_author, rejection=rejection,
+                                  lineage=lineage) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
                 record(dict(report, attempts=attempts), True)
             # Outside the application: a stumble here can no longer undo the installed edit.
@@ -1132,6 +1137,25 @@ def _previous_append(prop, states, applied):
             return receipt["files"]["SKILL.md"]
         return None
     return None
+
+
+def _approved_lineage(prop, states, applied):
+    """What SKILL.md may have become since this proposal through approved appends alone. Every
+    link is the authenticated receipt of an append to the same skill in the same store, read in
+    the order the ledger applied them."""
+    plan = prop.get("change", {})
+    reached = {plan.get("base", {}).get("SKILL.md")}
+    for done in applied:
+        if states[done]["skill"] != prop["skill"]:
+            continue
+        prior = _find_single_proposal(done)
+        if not prior or _ledger_refusal(prior, states):
+            continue
+        earlier, receipt = prior.get("change", {}), prior.get("application", {})
+        if (earlier.get("mode") == "append" and earlier.get("store") == plan.get("store")
+                and earlier["base"]["SKILL.md"] in reached):
+            reached.add(receipt.get("files", {}).get("SKILL.md"))
+    return frozenset(reached)
 
 
 def cmd_resume(*, only=None):
