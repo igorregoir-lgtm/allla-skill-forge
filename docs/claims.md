@@ -5,22 +5,22 @@ slowest run stays under its bound. `tests/test_claims.py` fails when a speed is 
 without a row here, when a row is over its bound, or when a row no longer matches the text.
 
 - Measured on: 2026-12-20
-- Machine: Darwin, arm64, Python 3.9.6
+- Machine: Darwin, arm64, Python 3.13.15
 - Store: 300 synthetic skills (SKILL.md, one script, one reference each), 7 timed runs per command
 - Time: wall clock of a fresh process, interpreter startup included
-- Engine fingerprint: `0ee547a6716cef89` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py, functional_tests.py, functional_cases.py, test_author.py, test_preparation.py, proposal_acceptance.py, routing_rules.py)
+- Engine fingerprint: `2b4536d4f7dcc824` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py, functional_tests.py, functional_cases.py, test_author.py, test_preparation.py, proposal_acceptance.py, routing_rules.py)
 
 ## Commands
 
 | Command | Median (s) | Slowest (s) |
 |---|---|---|
-| `doctor` | 0.199 | 0.227 |
-| `quick-diff` | 0.205 | 0.226 |
-| `save-results` | 0.185 | 0.227 |
-| `scan` | 0.205 | 0.272 |
+| `doctor` | 0.135 | 0.150 |
+| `quick-diff` | 0.139 | 0.152 |
+| `save-results` | 0.118 | 0.128 |
+| `scan` | 0.138 | 0.155 |
 
 ## Claims
 
 | Claim | Bound (s) | Slowest covered run (s) | Holds | Published in |
 |---|---|---|---|---|
-| `audit-sub-second` | 1.0 | 0.272 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |
+| `audit-sub-second` | 1.0 | 0.155 | yes | `README.md`: Sub-second periodic audits<br>`README.md`: Sub-second `scan`, `quick-diff`<br>`README.pt-BR.md`: Auditorias periódicas em menos de 1 segundo<br>`README.pt-BR.md`: `scan`, `quick-diff` em menos de 1 segundo<br>`skills/skill-stocktake/SKILL.md`: Runs sub-second quick-diff scans<br>`skills/skill-stocktake/SKILL.md`: incremental sub-second audits |

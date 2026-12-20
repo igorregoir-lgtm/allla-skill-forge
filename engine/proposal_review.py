@@ -321,13 +321,13 @@ def _acceptance_text(case, pt):
     if case["kind"] == "isolated-python":
         return "Docker · " + (case.get("target") or "SKILL.md") + " · SHA-256 " + case["source_sha256"]
     if case["kind"] == "steps":
-        return " → ".join([case["input"], *case["ordered"]])
+        return " -> ".join([case["input"], *case["ordered"]])
     pairs = case.get("pairs") or {case["input"]: case["expected"]}
-    text = ", ".join(k + " → " + v for k, v in pairs.items())
+    text = ", ".join(k + " -> " + v for k, v in pairs.items())
     for prompt in case.get("also", []):
-        text += ", " + prompt + " → " + case["expected"]
+        text += ", " + prompt + " -> " + case["expected"]
     for prompt, skill in case.get("preserve", {}).items():
-        text += (" · Preservar " if pt else " · Keep ") + prompt + " → " + skill
+        text += (" · Preservar " if pt else " · Keep ") + prompt + " -> " + skill
     return text
 
 

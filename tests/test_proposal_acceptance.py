@@ -30,6 +30,23 @@ class ProposalAcceptance(KitEnvCase):
     propose = auto.Automatic.propose
     stored = auto.Automatic.stored
 
+    def test_acceptance_preview_is_printable_on_windows_legacy_pipes(self):
+        # Redirected stdout on Windows can use cp1252 even when the console supports UTF-8.
+        cases = [
+            (EXAMPLE, ["cancelled", "exclude"]),
+            ({"kind": "steps", "input": "Antes", "ordered": ["Revisar", "Registrar"]},
+             ["Antes", "Revisar", "Registrar"]),
+            ({"kind": "routing", "input": "vendas", "also": ["pedidos"], "expected": "invoices",
+              "preserve": {"criar": "skill-creator"}}, ["vendas", "pedidos", "invoices", "criar", "skill-creator"]),
+        ]
+        for case, labels in cases:
+            for pt in (True, False):
+                with self.subTest(kind=case["kind"], pt=pt):
+                    preview = auto.learning.proposal_review._acceptance_text(case, pt)
+                    printed = preview.encode("cp1252").decode("cp1252")
+                    for label in labels:
+                        self.assertIn(label, printed)
+
     def test_before_candidate_installed_and_human_vote(self):
         self.file.write_text(auto.BODY + TABLE.replace("exclude", "count"), encoding="utf-8")
         spec = self.home / "change.json"
