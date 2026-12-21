@@ -1,6 +1,6 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.11.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.11.1 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 By default the single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
 
@@ -194,7 +194,11 @@ Use `application.functional.tests` for individual outcomes and `application.atte
 
 ### Local evidence of a rejection
 
-When a registered test rejects an application, or runs out of time on both attempts, the engine keeps one folder under `failures/<slug>/` in the state folder (`~/.skillforge/state` by default). It does so after restoring the skill and recording the receipt. The folder holds the candidate the engine tried to install, with the same bytes (`candidate/`), the output of each case that failed (`output-<test>.txt`, its first 8 KiB and last 24 KiB) and a `meta.json` with the fingerprints, the event number in the proposal history and the `application_sha` of the receipt event. Folders are private to your account (0700, files 0600, on macOS and Linux).
+When a registered test rejects an application, or times out on both attempts, the engine tries to save evidence under `failures/<slug>/` in the state folder (`~/.skillforge/state` by default). It does this after rollback and receipt recording. The folders are private to your account on macOS and Linux (0700 for folders and 0600 for files).
+
+- `candidate/` holds the proposed files. The limit is 4 MiB and 1,000 files. If the candidate exceeds either limit, the kit keeps just the changes when they fit. Otherwise it omits the files.
+- `output-<test>.txt` keeps the first 8 KiB and last 24 KiB of each captured output, for up to 16 failed cases.
+- `meta.json` records how much of the candidate was saved, the fingerprints, the event number in the proposal history and the `application_sha` of the receipt event.
 
 Each new rejection and each approved application prunes the evidence: folders older than 30 days go, and the 40 newest stay across all proposals. Without one of those events nothing is removed. An approved application leaves no evidence, and its pruning can never undo it.
 
