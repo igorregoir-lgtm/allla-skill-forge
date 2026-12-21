@@ -22,10 +22,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Room to grow, not a speed promise (docs/claims.md measures speed). On 21/12/2026 the suite
+  # took 169-225 s on `main` and then 259-303 s after #43 and #44 added 59 and 52 tests; the
+  # 3.13 job on #43's merge was cancelled at the old 5 min limit with nothing failing.
   engine:
     name: engine (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
