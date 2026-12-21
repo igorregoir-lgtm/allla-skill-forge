@@ -91,6 +91,26 @@ def _plain(value: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+_FAILED_TEST = re.compile(
+    r"\b(?:(?:tests?|checks?|validation|testes?|valida[cç][aã]o|ensaio)\s+(?:(?:was|is|has|foi|ficou)\s+)?"
+    r"(?:failed|inconclusive|unsuccessful|falhou|reprovad[oa]|n[aã]o passou|inconclusiv[oa])|"
+    r"(?:failed|inconclusive) (?:test|check)|falha no teste)\b", re.I)
+
+
+_PASSED_TEST = re.compile(
+    r"\b(?:(?:test|check|validation) (?:has )?(?:passed|succeeded)|"
+    r"(?:teste|ensaio|valida[cç][aã]o) (?:passou|foi aprovad[oa]))\b", re.I)
+
+
+def failed_proof(proposal: dict, why: str = "") -> bool:
+    evidence = _fields(str(proposal.get("text", ""))).get("proof", "")
+    tested = proposal.get("change", {}).get("tested", "")
+    # In a before/after report the original may fail while the proposed edit passes.
+    report = " ".join((why, evidence, tested))
+    failed = list(_FAILED_TEST.finditer(report))
+    return bool(failed and not _PASSED_TEST.search(report, failed[-1].end()))
+
+
 def describe(proposal: dict, pt: bool) -> dict:
     """Extract a change and its effect even when there is no saved review."""
     plan = proposal.get("change", {})

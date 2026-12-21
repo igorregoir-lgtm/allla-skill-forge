@@ -191,8 +191,9 @@ class HostJournal(KitEnvCase):
         self.script.parent.mkdir(parents=True)
         self.script.write_text('print("{\\"items\\":[]}")', encoding="utf-8")
         self.doc = self.skill / "SKILL.md"
-        self.doc.write_text("---\nname: reports\ndescription: A sample report\n---\n"
-                            "Required JSON fields: items, total.\n", encoding="utf-8")
+        # Exercise Windows line endings on every runner.
+        self.doc.write_bytes(b"---\r\nname: reports\r\ndescription: A sample report\r\n---\r\n"
+                             b"Required JSON fields: items, total.\r\n")
 
     def call(self, *args, **params):
         response = self.run_py("session_learning.py", *args, stdin_text=json.dumps(params))
@@ -239,6 +240,26 @@ class HostJournal(KitEnvCase):
                 self.assertNotIn(b"private data", p.read_bytes())
                 self.assertNotIn(b"private content", p.read_bytes())
 
+    def test_shared_session_does_not_transfer_corrections_or_suppress_prompts(self):
+        grok = {"sessionId": "shared", "hookEventName": "post_tool_use", "promptId": "1"}
+        self.call("--cc-skill", **grok, toolName="Skill", toolInput={"skill": "reports"})
+        self.call("--cc-skill", session_id="shared", tool_name="Skill", tool_input={"skill": "other"})
+        self.assertIn("other", self.call("--cc-prompt", session_id="shared", prompt="wrong total"))
+        self.assertIn("after using skill `reports`", self.call("--cc-prompt", **grok, prompt="wrong total"))
+
+    def test_utf8_hook_payload_in_non_utf8_terminal(self):
+        store = self.store.rename(self.home / "repositório")
+        self.env["SKILLFORGE_STORE"] = str(store)
+        script = store / "reports" / "scripts" / "daily.py"
+        payload = {"session_id": "one", "tool_name": "Bash",
+                   "tool_input": {"command": f'python3 "{script}"'},
+                   "tool_response": {"stdout": '{"items": []}'}}
+        result = subprocess.run([sys.executable, str(KIT_ROOT / "engine/session_learning.py"), "--cc-skill"],
+                                input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                env=dict(self.env, PYTHONIOENCODING="cp1252"), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("claude-code", self.rows())
+
     def test_antigravity_stop_uses_the_command_result(self):
         self.call("--agy-invocation", conversationId="agy", lastUserInput="Run the report", invocationNum=0)
         self.call("--agy-tool", conversationId="agy", result="Opened the skill",
@@ -248,6 +269,11 @@ class HostJournal(KitEnvCase):
                   toolCall={"name": "run_command", "args": {"CommandLine": "py -3 scripts/daily.py",
                                                                "Cwd": str(self.skill)}},
                   result='Command exited with code 0.\n{"items": []}')
+        copy = self.home / "copy/skills/reports/SKILL.md"
+        copy.parent.mkdir(parents=True)
+        copy.write_bytes(self.doc.read_bytes())
+        self.call("--agy-tool", conversationId="agy", result="Copy",
+                  toolCall={"name": "view_file", "args": {"AbsolutePath": str(copy)}})
         self.assertEqual(json.loads(self.call("--agy-stop", conversationId="agy"))["decision"], "allow")
         row = self.rows()["antigravity"]
         self.assertEqual((row["task"], row["via"], row["status"]), (task, "invoke", "proposed"))

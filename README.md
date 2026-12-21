@@ -273,7 +273,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 |---|---|---|---|---|
 | 4 core skills | Automatic (plugin) | Automatic (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin or `AGENTS.md` | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
-| Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
+| Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md`. Optional hook in Grok Build |
 | Usage tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Optional hook | Optional integration in Grok Build and Hermes. Agent declaration in Codex |
 | Correction detection via hooks | Yes | Yes | No | Optional in Grok Build |
 | Skill assessment during each task | Rules and second check | Rules and second check | Rules and optional reminder | Rules for all. Optional second check in Grok Build and Hermes |
@@ -290,13 +290,13 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 **Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
 
-**See the recommendation first, even on older proposals.** The review window and terminal explain in plain language what changes, how it helps your work and why the recommendation is to **approve** or **reject**. If information is missing, the summary flags the gap. Your history and past decisions stay intact. Other tools can display `decision_summary` from `--show SLUG --json` or read `recommendation` from `--pending --json`.
+**See the recommendation when you decide, even on older proposals.** It stays above the details in the window and next to the decision prompt in the terminal. The summary explains in plain language what changes, how it helps your work and why the recommendation is to **approve** or **reject**. If information is missing, the summary flags the gap. Your history and past decisions stay intact. Other tools can display `decision_summary` from `--show SLUG --json` or read `recommendation` from `--pending --json`.
 
 ## What happens when you approve
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
-**2. Approve once.** Open the review window with the full proposal ID. Enter your name and reason and choose **Approve and apply**. The local queue keeps working after the window closes. You can check your receipt at any time.
+**2. Approve once.** Open the window with the full proposal ID. Enter your name and reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"

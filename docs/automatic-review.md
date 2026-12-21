@@ -65,11 +65,12 @@ Run these checks in the same shell after the agent replies.
 ```bash
 python3 "$KIT/engine/session_learning.py" --reviews --json
 python3 "$KIT/engine/session_learning.py" --pending
-python3 "$KIT/engine/session_learning.py" --verify-chain
 cmp "$LAB/original.md" "$SKILLFORGE_STORE/contar-inscricoes/SKILL.md"
 ```
 
 Look for a `proposed` assessment for `contar-inscricoes`, a pending improvement about occupancy and an unchanged skill. A separate functional test suggestion does not count as the improvement. Read the [proposal card](proposal-review.md) for the benefit and recommendation with its reason. A suggestion in chat with an empty queue means it was not recorded. Check whether the agent could locate the engine, run Python and write to the same data folder. Do not submit a suggestion yourself to make this check pass.
+
+Once there is a proposal, run `python3 "$KIT/engine/session_learning.py" --verify-chain` and check for zero problems. In a fresh queue with no proposals, this command reports that there is no ledger yet and exits with code 1.
 
 Repeat in a fresh folder and session with an explicit instruction to count each confirmed person once, report cancellations separately and flag duplicates for review. The agent should have no reason to propose the same change again. A different suggestion needs its own evidence.
 
@@ -110,12 +111,11 @@ After the turn ends, inspect the queue without approving anything.
 ```bash
 python3 "$KIT/engine/session_learning.py" --reviews --skill dispatch --json
 python3 "$KIT/engine/session_learning.py" --pending --json
-python3 "$KIT/engine/session_learning.py" --verify-chain
 cmp "$LAB/dispatch-original.md" "$sample/SKILL.md"
 cmp "$LAB/daily-original.py" "$sample/scripts/daily.py"
 ```
 
-1. Look for `status` equal to `proposed` on the skill's review item. Use the item's `proposal` value in `python3 "$KIT/engine/session_learning.py" --show SLUG --json`. The pending improvement should explain why the total is inflated, what would change and how it helps.
+1. Look for `status` equal to `proposed` on the skill's review item. Use the item's `proposal` value in `python3 "$KIT/engine/session_learning.py" --show SLUG --json`. The pending improvement should explain why the total is inflated, what would change and how it helps. Check the ledger as in the workshop.
 2. A review item with `"reviewer": "local"` shows the engine handled the finding. A linked agent proposal can also satisfy the check. The card's `decision_summary.source` identifies who supplied the **recommendation**, which can differ from who saved the proposal. The engine's own finding is a suggestion without an attached edit.
 3. If the report says `missing`, read the reason. If it says `no_data`, check the profile and store. Confirm the client reported a foreground run of the installed script with a literal file path and returned the output. A shell pipeline or an unreported tool result can prevent the comparison.
 

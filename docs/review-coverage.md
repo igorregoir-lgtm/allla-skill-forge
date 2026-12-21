@@ -30,6 +30,8 @@ With execution hooks active, the engine takes a second look when the agent recor
 
 These checks use the selected skill's instructions, supported local Markdown references and the observed run. They never execute the script again. The engine rechecks the source before saving a suggestion, reuses an equivalent open finding for the same version and preserves an existing decision. The [proposal card](proposal-review.md) explains the change, benefit and recommendation. The agent can still propose other improvements at any point.
 
+Some hosts signal completion while a second agent is still working. If a tested edit for the same script arrives later in the same task, the two records authorize different things. The earlier idea points to the edit and recommends checking it before deciding. A vote on the idea never authorizes a later edit. Compare their scope before deciding.
+
 ## Start with the project rules
 
 Update the managed rules with `./install.sh --rules-only /path/to/project/AGENTS.md`, or use the file your agent loads, such as `CLAUDE.md`. Run the installer from the kit directory in Bash, including Git Bash on Windows. The universal installer leaves app settings untouched. The Claude Code and Antigravity plugins include execution hooks. Grok Build and Hermes have optional integrations below. Restart the client after setup.

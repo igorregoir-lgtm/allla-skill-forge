@@ -154,7 +154,11 @@ def _duplicate_total(code, rules, text):
             r"\b" + key + r"\s+(?:(?:e|deve ser|is|must be)\s+)?(?:(?:o|a|the)\s+)?"
             r"(?:(?:chave|identificador|id)\s+)?(?:unic[oa]|unique)\b"
         )
-        if not re.search(pattern, rules):
+        # A key unique within a batch can repeat legitimately across the printed list.
+        scoped = (r"\b(?:per|within|by|for each|in each|in a|inside|only|por|em cada|para cada|"
+                  r"dentro|apenas|somente|no lote|na turma)\b")
+        statements = [line for line in re.split(r"[.?!;\n]", rules) if re.search(pattern, line)]
+        if not statements or any(re.search(scoped, line) for line in statements):
             continue
         label, sep = lists[name]
         values = field(label).split(sep)
@@ -203,7 +207,7 @@ def observe(task, skill, event):
     try:
         script = event["script"]
         rules, code, version = _sources(skill, script)
-        rules = _fold(rules)
+        rules = _fold(rules).replace("\r\n", "\n")
         finding = _missing_fields(rules, text)
         if not finding and script.endswith(".py"):
             finding = _duplicate_total(code, rules, text)

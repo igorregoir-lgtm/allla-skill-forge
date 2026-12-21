@@ -96,6 +96,26 @@ class BeforeDeciding(KitEnvCase):
                 self.assertIn(recommendation, text[:450])
                 self.assertIn(gain, text[:500])
 
+    def test_a_failed_test_in_the_reason_does_not_support_approval(self):
+        for why, verdict in (("The test failed. Expected 2 records, got 0.", "REJECT"),
+                             ("The test failed on the original, and the test passed on the edited copy.", "APPROVE")):
+            card = self.cli("--propose", "--skill", "count", "--title", "Count codes", "--language", "en",
+                            "--text", "Identify missing rows.", "--why", why, "--benefit", "Find gaps sooner.",
+                            "--suggestion-only")
+            self.assertIn("Recommendation  " + verdict, card)
+
+    def test_failed_or_inconclusive_test_is_not_positive_local_evidence(self):
+        for proof in ("The test failed. Expected 2 records, got 0.",
+                      "Teste inconclusivo. Resultado esperado 2, obtido 0."):
+            body = "When: A repeated entry appears. Change: Discard all records. Proof: " + proof
+            with self.subTest(proof=proof):
+                card = self.cli("--propose", "--skill", "count", "--title", "Count codes",
+                                "--language", "en", "--text", body, "--suggestion-only")
+                self.assertIn("Recommendation  REJECT", card)
+                self.assertEqual(proposal_review.decision_summary({"text": body})["recommendation"], "reject")
+                for row in json.loads(self.cli("--pending", "--json"))["items"]:
+                    self.assertEqual(row["recommendation"], "reject")
+
     def test_a_changed_skill_warns_before_the_vote_without_rewriting_the_original(self):
         self.cli("--propose", "--kind", "improve", "--skill", "count", "--language", "pt-BR",
                  "--title", "Conferir códigos", "--text", "Contar cada inscrição uma única vez.",

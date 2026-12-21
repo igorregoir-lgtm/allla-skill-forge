@@ -167,3 +167,65 @@ class OutcomeReview(KitEnvCase):
         self.stop()
         self.assertEqual(self.row()["status"], "proposed")
         self.assertEqual(len(self.pending()), 1)
+
+    def test_scoped_uniqueness_does_not_prove_overcounting(self):
+        for statement in ("Reference is unique per batch.", "Reference is unique within each shipment.",
+                          "Reference é a chave única por lote.", "Reference é única em cada arquivo.",
+                          "Within each batch, reference is unique.", "Em cada lote, reference é única."):
+            with self.subTest(statement=statement):
+                self.rules.write_text(statement, encoding="utf-8")
+                self.run_tool()
+                self.stop()
+                self.assertFalse(self.pending())
+
+    def test_opening_the_skill_again_preserves_latest_script_evidence(self):
+        self.run_tool()
+        self.cli("--hermes-tool", body=dict(self.turn, skill="dispatch", via="invoke"))
+        self.stop()
+        self.assertEqual(self.row()["status"], "proposed")
+
+    def test_a_new_script_result_replaces_earlier_evidence(self):
+        self.run_tool()
+        self.run_tool(output="References: privateA, privateB\nCount: 2")
+        self.review()
+        self.stop()
+        self.assertEqual(self.row()["status"], "no_change")
+        self.assertFalse(self.pending())
+
+    def test_late_prepared_edit_gets_its_own_vote_and_warns_on_earlier_idea(self):
+        self.run_tool()
+        self.stop()
+        row = self.row()
+        old = row["proposal"]
+        original = self.pending()[0].read_bytes()
+        plan = self.home / "fix.json"
+        plan.write_text(json.dumps({"files": {"scripts/daily.py": "print('unique references')\n"}}),
+                        encoding="utf-8")
+        self.cli("--propose", "--task", row["task"], "--skill", "dispatch",
+                 "--title", "Group references", "--text", "Count each reference once.",
+                 "--tested", "Repeated reference counted once on a copy.", "--change-from", str(plan))
+        prepared = self.row()["proposal"]
+        self.assertNotEqual(prepared, old)
+        self.assertEqual((self.data / "state/proposals" / (old + ".json")).read_bytes(), original)
+        card = json.loads(self.cli("--show", old, "--json"))
+        self.assertEqual(card["status"], "pending")
+        self.assertEqual(card["decision_summary"]["recommendation"], "reject")
+        self.assertIn(prepared, card["decision_summary"]["reason"])
+        self.cli("--verify-chain")
+
+    def test_linking_an_existing_prepared_edit_also_identifies_the_overlap(self):
+        self.run_tool()
+        self.stop()
+        row = self.row()
+        plan = self.home / "updated.json"
+        plan.write_text(json.dumps({"files": {"scripts/daily.py": "print('updated')\n"}}), encoding="utf-8")
+        self.cli("--propose", "--skill", "dispatch", "--title", "Check unique references",
+                 "--text", "Group distinct identifiers.", "--change-from", str(plan),
+                 "--tested", "Counted two distinct references in a copy.")
+        edit = next(p.stem for p in self.pending() if p.stem != row["proposal"])
+        self.cli("--reviewed", "--task", row["task"], "--skill", "dispatch", "--proposal", edit,
+                 "--reason", "The proposed edit addresses the duplicate count.")
+        card = json.loads(self.cli("--show", row["proposal"], "--json"))
+        self.assertIn(edit, card["decision_summary"]["reason"])
+        self.assertEqual(card["status"], "pending")
+        self.cli("--verify-chain")

@@ -273,7 +273,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 |---|---|---|---|---|
 | 4 skills centrais | Automático (plugin) | Automático (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin ou `AGENTS.md` | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
-| Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
+| Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md`. Hook opcional no Grok Build |
 | Registro de uso | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Hook opcional | Integração opcional no Grok Build e no Hermes. Declaração no Codex |
 | Detecção de correções por hook | Sim | Sim | Não | Opcional no Grok Build |
 | Avaliação das skills durante a tarefa | Regras e segunda conferência | Regras e segunda conferência | Regras e lembrete opcional | Regras para todos. Segunda conferência opcional no Grok Build e no Hermes |
@@ -290,13 +290,13 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 **Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
 
-**O parecer vem primeiro, inclusive nas propostas antigas.** A janela e o terminal explicam em palavras simples o que muda, por que isso ajuda no seu trabalho e por que a recomendação é **aprovar** ou **rejeitar**. Se faltarem informações, o parecer aponta a dúvida. O histórico e as decisões anteriores ficam preservados. Em outras ferramentas, use `decision_summary` de `--show SLUG --json` para exibir o parecer e `recommendation` de `--pending --json` para consultar a recomendação.
+**A recomendação aparece na hora de decidir, inclusive nas propostas antigas.** Na janela, ela fica acima dos detalhes. No terminal, aparece junto à pergunta de decisão. O parecer explica em palavras simples o que muda, como isso ajuda no seu trabalho e por que a recomendação é **aprovar** ou **rejeitar**. Se faltarem informações, o parecer aponta a dúvida. O histórico e as decisões anteriores ficam preservados. Em outras ferramentas, use `decision_summary` de `--show SLUG --json` para exibir o parecer e `recommendation` de `--pending --json` para consultar a recomendação.
 
 ## O que acontece quando você aprova
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. A recomendação é apenas um conselho. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
-**2. Aprove uma vez.** Abra a janela de revisão com o identificador completo da proposta. Informe seu nome e o motivo e escolha **Aprovar e aplicar**. A fila local continua trabalhando mesmo depois que a janela fecha. Você pode consultar o comprovante quando quiser.
+**2. Aprove uma vez.** Abra a janela com o identificador completo da proposta. Informe seu nome e o motivo. Para uma edição preparada, escolha **Aprovar e aplicar**. A fila local continua funcionando mesmo depois que a janela fecha. Para uma ideia que ainda precisa de uma edição, como uma sugestão da segunda conferência, a opção é **Aprovar**. Nesse caso, o agente ativo precisa preparar, testar e aplicar a mudança.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"

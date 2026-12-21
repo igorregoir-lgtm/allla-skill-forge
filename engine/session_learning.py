@@ -291,7 +291,8 @@ def _proposals_dir(create: bool = False) -> Path:
 def _read_stdin_json() -> Dict[str, Any]:
     if sys.stdin.isatty():
         return {}
-    raw = sys.stdin.read().strip()
+    # Host JSON arrives as UTF-8, even when a Windows console uses a legacy code page.
+    raw = getattr(sys.stdin, "buffer", sys.stdin).read().strip()
     if not raw:
         return {}
     try:
@@ -301,10 +302,12 @@ def _read_stdin_json() -> Dict[str, Any]:
         return {}
 
 
-def _recent_skill_for_session(session_id: str) -> Optional[str]:
+def _recent_skill_for_session(session_id: str, harness: str = "") -> Optional[str]:
     if not session_id:
         return None
     for rec in reversed(_read_jsonl_tail("skills-used.jsonl")):
+        if harness and rec.get("harness") not in (None, "", harness):
+            continue
         if rec.get("session") == session_id and rec.get("skill"):
             return str(rec["skill"])
     return None
@@ -1839,7 +1842,8 @@ def _attach_review(args: argparse.Namespace, proposal: dict) -> None:
     # A broken review journal must not stop a suggestion or invite a duplicate retry.
     try:
         reason = args.reason if task_reviews.safe_reason(args.reason) else "See the linked proposal for the verified finding."
-        entry = task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso(),
+                                    plan=proposal.get("change"))
         store, lang = _test_target(args.skill, language=args.language)
         notice = _test_notice(_suggest_test_locked(entry, store, lang))
         if notice:
@@ -1880,7 +1884,8 @@ def _record_review(args: argparse.Namespace) -> dict:
                     or proposal.get("skill") != args.skill or proposal["status"] != "pending"
                     or _ledger_refusal(proposal, states)):
                 raise ValueError("Use the full ID of a matching, intact, pending proposal.")
-        entry = task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso(),
+                                    plan=proposal.get("change") if args.proposal else None)
         store, lang = _test_target(args.skill, language=args.language)
         if not args.proposal and store:
             row = task_reviews._rows().get((args.task,args.skill))
@@ -2102,10 +2107,12 @@ def cmd_evidence(args: argparse.Namespace) -> int:
     return 0
 
 
-def _already_recorded_prompt(session_id: str, prompt_hash: str) -> bool:
+def _already_recorded_prompt(session_id: str, prompt_hash: str, harness: str = "") -> bool:
     if not session_id:
         return False
     for rec in reversed(_read_jsonl_tail("prompts.jsonl")[-50:]):
+        if harness and rec.get("harness") not in (None, "", harness):
+            continue
         if rec.get("session") == session_id and rec.get("prompt_sha") == prompt_hash:
             return True
     return False
@@ -2158,7 +2165,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
     if not prompt_text:
         return notices
     prompt_sha = hashlib.sha256(prompt_text.encode("utf-8", "replace")).hexdigest()[:16]
-    if _already_recorded_prompt(session_id, prompt_sha):
+    if _already_recorded_prompt(session_id, prompt_sha, harness):
         # A later task can have exactly the same wording. Deduplicate telemetry,
         # not the first review notice of a new Antigravity turn.
         return ["[skill-forge] " + TASK_REVIEW] if first_invocation else notices
@@ -2170,7 +2177,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
         "prompt_sha": prompt_sha,
     })
     keep_text = _log_prompt_text()
-    last_skill = _recent_skill_for_session(session_id)
+    last_skill = _recent_skill_for_session(session_id, harness)
     if last_skill and CORRECTION_RE.search(own_words):
         correction: Dict[str, Any] = {
             "ts": _now_iso(),
@@ -2189,7 +2196,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
                 f"[skill-forge] Correction detected after using skill `{last_skill}`. "
                 f"Check now whether the skill caused the problem. {TASK_REVIEW}"
             )
-    # Antigravity can inject context before inference. Its PostToolUse only records reads.
+    # Antigravity can inject context before inference. PostToolUse records the operation.
     # Host-only input and repeated invocations already returned above.
     if first_invocation and not notices:
         notices.append("[skill-forge] " + TASK_REVIEW)
@@ -2270,9 +2277,11 @@ def cmd_agy_tool() -> int:
         _record_tools("antigravity",session_id,task,events)
     elif (m and SAFE_SKILL_NAME_RE.fullmatch(m.group(1)) and not payload.get("error")
           and payload.get("success") is not False and not payload.get("is_error")
-          and tc.get("name","") in ("","view_file","read_file")):
+          and not any(k in payload for k in ("result", "toolResult", "toolResponse", "tool_response"))
+          and tc.get("name", "") in ("", "view_file", "read_file")):
+        # Preserve legacy telemetry for outside reads, never credit them to an installed namesake.
         task = review_hooks.current("antigravity", session_id)
-        _note_use(task, m.group(1), session_id, "antigravity", "read", observed=raw_path)
+        _note_use(task, m.group(1), session_id, "antigravity", "read", observed=raw_path, execution={})
     print("{}")
     return 0
 

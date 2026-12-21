@@ -7,6 +7,7 @@ Callers serialize changes with the state lock, including use/review ordering.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -79,10 +80,12 @@ def _rows(*, store: str = "") -> dict:
             if (
                 previous
                 and event["via"] != "declared"
-                and previous.get("_store") == event.get("store", "")
+                and (previous.get("_store") == event.get("store", "")
+                     or (event["via"] == "read" and not event.get("store")))
                 and previous["session"] == event["session"]
                 and previous["harness"] == event["harness"]
-                and (previous["status"] == "proposed" or event["via"] == "read")
+                and (previous["status"] == "proposed" or event["via"] == "read"
+                     or (previous["_observation"] and "observation" not in event))
                 and event.get("observed_by_hook")
             ):
                 # An incidental reread must not erase the script result or sever a linked proposal.
@@ -155,7 +158,7 @@ def safe_reason(reason: str) -> bool:
 
 
 def assess(
-    task: str, skill: str, session: str, reason: str, proposal: str, ts: str
+    task: str, skill: str, session: str, reason: str, proposal: str, ts: str, *, plan: dict | None = None
 ) -> dict:
     check_names(task, skill)
     reason = " ".join(reason.split())
@@ -179,8 +182,26 @@ def assess(
         "reason": reason,
         "proposal": proposal,
     }
+    # A host can emit Stop while an independent reviewer is still preparing an edit.
+    # Link overlapping work for display. Never change what an existing ID would authorize.
+    if (plan and plan.get("tested") and row.get("reviewer") == "local" and row.get("proposal")
+            and row["_store"] and plan.get("store") == row["_store"]):
+        script_id = row["_observation"].get("script_id")
+        if any(hashlib.sha256(rel.encode()).hexdigest() == script_id for rel in plan["files"]):
+            entry["related_idea"] = row["proposal"]
     ledger.append(_checked_journal(), entry)
     return entry
+
+
+def related_edit(slug: str) -> str:
+    """Report the later edit without using the journal to grant or transfer a vote."""
+    if not slug or not journal().exists():
+        return ""
+    try:
+        return next((event["proposal"] for event in reversed(ledger.read_bodies(_checked_journal()))
+                     if event.get("related_idea") == slug), "")
+    except (ledger.LedgerError, OSError, ValueError, KeyError):
+        return ""
 
 
 def record_check(row: dict, ts: str, reason: str, proposal: str = "") -> dict:
