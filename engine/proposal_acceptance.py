@@ -10,6 +10,7 @@ import hashlib
 import re
 from pathlib import Path
 
+import approval_continuity
 import functional_cases
 import functional_tests
 import kit_io
@@ -127,7 +128,7 @@ def validate_rule(plan, name, kind):
         raise ValueError("append one routing rule for the expected skill without replacing existing rules")
 
 
-def _routes(case, files, name, stage, result):
+def _routes(case, files, name, stage, result, *, earlier=False):
     store = paths.store_dir()
     rules = (routing_rules.parse(files["routing.json"]) if "routing.json" in files
              else skill_match.installed_rules(store))
@@ -152,7 +153,8 @@ def _routes(case, files, name, stage, result):
             raise ValueError("routing control failed")
         if actual != target:
             passed = False
-        if verify_rule and not control and (source != "approved-rule" or routing_rules.pick(prompt, rules[-1:]) != target):
+        if verify_rule and not control and (source != "approved-rule" or
+                                            (not earlier and routing_rules.pick(prompt, rules[-1:]) != target)):
             passed = False
     return passed
 
@@ -180,8 +182,8 @@ def _matches(case, files, name, plan):
     if kind == "steps":
         return _ordered_steps(raw, case)
     if kind == "content":
-        if plan["mode"] == "append":
-            return plan["files"]["SKILL.md"].replace("\r\n", "\n") in raw.decode().replace("\r\n", "\n")
+        if plan["mode"] == "append" or approval_continuity.scoped(plan):
+            return approval_continuity.retained(plan, raw)
         return all(files[k] == v.encode() for k, v in plan["files"].items())
     if kind != "isolated-python":
         raise ValueError("unknown acceptance case")
@@ -189,6 +191,25 @@ def _matches(case, files, name, plan):
     if rc not in (0, 1):
         raise ValueError("acceptance test could not run")
     return rc == 0
+
+
+def preserved(case, plan, contents, folder, stage, snapshot):
+    """Recheck a prior acceptance, including its controls, without claiming a new effect."""
+    kind = case.get("kind")
+    if kind in (None, "content"):
+        return True  # The caller checks the exact reviewed fragment.
+    files = dict(contents)
+    target = "routing.json" if kind == "routing" and "routing.json" in plan["files"] else case.get("target")
+    if target and target not in files:
+        files[target] = snapshot(folder, target)
+        if files[target] is None:
+            return False
+    if kind == "routing":
+        return _routes(case, files, folder.name, stage, {}, earlier=True)
+    if kind == "isolated-python":
+        functional_cases.prove(case, files["SKILL.md"], files.get(target), functional_tests._read)
+        return True
+    return _matches(case, files, folder.name, plan)
 
 
 def start(plan, before, candidate, attempt, name):

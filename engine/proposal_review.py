@@ -260,7 +260,14 @@ def application_summary(proposal: dict, pt: bool) -> str:
         if proposal.get("change", {}).get("mode") == "functional-test":
             status = "Teste cadastrado. A skill continua intacta." if pt else "Test registered. The skill is unchanged."
         else:
-            status = "Alteração aplicada." if pt else "Update applied."
+            links = ", ".join(app.get("integrated_with", []))
+            if app.get("resolution") == "already_satisfied":
+                status = (f"A proposta já foi atendida por {links}. A skill ficou intacta." if pt else
+                          f"Already satisfied by {links}. The skill is unchanged.")
+            elif app.get("resolution") == "consolidated":
+                status = (f"Alteração consolidada com {links}." if pt else f"Update consolidated with {links}.")
+            else:
+                status = "Alteração aplicada." if pt else "Update applied."
             if any(a.get("retry_number") for a in app.get("attempts", [])):
                 status += (" O kit retomou a aplicação com a aprovação original." if pt else
                            " The kit resumed using the original approval.")
@@ -448,6 +455,8 @@ def details(proposal: dict, summary: dict) -> str:
         plan = proposal["change"]
         mode = (("Acrescentar" if pt else "Append") if plan["mode"] == "append" else
                 ("Gravar conteúdo completo" if pt else "Write full contents"))
+        if plan.get("continuity", {}).get("lines"):
+            mode = ("Integrar edições independentes no texto" if pt else "Integrate independent body edits")
         for path, text in sorted(plan["files"].items()):
             rows.append((mode + " · " + proposal["skill"] + "/" + path, text))
         if plan.get("case"):
@@ -467,7 +476,7 @@ def details(proposal: dict, summary: dict) -> str:
             rows.append(("Comprovante" if pt else "Receipt", application_summary(proposal, pt)))
             for test in report.get("functional", {}).get("tests", []):
                 rows.append((test["name"], test["status"] + (" · " + test["reason"] if test.get("reason") else "")))
-        if proposal.get("applied"):
+        if proposal.get("applied") and report.get("files"):
             rows.append(("Aplicada" if pt else "Applied", ", ".join(report["files"])))
         elif report.get("state") in ("queued", "running"):
             state = report["state"]

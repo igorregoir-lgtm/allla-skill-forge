@@ -64,7 +64,7 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 ### Outras formas de acompanhar as melhorias aprovadas
 
-**Aprove dois acréscimos à mesma skill, mesmo em dias diferentes.** Imagine que uma proposta acrescente uma verificação de pedidos repetidos e outra, de cancelamentos. As duas partiram da mesma versão. O Skill-Forge pode incluir o segundo parágrafo sem perder o primeiro quando o histórico confirma que só houve acréscimos aprovados nesse intervalo. Se alguém editou o arquivo por fora ou o substituiu, o kit pausa a atualização para revisão.
+**Aprove uma vez cada melhoria da mesma skill.** Uma proposta altera a conferência de pedidos repetidos e outra ajusta os cancelamentos. O Skill-Forge pode combinar acréscimos e alterações compatíveis em trechos distintos quando consegue comprovar as mudanças intermediárias. Ele volta a conferir as instruções anteriores. Se outra aprovação já atendeu exatamente ao pedido, o comprovante registra o resultado e o arquivo fica intacto. Em caso de conflito, o motor pausa a instalação e preserva sua decisão. [Veja os critérios e limites](docs/automatic-application.md#combining-approvals-for-one-skill).
 
 **Descubra por que um teste reprovou a mudança.** Se um teste cadastrado falhar, o Skill-Forge pode guardar no seu computador uma cópia da alteração proposta e a mensagem do teste. Você pode [consultar a falha](docs/automatic-application.md#local-evidence-of-a-rejection) sem repetir a aplicação. A mensagem fica fora do comprovante comum e do painel da equipe.
 
