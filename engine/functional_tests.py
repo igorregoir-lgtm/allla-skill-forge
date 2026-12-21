@@ -170,10 +170,24 @@ def register(skill: str, script: str, name: str = "default", timeout: int = 30) 
     return dict(entry, name=name)
 
 
+def generated_entry(case: dict) -> dict:
+    return {"case": case, "sha256": functional_cases.fingerprint(case), "timeout": 30}
+
+
 def install_generated(folder: Path, case: dict) -> dict:
-    entry = {"case": case, "sha256": functional_cases.fingerprint(case), "timeout": 30}
+    entry = generated_entry(case)
     _edit(folder.parent, folder.name, "generated", entry, create=True)
     return entry
+
+
+def has_generated(folder: Path, case: dict) -> bool:
+    """Whether the registry already holds exactly this generated test, and no other test, for the
+    skill: what an approval leaves when it stops after registering and before its record. A
+    registry that cannot be read as tests holds nothing that can be recognised."""
+    try:
+        return _configured(folder.parent, folder.name) == [dict(generated_entry(case), name="generated")]
+    except ValueError:
+        return False
 
 
 def undo_generated(folder: Path, entry: dict) -> None:

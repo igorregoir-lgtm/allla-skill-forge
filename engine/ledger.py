@@ -8,7 +8,8 @@ middle of the file, the anchor is what notices a tail that was cut off.
 
 An append writes its line and then its anchor. One that stops between the two leaves the anchor
 exactly one sound record behind, the only disagreement that is not damage: reanchor() and the next
-append() close it. Any other one is reported by verify() and never covered.
+append() close it, and ends_with() tells the caller of an append that raised whether its line is
+there. Any other disagreement is reported by verify() and never covered.
 
 Declared level: tamper-evident against accidents, truncation and careless edits. Whoever controls the
 directory can rewrite the ledger and its anchor together; this module does not resist that.
@@ -232,6 +233,18 @@ def has_unanchored_tail(ledger: Path) -> bool:
     try:
         return _tail_state(ledger)[2]
     except (OSError, LedgerError):
+        return False
+
+
+def ends_with(ledger: Path, body: Dict[str, Any]) -> bool:
+    """Whether the last record of a sound tail holds exactly this body. What a caller asks after an
+    append that raised: an append stops before its line or between its line and its anchor, and
+    only in the second case is the record there. Reads only."""
+    try:
+        _tail_state(ledger)  # raises unless the tail is anchored or one sound record past its anchor
+        last = _last_line(ledger) if ledger.exists() else None
+        return last is not None and canon(loads(last)["body"]) == canon(body)
+    except (OSError, LedgerError, ValueError, TypeError, KeyError):
         return False
 
 

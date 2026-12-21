@@ -592,20 +592,47 @@ def _staged_step_is_recorded(staged: Path, slug: str, states: Dict[str, Dict[str
         return False
 
 
+def _finishes_application(staged: Path, target: Path) -> str:
+    """The command that finishes the application a staged receipt describes, or nothing when the
+    staged file is no such receipt. One the ledger never recorded was staged after the effect was
+    in place and checked, by a process that then died: a job of the worker goes back to the
+    worker, any other one is finished by --retry, and both find the effect in place. The worker
+    never replays an automatic retry that stopped half-way: it records the stop, and only then
+    does --retry take the application."""
+    try:
+        obj = ledger.loads(staged.read_text(encoding="utf-8"))
+        if not (isinstance(obj, dict) and obj.get("applied") is True and "application" in obj):
+            return ""
+        current = ledger.loads(target.read_text(encoding="utf-8"))
+        progress = current.get("application") if isinstance(current, dict) else None
+        retry = "--retry %s" % target.stem
+        if isinstance(progress, dict) and progress.get("state") in ("queued", "running"):
+            return "--resume and then " + retry if "retry" in progress else "--resume"
+        return retry
+    except (OSError, ValueError, RecursionError):
+        return ""
+
+
 def _settle_interrupted() -> None:
-    """Runs with the exclusive state lock held. A command that stopped half-way leaves one of two
-    things, and each is finished or discarded here:
+    """Runs with the exclusive state lock held. A command that stopped half-way leaves one of
+    three things, and each is finished or discarded here:
 
     - a ledger line without its anchor: the anchor is brought up to it (ledger.reanchor);
-    - a staged proposal file (see _commit): it takes its final name when the ledger holds exactly
-      the step it describes, and is deleted when it does not, because then the step never
-      happened. The ledger decides. A staged file is never a way around it.
+    - a line of the review journal without its anchor: the same (task_reviews.finish_interrupted);
+    - a staged proposal file (see _commit and _record_attempt): it takes its final name when the
+      ledger holds exactly the step it describes, and is deleted when it does not, because then
+      the step never happened. The ledger decides. A staged file is never a way around it, and
+      that holds for the receipt of an application too: one the ledger never recorded is dropped,
+      and the person is told that the effect may be in place.
 
     A damaged ledger settles nothing: the files stay as they are, for a person to look at."""
     try:
         if ledger.reanchor(paths.ledger_path()):
             print("[skill-forge] finished an interrupted write: the ledger anchor now holds its last record",
                   file=sys.stderr)
+        if task_reviews.finish_interrupted():
+            print("[skill-forge] finished an interrupted write: the review journal's anchor now holds its "
+                  "last record", file=sys.stderr)
         pdir = _proposals_dir()
         staged = sorted(pdir.glob(STAGED_PREFIX + "*.json")) if pdir.is_dir() else []
         if not staged:
@@ -619,9 +646,15 @@ def _settle_interrupted() -> None:
                 os.replace(path, target)
                 print("[skill-forge] finished an interrupted write: proposal %s" % target.stem, file=sys.stderr)
             else:
+                finish = _finishes_application(path, target)
                 path.unlink()
-                print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
-                      file=sys.stderr)
+                if finish:
+                    print("[skill-forge] the application of proposal %s was interrupted before its record: its "
+                          "effect may already be in place. Run %s to finish it." % (target.stem, finish),
+                          file=sys.stderr)
+                else:
+                    print("[skill-forge] discarded a step the ledger never recorded: proposal %s" % target.stem,
+                          file=sys.stderr)
     except OSError as exc:
         print("[skill-forge] an interrupted write could not be settled (%s)" % exc.__class__.__name__,
               file=sys.stderr)
@@ -634,7 +667,8 @@ def _settle_if_torn() -> None:
     pdir = _proposals_dir()
     try:
         if ((pdir.is_dir() and any(pdir.glob(STAGED_PREFIX + "*.json")))
-                or ledger.has_unanchored_tail(paths.ledger_path())):
+                or ledger.has_unanchored_tail(paths.ledger_path())
+                or task_reviews.interrupted()):
             with _queue_lock():
                 pass
     except OSError:
@@ -961,7 +995,14 @@ def _retryable_test(prop, attempt, selection):
             and bool(failures) and all(t.get("reason") == "timeout" or t.get("exit_code") == 75 for t in failures))
 
 
-def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool]) -> dict:
+def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool], *,
+                    recorded: Optional[Callable[[], None]] = None) -> dict:
+    """One step of an application: started, applied or failed. Staged, recorded and named like any
+    step (see _commit), and its ledger line is the point of no return for the effect too, the edit
+    to the skill or the registered test. `recorded` is called as soon as the line is there, so the
+    caller stops undoing. A line that is there stays a success whatever failed after it, its anchor
+    or the new name of the file: the next command finishes both. A line that never got there takes
+    its staged file with it, and the failure goes on to undo the effect."""
     event = "application_started" if success is None else "applied" if success else "application_failed"
     updated = dict(prop, application=report)
     if success:
@@ -973,29 +1014,25 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
         body["error"] = report["error"]
     elif success:
         body.update(report)
-    if not success:
-        # No installed edit to undo. The normal staged commit recovers an interrupted queue write.
-        try:
-            _commit(fpath, updated, body)
-        except OSError:
-            if "retry" not in report:
-                raise
-            # A Windows reader can briefly block the last rename after the ledger committed.
-            # Reconcile under the same lock before deciding whether a worker must be woken.
-            _settle_interrupted()
-            states, _, problems = _ledger_view(start=False)
-            if (problems or _ledger_refusal(updated, states)
-                    or _find_single_proposal(prop["slug"]) != dict(updated, _file=str(fpath))):
-                raise
-        return updated
-    # The queue lock hides the intermediate projection. A failed write can still undo the edit.
-    _atomic_write_json(fpath, updated)
+    staged = _staged_path(fpath)
+    _atomic_write_json(staged, updated)
     try:
         ledger.append(paths.ledger_path(), body)
-        return updated
-    except (OSError, ledger.LedgerError):
-        _atomic_write_json(fpath, prop)
-        raise
+    except BaseException as exc:
+        if not ledger.ends_with(paths.ledger_path(), body):
+            with contextlib.suppress(OSError):
+                staged.unlink()
+            raise
+        if recorded:
+            recorded()
+        if not isinstance(exc, (OSError, ledger.LedgerError)):
+            raise  # an interruption goes on; it no longer undoes anything
+    else:
+        if recorded:
+            recorded()
+    with contextlib.suppress(OSError):
+        os.replace(staged, fpath)
+    return updated
 
 
 def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None, wakeups=None) -> int:
@@ -1010,7 +1047,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
         if problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states):
             raise ledger.LedgerError("proposal changed during application")
 
-    def record(report, success, failure=None):
+    def record(report, success, failure=None, recorded=None):
         # Nothing is committed until the original, still active acceptance is verified.
         with (_queue_lock() if background else contextlib.nullcontext()):
             check_decision()
@@ -1029,7 +1066,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
                 report["unverified_link"] = failure.label
                 if failure.conflict:
                     report["link_conflict"] = True
-            return _record_attempt(fpath, prop, _now_iso(), report, success)
+            return _record_attempt(fpath, prop, _now_iso(), report, success, recorded=recorded)
 
     before_author = None
     if author:
@@ -1062,6 +1099,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
     with (_queue_lock() if background else contextlib.nullcontext()):
         states, applied, _ = _ledger_view(start=False)
         lineage = _approved_lineage(prop, states, applied)
+        answered = _answered_files(prop, states, applied)
     progress = prop.get("application", {})
     retry = progress.get("retry")
     attempts = list(progress["attempts"]) if retry else []
@@ -1072,15 +1110,16 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
             attempt["retry_number"] = retry["number"]
         attempts.append(attempt)
         rejection = {}
+        in_ledger = []  # filled once the ledger holds this attempt's `applied` line
         try:
             if number > 1:
                 with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
                                   selection=selection, before_author=before_author, rejection=rejection,
-                                  lineage=lineage) as report:
+                                  lineage=lineage, durable=lambda: bool(in_ledger), answered=answered) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
-                record(dict(report, attempts=attempts), True)
+                record(dict(report, attempts=attempts), True, recorded=lambda: in_ledger.append(True))
             # Outside the application: a stumble here can no longer undo the installed edit.
             _prune_failure_evidence()
             return 0
@@ -1211,6 +1250,17 @@ def _approved_lineage(prop, states, applied):
                 and earlier["base"]["SKILL.md"] in reached):
             reached.add(receipt.get("files", {}).get("SKILL.md"))
     return frozenset(reached)
+
+
+def _answered_files(prop, states, applied):
+    """The files the ledger says each other application put in this skill. What one of them accounts
+    for was not left by an interrupted application of this proposal. The event does not name its
+    store, so the same files approved for this skill in another store count too: that is a refusal,
+    never a false record."""
+    others = {slug for slug in applied if states[slug]["skill"] == prop["skill"]}
+    bodies = ledger.read_bodies(paths.ledger_path()) if others else []
+    return [set(body.get("files", {}).items()) for body in bodies
+            if body.get("event") == "applied" and body["slug"] in others]
 
 
 def cmd_resume(*, only=None):
@@ -1854,6 +1904,7 @@ def _attach_review(args: argparse.Namespace, proposal: dict) -> None:
 
 
 def _review_report(args: argparse.Namespace) -> dict:
+    _settle_if_torn()
     if not (paths.state_dir() / ".lock").exists():
         return task_reviews.report(args.session, args.task, args.skill)
     with _state_lock(read_only=True):
@@ -1904,7 +1955,7 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         elif args.use:
             if args.task:
                 task = args.task
-                with _state_lock():
+                with _queue_lock():
                     session, harness = task_reviews.task_context(task, args.session)
             else:
                 task = uuid.uuid4().hex
