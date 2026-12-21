@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.12.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
-  Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.13.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
 <p align="center">
@@ -25,6 +25,8 @@
 **Seu agente procura maneiras de melhorar o próprio trabalho, mesmo quando tudo dá certo.**
 
 [Ative a avaliação automática](#instalação-rápida) do **allla Skill-Forge** uma vez no projeto. A partir daí, o agente revisa por conta própria as *skills* que usa em cada tarefa. São as instruções que orientam o trabalho dele. Quando encontra uma forma de melhorar o resultado, **ele propõe a mudança sem que você precise pedir**.
+
+**A resposta veio certa. A skill também acertou?** Às vezes o agente precisa refazer uma conta para entregar o resultado correto. Com a [integração ativa](docs/review-coverage.md), o Skill-Forge também confere o que aconteceu no caminho. Você pode receber uma sugestão mesmo sem apontar um erro, pedir uma avaliação ou usar `/skill-end`.
 
 Imagine que todos os testes da sua loja virtual passaram. Ao revisar a skill que usou, o agente percebe que uma situação ficou de fora. E se a conexão cair e a loja receber o mesmo pedido duas vezes?
 
@@ -46,7 +48,15 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Se você rejeitar a proposta, a skill fica como estava.
 
-### O que mudou no Skill-Forge 2.12.0?
+### O que mudou no Skill-Forge 2.13.0?
+
+**O agente acertou a resposta depois de refazer a conta?** Imagine que uma skill conte cinco inscrições. O agente percebe que duas se repetem e informa que há três pessoas inscritas. Com a [integração ativa](docs/review-coverage.md), o Skill-Forge pode identificar a diferença e propor que a skill conte cada pessoa uma única vez, mesmo que o agente já tenha registrado que estava tudo certo.
+
+**Veja a recomendação antes de decidir.** A [janela de aprovação](docs/proposal-review.md) explica o que muda, como isso ajuda no seu trabalho e por que recomenda aprovar ou rejeitar a proposta. Você decide.
+
+**Retome uma atualização interrompida.** Se a melhoria aprovada já estiver instalada e faltar o comprovante, os comandos `--resume` e `--retry` permitem repetir as verificações e concluir o registro sem aplicar a mudança duas vezes.
+
+### Quando um serviço fica temporariamente indisponível
 
 **Uma aprovação basta, mesmo se um serviço sair do ar.** Imagine que você aprove uma melhoria e um serviço usado pelo teste pare de responder. Se o teste exceder o tempo limite ou sinalizar uma falha temporária, o Skill-Forge restaura a versão anterior e [volta a tentar em segundo plano](docs/automatic-application.md#automatic-retries). Pode fechar a conversa. Quando o teste passar, o kit conclui a atualização com a sua aprovação original.
 
@@ -114,9 +124,11 @@ Se preferir, execute o comando abaixo na pasta do kit instalado. Se usou o marke
 ./install.sh --rules-only "/path/to/project/CLAUDE.md"
 ```
 
-### Opção C — Instalação Universal Multiagente (Codex, Cursor, Grok CLI, Hermes ou Ambiente Misto)
+### Opção C — Instalação Universal Multiagente (Codex, Cursor, Grok Build, Hermes ou Ambiente Misto)
 
 **Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. A opção `--project-rules` faz essa inclusão por você.
+
+**Para a segunda avaliação automática**, siga o [guia de integração](docs/review-coverage.md). No Grok Build, acrescente os eventos de [hooks.json](integrations/grok/hooks.json) ao arquivo `~/.claude/settings.json`, preservando as outras configurações e evitando duplicatas. No Windows, use o Git Bash com Python no PATH. No Hermes, ative o [plugin](integrations/hermes/skill-forge) no perfil que você usa. O Cursor tem uma integração própria para registrar o uso.
 
 **O agente indicou a skill errada?** Ele pode propor uma [regra de roteamento](docs/automatic-application.md#change-a-routing-rule) com exemplos do que deve mudar e do que precisa continuar igual. Depois da aprovação, o kit repete os pedidos e confere qual skill ficou em primeiro lugar.
 
@@ -141,7 +153,7 @@ Nas três opções, use `--rules-only` para configurar outro projeto sem mexer n
 
 **Já usa o kit?** Repita o comando `--rules-only` para atualizar as regras que o instalador incluiu. Se você colou uma versão antiga ou editou o trecho, compare-o com [as regras atuais](rules/AGENTS.md) e preserve suas adaptações. Em um projeto com vários agentes, inclua as regras uma vez em cada arquivo de instruções que eles usam.
 
-**Quem faz a avaliação é o agente.** Ele precisa carregar as regras e ter permissão para executar o motor e salvar propostas. Os hooks dos plugins enviam lembretes e registram o uso. Se a gravação falhar, as regras orientam o agente a apresentar a sugestão na conversa e avisar que ela não foi salva. Uma tarefa sem melhoria útil pode terminar sem proposta.
+**O agente precisa carregar as regras e ter permissão para salvar propostas.** Se a gravação falhar, as regras orientam o agente a apresentar a ideia na conversa e avisar que ela ficou sem registro. Com apenas as regras, o registro depende do agente. As integrações permitem que o motor acompanhe o uso diretamente.
 
 Na pasta do kit, consulte as propostas salvas com `python3 engine/session_learning.py --pending`. Use a mesma pasta de dados do agente.
 
@@ -184,9 +196,16 @@ Na pasta do kit, execute `python3 engine/session_learning.py --reviews --languag
 
 O relatório semanal destaca as skills com avaliações em aberto. Para ver só uma tarefa, acrescente `--task ID` à consulta. A contagem inclui os usos observados ou declarados pelo agente. Uma avaliação registrada permite conferir a conclusão do agente e discordar dela.
 
-**No Cursor e no Hermes**, use as [integrações opcionais](docs/review-coverage.md) para registrar o uso diretamente no aplicativo. Assim, se o agente pular a avaliação, você verá a lacuna. Com apenas as regras, o registro do uso depende do próprio agente.
+**Como funciona a segunda avaliação no Grok Build, no Hermes, no Claude Code e no Antigravity?** Com as [integrações ativas](docs/review-coverage.md), o motor acompanha a tarefa em quatro etapas.
 
-No [teste com um relatório de inscrições](docs/automatic-review.md), Antigravity, Claude Code, Codex e Grok CLI sugeriram melhorias por conta própria. O Cursor registrou uma proposta para uma skill e justificou manter outra na mesma tarefa. O Hermes registrou avaliações sem sugestão em conversas interativas, mas deixou passar uma instrução desatualizada.
+1. Registra qual skill o agente abriu ou executou, inclusive quando chamou o programa da skill diretamente.
+2. Se o agente concluiu cedo demais que estava tudo certo, reabre a avaliação quando o programa roda.
+3. Procura sinais de que o agente precisou corrigir ou completar a resposta, como um total diferente do que o programa calculou.
+4. Se faltar uma avaliação ou houver uma contradição, faz uma segunda conferência com os dados disponíveis. Quando consegue demonstrar a divergência, registra a sugestão para você decidir.
+
+**Por exemplo**, cinco fichas podem representar só três inscrições. Se o regulamento exige um código único e o programa conta as cinco fichas, o motor pode sugerir que cada código conte uma vez. Também pode detectar campos obrigatórios ausentes de um resultado em JSON. O agente pode propor outras melhorias livremente.
+
+A conferência local precisa receber os eventos de uso e de conclusão. Se faltar prova, a avaliação fica em aberto. Uma ideia salva pelo motor ainda precisa virar uma mudança testada. Veja [como conferir esses resultados](docs/automatic-review.md).
 
 Para remover somente as regras que o instalador incluiu, use o mesmo caminho da instalação. Para remover somente os atalhos da opção C, use `./install.sh --remove`.
 
@@ -258,14 +277,14 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 ## Matriz de Capacidades por Agente
 
-| Capacidade | Antigravity | Claude Code | Cursor | Codex, Grok CLI e Hermes |
+| Capacidade | Antigravity | Claude Code | Cursor | Codex, Grok Build e Hermes |
 |---|---|---|---|---|
 | 4 skills centrais | Automático (plugin) | Automático (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin ou `AGENTS.md` | Incluir em `CLAUDE.md` | Incluir em `AGENTS.md` | Incluir em `AGENTS.md` |
-| Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md` |
-| Registro de uso | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Hook opcional | Plugin opcional no Hermes. Nos demais, declaração do agente |
-| Detecção de correções por hook | Sim | Sim | Não | Não |
-| Avaliação das skills durante a tarefa | Regras e lembretes do plugin | Regras e lembretes do plugin | Regras e lembrete opcional | Regras e lembrete opcional no Hermes |
+| Roteamento pré-passo (`skill-match`) | Hook automático | Hook automático | Via `AGENTS.md` | Via `AGENTS.md`. Hook opcional no Grok Build |
+| Registro de uso | Nativo (`hooks.json`) | Nativo (`.claude-plugin/hooks.json`) | Hook opcional | Integração opcional no Grok Build e no Hermes. Declaração no Codex |
+| Detecção de correções por hook | Sim | Sim | Não | Opcional no Grok Build |
+| Avaliação das skills durante a tarefa | Regras e segunda conferência | Regras e segunda conferência | Regras e lembrete opcional | Regras para todos. Segunda conferência opcional no Grok Build e no Hermes |
 | Cadastro de teste funcional preparado | Ao aprovar | Ao aprovar | Ao aprovar | Ao aprovar |
 | Criação do teste que falta quando a proposta oferece o uso do Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
@@ -279,13 +298,13 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 **Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
 
-**Já tem propostas de uma versão anterior?** O histórico continua disponível. O kit preserva o conteúdo original e as decisões que você já tomou.
+**A recomendação aparece na hora de decidir, inclusive nas propostas antigas.** Na janela, ela fica acima dos detalhes. No terminal, aparece junto à pergunta de decisão. O parecer explica em palavras simples o que muda, como isso ajuda no seu trabalho e por que a recomendação é **aprovar** ou **rejeitar**. Se faltarem informações, o parecer aponta a dúvida. O histórico e as decisões anteriores ficam preservados. Em outras ferramentas, use `decision_summary` de `--show SLUG --json` para exibir o parecer e `recommendation` de `--pending --json` para consultar a recomendação.
 
 ## O que acontece quando você aprova
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. A recomendação é apenas um conselho. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
-**2. Aprove uma vez.** Abra a janela de revisão com o identificador completo da proposta. Informe seu nome e o motivo e escolha **Aprovar e aplicar**. A fila local continua trabalhando mesmo depois que a janela fecha. Você pode consultar o comprovante quando quiser.
+**2. Aprove uma vez.** Abra a janela com o identificador completo da proposta. Informe seu nome e o motivo. Para uma edição preparada, escolha **Aprovar e aplicar**. A fila local continua funcionando mesmo depois que a janela fecha. Para uma ideia que ainda precisa de uma edição, como uma sugestão da segunda conferência, a opção é **Aprovar**. Nesse caso, o agente ativo precisa preparar, testar e aplicar a mudança.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
@@ -363,6 +382,8 @@ Se o histórico estiver danificado, o kit bloqueia novas propostas, decisões e 
 O nível, dito sem rodeio: o livro revela acidente, fim cortado e edição descuidada. Quem controla a pasta de dados consegue reescrever o livro e a âncora juntos. Para um registro que resista a isso, guarde as skills num repositório cujas revisões o servidor de git imponha (veja acima).
 
 ## Privacidade
+
+A conferência local compara a saída do programa e a resposta do agente em memória. O registro automático guarda sinais como contagens, falhas e identificadores calculados para a tarefa. A saída completa fica fora desse registro. As justificativas e propostas que o agente escreve são salvas localmente.
 
 Por padrão, os ganchos guardam de cada pedido o tamanho e um hash curto, nunca o texto. Defina `SKILLFORGE_LOG_PROMPTS=1` para guardar também os primeiros caracteres do pedido que corrigiu uma skill ou que nenhuma skill atendeu; qualquer outro valor mantém o padrão. Para apagar o texto guardado antes, inclusive por versões anteriores à 1.4.0:
 

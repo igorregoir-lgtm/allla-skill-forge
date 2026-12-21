@@ -7,22 +7,44 @@ python3 engine/session_learning.py --reviews
 python3 engine/session_learning.py --reviews --task TASK_ID --json
 ```
 
-Use `--language pt-BR` for Portuguese labels. Filter by `--skill NAME` or `--session ID`. The weekly report for the kit groups the last seven days by skill and puts missing reviews first. It omits review reasons and task IDs.
+On Windows you can substitute `py -3` for `python3`. Use `--language pt-BR` for Portuguese labels. Filter by `--skill NAME` or `--session ID`. The weekly report groups the last seven days by skill and puts missing reviews first. It omits review reasons and task IDs.
 
 | Result | What you can verify |
 |---|---|
 | `no_change` | The agent recorded what it checked and why it recommends keeping the instructions. |
-| `proposed` | The agent saved a suggestion or linked a matching open proposal. Inspect it with `--show SLUG`. Approval is separate. |
-| `missing` | A use was recorded. There is no assessment after the most recent use in that task. |
+| `proposed` | The agent or the local engine saved or linked a proposal. Use `--show SLUG` to read it. Approval is separate. |
+| `missing` | A use was recorded but the assessment is absent or inconclusive. Look for a reason, including any conflict with the result. |
 | `no_data` | There are no matching records. Review coverage is unknown. |
 
-The report counts each skill once per task. A later use reopens that skill. An identical request in a new task starts fresh. The usage chart still counts sessions. The JSON summary is `complete` only when every recorded use has an assessment, `incomplete` when at least one is missing and `no_data` when empty. Check this field when automating. Exit code 0 means the query ran. A broken journal returns 1. The separate `--evidence` summary shows counts or `unavailable`.
+The report counts each skill once per task. Running a skill after an early `no_change` assessment reopens the review. Reading the same file again through a hook keeps the execution evidence. Repeated hook events for the same task and skill preserve a linked proposal. A new request starts fresh even if its wording is identical. The usage chart still counts sessions.
 
-A record documents what the agent reported. Check the reason against the actual work. An agent can miss a useful change, and a host can miss a use. Older sessions without task IDs have no retroactive assessment.
+In JSON, check `status` for `complete`, `incomplete` or `no_data`. A complete report means every recorded use has an assessment. Check each reason against the actual work. Hosts can miss uses, and older sessions without task IDs have no retroactive assessment. Exit code 0 means the query ran. A broken journal returns 1. The separate `--evidence` summary shows counts or `unavailable`.
+
+## What the local engine can catch
+
+With execution hooks active, the engine takes a second look when the agent records `no_change` and when the host signals the end of the turn. It can create a pending improvement even if the agent missed the problem and nobody asked for a review. Look for `"reviewer": "local"` on the item in `--reviews --json`. The engine never marks an unreviewed skill as `no_change`.
+
+- **A repeated identifier inflated a total.** A simple Python script prints a list and its count from the same column. The instructions say the column is unique. The output has three entries but only two distinct identifiers. The engine can suggest counting each identifier once.
+- **A required field is absent.** The instructions explicitly list `Required JSON fields: count, currency`. The script returns a complete JSON object with only `count`. The engine can suggest checking both fields before delivery.
+- **The cause is uncertain.** A failed command, a reported workaround or a different labeled total in the final answer can reopen a review as `missing`. This gives the agent a reason to investigate. The engine needs enough evidence to recommend a specific fix.
+
+These checks use the selected skill's instructions, supported local Markdown references and the observed run. They never execute the script again. The engine rechecks the source before saving a suggestion, reuses an equivalent open finding for the same version and preserves an existing decision. The [proposal card](proposal-review.md) explains the change, benefit and recommendation. The agent can still propose other improvements at any point.
+
+Some hosts signal completion while a second agent is still working. If a tested edit for the same script arrives later in the same task, the two records authorize different things. The earlier idea points to the edit and recommends checking it before deciding. A vote on the idea never authorizes a later edit. Compare their scope before deciding.
 
 ## Start with the project rules
 
-Update the managed rules with `./install.sh --rules-only /path/to/project/AGENTS.md`, or use the file your agent loads, such as `CLAUDE.md`. Restart the session. Claude Code and Antigravity plugins already include usage hooks. For a host without a hook, the rules tell the agent to declare each use. If it skips both the declaration and the assessment, the kit cannot detect that omission.
+Update the managed rules with `./install.sh --rules-only /path/to/project/AGENTS.md`, or use the file your agent loads, such as `CLAUDE.md`. Run the installer from the kit directory in Bash, including Git Bash on Windows. The universal installer leaves app settings untouched. The Claude Code and Antigravity plugins include execution hooks. Grok Build and Hermes have optional integrations below. Restart the client after setup.
+
+Use the same kit, data folder and skill store in the agent and your reporting shell. Set `SKILLFORGE_ROOT`, `SKILLFORGE_DATA` and `SKILLFORGE_STORE` to absolute paths if the defaults differ. The store directly contains `NAME/SKILL.md` for each skill. Its `name` header must match the folder name.
+
+## Capture use in Grok Build
+
+1. Review the [Grok Build hooks](../integrations/grok/hooks.json). The commands need `sh` and Python 3.9+ on the app's search path. On Windows, make Git Bash's `sh` available to the app.
+2. In Grok Build with Claude compatibility enabled, merge the five event lists under `hooks` into `~/.claude/settings.json`. On Windows use the `.claude` folder under your user profile. If the file is absent, create the folder and copy the example as `settings.json`. Keep existing settings and other hooks. This user-level file also affects Claude Code. Avoid loading Skill-Forge twice if the Claude Code plugin already supplies the same hooks.
+3. Run `grok inspect --json` in the project. Check that the kit's commands appear for session start, prompt submission, tool use, stop and session end. Follow the client's folder trust prompts only for projects you trust. Start a new session and check for `"harness": "grok"` in `--reviews --json` after using a skill.
+
+The commands use `SKILLFORGE_ROOT` or the installer’s `root` file in `SKILLFORGE_DATA` (default `~/.skillforge`). If neither resolves to a kit, the commands exit quietly. To disconnect, remove only the entries you added.
 
 ## Capture use directly in Cursor
 
@@ -32,7 +54,7 @@ The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read
 
 ## Capture use directly in Hermes
 
-Choose the intended Hermes profile. From a trusted, stable kit checkout, link the adapter into that profile. Keep any existing plugin with the same name intact.
+Choose the intended Hermes profile. Set `HERMES_HOME` first for a custom profile. From a trusted, stable kit checkout, link the adapter into that profile. Use a directory link so the adapter can find the engine in the kit. Keep any existing plugin with the same name intact. On macOS or Linux, run the following in Bash.
 
 ```bash
 profile="${HERMES_HOME:-$HOME/.hermes}"
@@ -43,6 +65,17 @@ if [ ! -e "$target" ] && [ ! -L "$target" ]; then
 fi
 ```
 
+On Windows, use PowerShell with permission to create symbolic links.
+
+```powershell
+$hermesHome = if ($env:HERMES_HOME) { $env:HERMES_HOME } else { Join-Path $HOME '.hermes' }
+$plugins = Join-Path $hermesHome 'plugins'
+New-Item -ItemType Directory -Path $plugins -Force | Out-Null
+$target = Join-Path $plugins 'skill-forge'
+$source = (Resolve-Path 'integrations/hermes/skill-forge').Path
+New-Item -ItemType SymbolicLink -Path $target -Target $source
+```
+
 Add `skill-forge` to the existing `plugins.enabled` list in the profile's `config.yaml`. Preserve all other entries. For an empty configuration the section looks like this.
 
 ```yaml
@@ -51,16 +84,24 @@ plugins:
     - skill-forge
 ```
 
-Start a new interactive chat. The profile-wide plugin provides a brief reminder at the start of a turn. On a successful `skill_view` or a direct `read_file` of a skill it records the use and returns the task ID in the tool result. It passes only the session ID, turn ID, skill name and access method to the engine. It does not record a positive assessment automatically. Disable it by removing its enabled entry and only the link you created.
+Start a new chat. The profile-wide plugin reminds the agent to check each used skill. It recognizes `skill_view`, direct `read_file` calls and supported `terminal` reads and script runs. Look for the task ID in the tool result's `skill_forge` field and `"harness": "hermes"` in the report. The plugin requests a final check after the reply and handles outstanding turns on session shutdown.
 
-Both adapters are optional. The installer leaves app settings untouched. Use the same kit location and data folder in the app, its terminal and your reporting shell. A shell command that reads a file, a preloaded skill or an unreported tool call may be invisible. File reads are labeled separately because they can be incidental. Reads of other skills in a stocktake task are excluded unless the skill is also invoked or explicitly declared.
+For an installed skill invoked or run during the turn, the plugin can block direct changes through `patch`, `write_file` and `skill_manage` when Hermes can resolve the target. The agent can still correct the deliverable, test a disposable copy and propose a change. This protection depends on Hermes tool support and does not cover arbitrary shell writes. A file read alone leaves maintenance available. To disconnect, remove the enabled entry and only the link you created.
+
+## What can go unobserved
+
+The execution hooks recognize simple commands with literal paths to installed skills, such as `python3 skills/dispatch/scripts/daily.py` from the store's parent folder. Pipelines, shell expansion, background jobs, truncated results and preloaded skills can escape detection. A client that omits tool results or the final event limits the checks. Cursor's optional adapter records reads and invocations only. With rules alone, the agent declares its own uses. If it skips both the declaration and the assessment, the omission is invisible.
+
+File reads can be incidental. The report excludes reads of other skills in a stocktake task unless the agent invokes or explicitly declares them. Try the [workshop and script checks](automatic-review.md) with a private test queue.
 
 ## How records are made
 
 The agent handles these commands during work. A person checking the report only needs `--reviews`.
 
 1. A hook records use and supplies the task ID. When no hook reports a skill, `--use --skill NAME --json` creates a fresh task. Add `--session ID` if known. Use `--use --task ID --skill ANOTHER_NAME` for another skill in the same task.
-2. After checking the result, the agent records `--reviewed --task ID --skill NAME --reason "what was checked and why the instructions suffice"` in its own words. A reason should be one short sentence, 10 to 500 characters. Leave out personal data, secrets, prompts and file contents.
+2. After checking the result, the agent records `--reviewed --task ID --skill NAME --reason "what was checked and why the instructions suffice"` in its own words. A reason should be one short sentence, 10 to 500 characters. Leave out personal data, secrets, prompts and file contents. Read the returned status. If the engine has linked a proposal, use that ID. A separate `test_suggestion` covers functional testing and leaves the skill assessment independent.
 3. When a change is useful, the agent adds `--task ID` to its usual `--propose` command. A successful save links the proposal. For an equivalent open proposal, use `--reviewed` with a reason and `--proposal FULL_SLUG`. Linking requires the same skill and an intact proposal record. A failed journal write never cancels a saved proposal. Check the warning and link the existing suggestion after recovery.
 
-The local `state/reviews.jsonl` journal keeps use and assessment events, timestamps, skill names, host and task identifiers, short reasons and any proposal IDs. Back it up with `reviews.jsonl.anchor.json`. Reading the report verifies the chain against its local anchor. This detects accidental edits and truncation. Someone who controls both files can rewrite them. Keep the pair private. These records persist independently of rotating telemetry and the proposal ledger. The proposal ledger retains its own `--verify-chain` check.
+The local `state/reviews.jsonl` journal keeps events, timestamps, skill names, host, session and task IDs, short reasons and proposal IDs. Execution checks compare limited samples locally. The journal can retain fingerprints of source files and labeled measurements, failure flags and counts. It leaves out raw command output and final replies. Keep reasons and proposals free of sensitive details.
+
+Back up the journal with `reviews.jsonl.anchor.json`. Reading the report verifies the chain against its local anchor. This detects accidental edits and truncation. Someone who controls both files can rewrite them. Keep the pair private. These records persist independently of rotating telemetry and the proposal ledger. The proposal ledger retains its own `--verify-chain` check.

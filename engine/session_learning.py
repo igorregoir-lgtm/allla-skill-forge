@@ -30,6 +30,7 @@ import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
+import outcome_review  # noqa: E402
 import paths  # noqa: E402
 import proposal_acceptance  # noqa: E402
 import proposal_review  # noqa: E402
@@ -65,11 +66,12 @@ SKILL_PATH_RE = re.compile(r"(?:^|/)skills/([a-z0-9][a-z0-9_-]*)/SKILL\.md\Z", r
 # because the host agent reads hook output as part of its own context.
 SAFE_SKILL_NAME_RE = task_reviews.SAFE_SKILL_NAME_RE
 
-# The engine can identify missing test coverage. Only the working agent has
-# the task outcome needed to assess instructions and propose edits to them.
+# The agent can assess any useful change. The engine can also check a bounded set of outcomes.
 TASK_REVIEW = (
     "Before finishing each task, review every skill actually used, even when the task succeeded without feedback. "
-    "Compare its instructions with project requirements and verified results. Ignore incidental reads. "
+    "Wait for the result. Compare it with the instructions and your actual answer. "
+    "If you corrected or supplemented an output, check whether the skill needs a reusable fix. "
+    "Ignore incidental reads. Never substitute a correction to the answer for a review of the skill. "
     "If no use was captured, run --use --skill NAME and keep the returned task ID. "
     "For each used skill record --reviewed --task ID --skill NAME --reason with a specific check and result "
     "when no improvement is needed. For suggestions include --task ID on --propose. "
@@ -289,7 +291,8 @@ def _proposals_dir(create: bool = False) -> Path:
 def _read_stdin_json() -> Dict[str, Any]:
     if sys.stdin.isatty():
         return {}
-    raw = sys.stdin.read().strip()
+    # Host JSON arrives as UTF-8, even when a Windows console uses a legacy code page.
+    raw = getattr(sys.stdin, "buffer", sys.stdin).read().strip()
     if not raw:
         return {}
     try:
@@ -299,10 +302,12 @@ def _read_stdin_json() -> Dict[str, Any]:
         return {}
 
 
-def _recent_skill_for_session(session_id: str) -> Optional[str]:
+def _recent_skill_for_session(session_id: str, harness: str = "") -> Optional[str]:
     if not session_id:
         return None
     for rec in reversed(_read_jsonl_tail("skills-used.jsonl")):
+        if harness and rec.get("harness") not in (None, "", harness):
+            continue
         if rec.get("session") == session_id and rec.get("skill"):
             return str(rec["skill"])
     return None
@@ -1349,7 +1354,7 @@ def cmd_review(args):
     batch, name, result = uuid.uuid4().hex, args.by, 0
     for number, slug in enumerate(ids, 1):
         prop = pending[slug]
-        language = args.language or prop.get("context", {}).get("language") or prop.get("advice", {}).get("language", "en")
+        language = proposal_review.language(prop, args.language)
         try:
             reply = _ask_review(prop, number, len(ids), name, language, args.terminal, _decision_problems)
         except (KeyboardInterrupt, EOFError):
@@ -1643,10 +1648,11 @@ def cmd_show(args: argparse.Namespace) -> int:
             return _refuse_on_ledger([refusal], "--show")
     prop.pop("_file", None)
     if args.as_json:
-        print(json.dumps(prop, ensure_ascii=False, indent=2))
+        print(json.dumps(dict(prop, decision_summary=proposal_review.decision_summary(prop, args.language)),
+                         ensure_ascii=False, indent=2))
     else:
         print(f"[{prop['status']}] {prop['slug']} — {prop.get('title', '')}")
-        print(proposal_review.card(prop))
+        print(proposal_review.card(prop, args.language))
     return 0
 
 
@@ -1678,6 +1684,8 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 "title": str(p.get("title") or ""),
                 "status": str(p.get("status") or "pending"),
                 "decided_by": str(p.get("decided_by") or ""),
+                **({"recommendation": proposal_review.decision_summary(p, args.language)["recommendation"]}
+                   if args.as_json and p.get("status") == "pending" else {}),
                 **({"automatic": True} if "change" in p or
                    (test_preparation.requested(p) and test_preparation.enabled()) else {}),
                 **({"test_suggestion": True} if _test_suggestion_store(p) else {}),
@@ -1705,7 +1713,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
     ))
     for item, proposal in zip(summary["items"], pending + accepted_unapplied):
         print("  [%s] %s (%s): %s" % (item["status"], item["slug"], item["skill"] or "new", item["title"]))
-        print(proposal_review.card(proposal))
+        print(proposal_review.card(proposal, args.language))
     return status
 
 
@@ -1837,7 +1845,8 @@ def _test_notice(entry: dict) -> str:
 
 
 def _note_use(task: str, skill: str, session: str, harness: str, via: str, *,
-              language: str = "", observed: str = "", qualified_name: str = "") -> dict:
+              language: str = "", observed: str = "", qualified_name: str = "",
+              execution: Optional[dict] = None) -> dict:
     task_reviews.check_names(task, skill)
     with _state_lock():
         now = _now_iso()
@@ -1847,13 +1856,23 @@ def _note_use(task: str, skill: str, session: str, harness: str, via: str, *,
         })
         foreign = ":" in qualified_name and qualified_name != f"allla-skill-forge:{skill}"
         store, lang = ("", "") if foreign else _test_target(skill, observed, language)
-        entry = task_reviews.record_use(task, skill, session, harness, via, now, store=store)
+        facts = (outcome_review.observe(task,skill,execution)
+                 if store and execution and execution.get("script") else None)
+        entry = task_reviews.record_use(task, skill, session, harness, via, now, store=store,
+                                        observation=facts,observed_by_hook=execution is not None)
         return entry if via == "read" or not session else _suggest_test_locked(entry, store, lang)
 
 
-def _review_notice(task: str, skill: str) -> str:
+def _review_notice(task: str, skill: str, harness: str = "") -> str:
+    command = '"${SKILLFORGE_ROOT:-$(cat "${SKILLFORGE_DATA:-$HOME/.skillforge}/root")}/engine/session_learning.py"'
+    # A headless Grok Build run may permit the engine but cannot authorize nested shell commands.
+    if harness == "grok":
+        import shlex
+        command = shlex.quote(Path(__file__).resolve().as_posix())
     return (
-        f"Skill-Forge recorded {skill}. Before answering, compare the exact steps in this skill with "
+        f"Skill-Forge recorded {skill}. Wait until the work is done. If you assessed it before running it, "
+        "review it again. Compare the tool output with your answer and check any manual corrections. "
+        "Before answering, compare the exact steps in this skill with "
         "the project requirements and the steps that actually worked. Did you need a workaround? "
         "A successful result can still reveal a reusable fix. Record the outcome in the user's language. "
         f"For a useful fix, follow the project rules and run --propose --task {task} --skill {skill} "
@@ -1861,8 +1880,7 @@ def _review_notice(task: str, skill: str) -> str:
         "--instruction or --change-from and report the test in --tested. Attach a reproducible case "
         "with --acceptance-from or --acceptance-python when possible. Check effect_verified in the receipt. "
         "Use --suggestion-only for ideas. "
-        "Only if the skill needs no improvement, run python3 "
-        '"${SKILLFORGE_ROOT:-$(cat "${SKILLFORGE_DATA:-$HOME/.skillforge}/root")}/engine/session_learning.py" '
+        f"Only if the skill needs no improvement, run python3 {command} "
         f"--reviewed --skill {skill} --task {task} --reason \"<what you checked and why it suffices>\". "
         "For an existing matching proposal add --proposal SLUG to --reviewed. "
         "Never approve or edit the skill during review. Omit private data."
@@ -1874,7 +1892,8 @@ def _attach_review(args: argparse.Namespace, proposal: dict) -> None:
     # A broken review journal must not stop a suggestion or invite a duplicate retry.
     try:
         reason = args.reason if task_reviews.safe_reason(args.reason) else "See the linked proposal for the verified finding."
-        entry = task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, reason, proposal["slug"], _now_iso(),
+                                    plan=proposal.get("change"))
         store, lang = _test_target(args.skill, language=args.language)
         notice = _test_notice(_suggest_test_locked(entry, store, lang))
         if notice:
@@ -1916,8 +1935,13 @@ def _record_review(args: argparse.Namespace) -> dict:
                     or proposal.get("skill") != args.skill or proposal["status"] != "pending"
                     or _ledger_refusal(proposal, states)):
                 raise ValueError("Use the full ID of a matching, intact, pending proposal.")
-        entry = task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso())
+        entry = task_reviews.assess(args.task, args.skill, args.session, args.reason, args.proposal, _now_iso(),
+                                    plan=proposal.get("change") if args.proposal else None)
         store, lang = _test_target(args.skill, language=args.language)
+        if not args.proposal and store:
+            row = task_reviews._rows().get((args.task,args.skill))
+            if row:
+                entry = _second_look_locked(row, final=False) or entry
         return _suggest_test_locked(entry, store, lang)
 
 
@@ -1946,6 +1970,8 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         else:
             print(f"Review recorded for {entry['skill']} ({entry['status']}) in task {entry['task']}."
                   + _test_notice(entry))
+            if entry.get("reviewer")=="local":
+                print(entry["reason"],entry.get("proposal",""))
         return 0
     except ValueError as exc:
         print(f"Review refused. {exc}", file=sys.stderr)
@@ -1955,8 +1981,142 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
+def _second_look_locked(row: dict, response: str = "", single: bool = False, *, final=True) -> Optional[dict]:
+    """Review the latest use under the state lock. No model call, vote, or application."""
+    if row["status"] == "proposed" or row.get("reviewer") == "local":
+        return None
+    skill = row["skill"]
+    store, language = _test_target(skill)
+    if not store or row.get("_store") != store:
+        return None
+    facts = row["_observation"]
+    pt = language == "pt-BR"
+    if facts.get("finding"):
+        if not outcome_review.current(skill, facts):
+            reason = (
+                "A fonte mudou depois da execução. Confira a nova versão."
+                if pt
+                else "The source changed after the run. Check the new version."
+            )
+        else:
+            suggestion = outcome_review.suggestion(row, store, language)
+            items, unreadable = _scan_proposals()
+            states, _, problems = _ledger_view(start=False)
+            reason = (
+                "Há uma divergência. Confira a integridade da fila antes de propor."
+                if pt
+                else "The result conflicts with the rule. Check queue integrity before proposing."
+            )
+            if (
+                not problems
+                and not unreadable
+                and not _proposals_dir().is_symlink()
+                and (not items or ledger_started())
+                and not _queue_problems(items, unreadable, states)
+            ):
+                # The queue is shared across sessions and potentially across stores.
+                matching = [
+                    p
+                    for p in items
+                    if p["skill"] == skill
+                    and all(
+                        (p.get("advice") or {}).get(k) == suggestion["advice"][k]
+                        for k in ("outcome_store", "outcome_version", "outcome_kind")
+                    )
+                ]
+                prop = next((p for p in matching if p["status"] == "pending"), None)
+                if not matching:
+                    prop, _ = _save_proposal_locked(suggestion, states)
+                if prop:
+                    return task_reviews.record_check(
+                        row, _now_iso(), suggestion["advice"]["why"], prop["slug"]
+                    )
+                reason = (
+                    "A mesma sugestão já teve uma decisão. Confira o resultado atual."
+                    if pt
+                    else "The same suggestion already has a decision. Check the current outcome."
+                )
+    elif not final:
+        return None
+    elif outcome_review.inconsistent(row, response, single):
+        reason = (
+            "A entrega ou execução exige conferência. Ainda falta comprovar a causa."
+            if pt
+            else "The delivery or execution needs another check. The cause is unconfirmed."
+        )
+    elif row["status"] == "missing":
+        reason = (
+            "Falta uma avaliação conclusiva deste uso."
+            if pt
+            else "There is not enough evidence to assess this use."
+        )
+    else:
+        return None
+    return task_reviews.record_check(row, _now_iso(), reason)
+
+
+def _finish_reviews(harness: str, session: str, task: str, response: str) -> None:
+    if not session or not task or not task_reviews.journal().exists():
+        return
+    with _queue_lock():
+        rows = [
+            row
+            for row in task_reviews._rows().values()
+            if (row["session"], row["task"], row["harness"]) == (session, task, harness)
+        ]
+        executed = sum(bool(row["_observation"]) for row in rows)
+        for row in rows:
+            _second_look_locked(
+                row, response, single=len(rows) == 1 or (executed == 1 and bool(row["_observation"]))
+            )
+
+
+def _record_tools(harness: str, session: str, task: str, events: list) -> str:
+    notices = []
+    for event in events:
+        skill = event["skill"]
+        entry = _note_use(task, skill, session, harness, event["via"], execution=event)
+        facts = entry.get("observation", {})
+        notice = _review_notice(task, skill, harness) + _test_notice(entry)
+        if facts.get("finding"):
+            f = facts["finding"]
+            issue = (
+                f"The script counted {f['actual']} entries, but the rule requires one per key "
+                f"and only {f['expected']} are distinct."
+                if f["kind"] == "unique"
+                else f"The result includes {f['actual']} of {f['expected']} required fields."
+            )
+            notice = issue + " Check the source, correct the delivery and propose a reusable fix. " + notice
+        elif facts.get("failure"):
+            notice = "Check whether the execution failure came from this skill. " + notice
+        notices.append(notice)
+    return "\n".join(notices)
+
+
+def _hermes_turn(payload):
+    session, turn = payload.get("session_id"), payload.get("turn_id")
+    if not all(isinstance(k, str) and k.strip() for k in (session, turn)):
+        return "", ""
+    return session, review_hooks.external_task("hermes", session, turn)
+
+
+def cmd_hermes_stop() -> int:
+    payload = _read_stdin_json()
+    session, task = _hermes_turn(payload)
+    _finish_reviews("hermes", session, task, payload.get("response", ""))
+    print("{}")
+    return 0
+
+
 def _external_tool(harness: str) -> int:
     payload = _read_stdin_json()
+    if harness == "hermes" and "command" in payload:
+        session, task = _hermes_turn(payload)
+        notice = (
+            _record_tools(harness, session, task, review_hooks.tool_events(harness, payload)) if task else ""
+        )
+        print(json.dumps({"additional_context": notice} if notice else {}))
+        return 0
     event = review_hooks.external(harness, payload)
     notice = {}
     if event:
@@ -1964,7 +2124,8 @@ def _external_tool(harness: str) -> int:
         args = payload["tool_input"] if harness == "cursor" else {}
         observed = (args.get("file_path") or args.get("path") or "") if via == "read" else ""
         name = (args.get("skill") or args.get("name") or "") if via == "invoke" else ""
-        entry = _note_use(task, skill, session, harness, via, observed=observed, qualified_name=name)
+        entry = _note_use(task, skill, session, harness, via, observed=observed, qualified_name=name,
+                          execution={} if harness == "hermes" else None)
         notice["additional_context"] = _review_notice(task, skill) + _test_notice(entry)
     print(json.dumps(notice))
     return 0
@@ -1997,10 +2158,12 @@ def cmd_evidence(args: argparse.Namespace) -> int:
     return 0
 
 
-def _already_recorded_prompt(session_id: str, prompt_hash: str) -> bool:
+def _already_recorded_prompt(session_id: str, prompt_hash: str, harness: str = "") -> bool:
     if not session_id:
         return False
     for rec in reversed(_read_jsonl_tail("prompts.jsonl")[-50:]):
+        if harness and rec.get("harness") not in (None, "", harness):
+            continue
         if rec.get("session") == session_id and rec.get("prompt_sha") == prompt_hash:
             return True
     return False
@@ -2053,7 +2216,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
     if not prompt_text:
         return notices
     prompt_sha = hashlib.sha256(prompt_text.encode("utf-8", "replace")).hexdigest()[:16]
-    if _already_recorded_prompt(session_id, prompt_sha):
+    if _already_recorded_prompt(session_id, prompt_sha, harness):
         # A later task can have exactly the same wording. Deduplicate telemetry,
         # not the first review notice of a new Antigravity turn.
         return ["[skill-forge] " + TASK_REVIEW] if first_invocation else notices
@@ -2065,7 +2228,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
         "prompt_sha": prompt_sha,
     })
     keep_text = _log_prompt_text()
-    last_skill = _recent_skill_for_session(session_id)
+    last_skill = _recent_skill_for_session(session_id, harness)
     if last_skill and CORRECTION_RE.search(own_words):
         correction: Dict[str, Any] = {
             "ts": _now_iso(),
@@ -2084,7 +2247,7 @@ def _handle_prompt(session_id: str, prompt_text: str, harness: str, *, first_inv
                 f"[skill-forge] Correction detected after using skill `{last_skill}`. "
                 f"Check now whether the skill caused the problem. {TASK_REVIEW}"
             )
-    # Antigravity can inject context before inference. Its PostToolUse only records reads.
+    # Antigravity can inject context before inference. PostToolUse records the operation.
     # Host-only input and repeated invocations already returned above.
     if first_invocation and not notices:
         notices.append("[skill-forge] " + TASK_REVIEW)
@@ -2122,6 +2285,11 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _task_notice(task: str) -> str:
+    return (f" Use --task {task} for captured skills. Check --reviews --task {task} "
+            "before recording a use manually. Skip --use if this skill is already listed.")
+
+
 def cmd_agy_invocation() -> int:
     payload = _read_stdin_json()
     session_id = str(payload.get("conversationId") or "")
@@ -2134,7 +2302,7 @@ def cmd_agy_invocation() -> int:
     if inv_num == 0 and user_text(prompt_text)[0]:
         task = review_hooks.begin("antigravity", session_id)
         if notices:
-            notices[0] += f" For skills captured by the file hook use --task {task}."
+            notices[0] += _task_notice(task)
     if inv_num == 0:
         pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
         if pending_n:
@@ -2154,15 +2322,24 @@ def cmd_agy_tool() -> int:
     t_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
     raw_path = str(t_args.get("Path") or t_args.get("AbsolutePath") or t_args.get("path") or "")
     m = SKILL_PATH_RE.search(raw_path.replace("\\", "/"))
-    if m and SAFE_SKILL_NAME_RE.fullmatch(m.group(1)):
+    events = review_hooks.tool_events("antigravity",payload)
+    if events:
         task = review_hooks.current("antigravity", session_id)
-        _note_use(task, m.group(1), session_id, "antigravity", "read", observed=raw_path)
+        _record_tools("antigravity",session_id,task,events)
+    elif (m and SAFE_SKILL_NAME_RE.fullmatch(m.group(1)) and not payload.get("error")
+          and payload.get("success") is not False and not payload.get("is_error")
+          and not any(k in payload for k in ("result", "toolResult", "toolResponse", "tool_response"))
+          and tc.get("name", "") in ("", "view_file", "read_file")):
+        # Preserve legacy telemetry for outside reads, never credit them to an installed namesake.
+        task = review_hooks.current("antigravity", session_id)
+        _note_use(task, m.group(1), session_id, "antigravity", "read", observed=raw_path, execution={})
     print("{}")
     return 0
 
 
 def cmd_agy_stop() -> int:
     payload = _read_stdin_json()
+    _native_finish(payload,"antigravity")
     review_hooks.end("antigravity", str(payload.get("conversationId") or ""))
     _append_jsonl("sessions-end.jsonl", {
         "ts": _now_iso(),
@@ -2185,38 +2362,65 @@ def cmd_cc_start() -> int:
 
 def cmd_cc_prompt() -> int:
     payload = _read_stdin_json()
-    session_id = str(payload.get("session_id") or "")
+    harness, session_id = review_hooks.native_harness(payload), review_hooks.native_session(payload)
     prompt_text = str(payload.get("prompt") or "")
-    if user_text(prompt_text)[0]:
-        review_hooks.begin("claude-code", session_id)
-    for msg in _handle_prompt(session_id, prompt_text, "claude-code"):
+    task = review_hooks.begin(harness, session_id) if user_text(prompt_text)[0] else ""
+    notices = _handle_prompt(session_id, prompt_text, harness)
+    if notices and task and session_id:
+        notices[0] += _task_notice(task)
+    for msg in notices:
         print(msg)
     return 0
 
 
 def cmd_cc_skill() -> int:
     payload = _read_stdin_json()
-    session_id = str(payload.get("session_id") or "")
-    tool_in = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    raw_name = str(tool_in.get("skill") or tool_in.get("name") or "").strip()
-    skill_name = raw_name.split(":")[-1].strip()
-    if SAFE_SKILL_NAME_RE.fullmatch(skill_name):
-        task = review_hooks.current("claude-code", session_id)
-        entry = _note_use(task, skill_name, session_id, "claude-code", "invoke", qualified_name=raw_name)
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": f"[skill-forge] Used skill `{skill_name}`. Task {task}. {TASK_REVIEW}" + _test_notice(entry),
-        }}))
+    harness, session_id = review_hooks.native_harness(payload), review_hooks.native_session(payload)
+    name = payload.get("tool_name") or payload.get("toolName")
+    if name and name not in ("Skill", "skill"):
+        events = review_hooks.tool_events(harness, payload)
+        if not events:
+            return 0
+        notice = _record_tools(harness, session_id, review_hooks.current(harness, session_id), events)
+    else:
+        tool_in = payload.get("tool_input") or payload.get("toolInput") or {}
+        if not isinstance(tool_in, dict) or payload.get("is_error") or payload.get("success") is False:
+            return 0
+        raw_name = str(tool_in.get("skill") or tool_in.get("name") or "").strip()
+        skill_name = raw_name.split(":")[-1].strip()
+        if not SAFE_SKILL_NAME_RE.fullmatch(skill_name):
+            return 0
+        task = review_hooks.current(harness, session_id)
+        entry = _note_use(
+            task, skill_name, session_id, harness, "invoke", qualified_name=raw_name, execution={}
+        )
+        notice = f"[skill-forge] Used skill `{skill_name}`. Task {task}. {TASK_REVIEW}" + _test_notice(entry)
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": notice}}))
+    return 0
+
+
+def _native_finish(payload, harness):
+    session = review_hooks.native_session(payload)
+    if session and task_reviews.journal().exists():
+        answer = payload.get("last_assistant_message") or payload.get("lastAssistantMessage") or ""
+        _finish_reviews(harness, session, review_hooks.current(harness, session), answer)
+
+
+def cmd_cc_stop() -> int:
+    payload = _read_stdin_json()
+    _native_finish(payload, review_hooks.native_harness(payload))
     return 0
 
 
 def cmd_cc_end() -> int:
     payload = _read_stdin_json()
-    review_hooks.end("claude-code", str(payload.get("session_id") or ""))
+    harness, session = review_hooks.native_harness(payload), review_hooks.native_session(payload)
+    _native_finish(payload, harness)
+    review_hooks.end(harness,session)
     _append_jsonl("sessions-end.jsonl", {
         "ts": _now_iso(),
-        "harness": "claude-code",
-        "session": str(payload.get("session_id") or ""),
+        "harness": harness,
+        "session": session,
         "reason": str(payload.get("reason") or "session_end"),
     })
     return 0
@@ -2265,6 +2469,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--reviews", action="store_true", help="Check review coverage for observed skill uses")
     sub.add_argument("--cursor-tool", action="store_true")
     sub.add_argument("--hermes-tool", action="store_true")
+    sub.add_argument("--hermes-stop", action="store_true")
     sub.add_argument("--evidence", action="store_true")
     sub.add_argument("--verify-chain", action="store_true",
                      help="Recompute the proposal ledger and check the proposal files and SKILL-LOG.md against it")
@@ -2276,6 +2481,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--cc-start", action="store_true")
     sub.add_argument("--cc-prompt", action="store_true")
     sub.add_argument("--cc-skill", action="store_true")
+    sub.add_argument("--cc-stop", action="store_true")
     sub.add_argument("--cc-end", action="store_true")
 
     p.add_argument("--kind", choices=("new", "improve", "retire"), default="improve")
@@ -2404,6 +2610,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ("cc_start", cmd_cc_start),
         ("cc_prompt", cmd_cc_prompt),
         ("cc_skill", cmd_cc_skill),
+        ("cc_stop", cmd_cc_stop),
+        ("hermes_stop", cmd_hermes_stop),
         ("cc_end", cmd_cc_end),
     )
     for flag, handler in hooks:

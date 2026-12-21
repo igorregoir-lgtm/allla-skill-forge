@@ -1,6 +1,6 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.12.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.13.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 The single-decision command `--decide` waits for the first round of checks and returns a receipt. Interactive `--review` runs the checks in the background. If the first round schedules an [automatic retry](#automatic-retries), an independent worker takes over and the approval command can exit. A recommendation or a request to see the queue leaves the skill unchanged.
 

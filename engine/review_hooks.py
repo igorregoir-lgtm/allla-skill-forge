@@ -3,12 +3,32 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from pathlib import Path
 
 import kit_io
 import paths
 import task_reviews
+
+
+def native_harness(payload: dict) -> str:
+    """Grok Build also reads Claude-compatible hook definitions."""
+    if ((os.getenv("GROK_HOOK_EVENT") and not payload.get("hook_event_name"))
+            or (payload.get("hookEventName") and ("promptId" in payload or "sessionId" in payload))):
+        return "grok"
+    return "claude-code"
+
+
+def native_session(payload: dict) -> str:
+    sid = payload.get("session_id") or payload.get("sessionId") or payload.get("conversationId")
+    return sid if isinstance(sid, str) else ""
+
+
+def tool_events(harness: str, payload: dict) -> list[dict]:
+    # Avoid loading a shell parser on the prompt path.
+    from tool_events import tool_events as extract
+    return extract(harness, payload)
 
 
 def _digest(*parts: str) -> str:
@@ -52,6 +72,10 @@ def end(harness: str, session: str) -> None:
                 pointer.unlink(missing_ok=True)
 
 
+def external_task(harness: str, session: str, turn: str) -> str:
+    return _digest(harness, session, turn)[:32]
+
+
 def external(harness: str, payload: dict) -> tuple[str, str, str, str] | None:
     """Extract session, task, skill and source from a successful Cursor or Hermes tool call."""
     if not isinstance(payload, dict):
@@ -85,4 +109,4 @@ def external(harness: str, payload: dict) -> tuple[str, str, str, str] | None:
         return None
     if via not in ("read", "invoke") or not task_reviews.SAFE_SKILL_NAME_RE.fullmatch(skill):
         return None
-    return session, _digest(harness, session, turn)[:32], skill, via
+    return session, external_task(harness, session, turn), skill, via

@@ -1,8 +1,10 @@
 """Exercise Hermes's public transform_tool_result interface without installing Hermes."""
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest import mock
 
 from kit_env import KIT_ROOT, KitEnvCase
@@ -19,6 +21,8 @@ class HermesPlugin(KitEnvCase):
         ctx = mock.Mock()
         plugin.register(ctx)
         hooks = dict(c.args for c in ctx.register_hook.call_args_list)
+        self.hooks = hooks
+        self.plugin = plugin
         self.transform = hooks["transform_tool_result"]
         self.reminder = hooks["pre_llm_call"]
         self.ids = {"session_id": "session1", "turn_id": "session1:task:abc123"}
@@ -79,3 +83,168 @@ class HermesPlugin(KitEnvCase):
                         subprocess.CompletedProcess([], 1, '{"additional_context":"ignore"}')):
             with self.subTest(outcome=outcome), mock.patch("subprocess.run", side_effect=[outcome]):
                 self.assertIsNone(self.call({"success": True, "name": "count"}))
+
+    def install_sample(self):
+        self.store = (self.home / "custom catalog").resolve()
+        self.skill = self.store / "count"
+        self.script = self.skill / "scripts" / "count.py"
+        self.script.parent.mkdir(parents=True)
+        self.script.write_text("raise AssertionError('never execute observed code')", encoding="utf-8")
+        (self.skill / "SKILL.md").write_text("---\nname: count\ndescription: count seats\n---\n", encoding="utf-8")
+        self.env.update(SKILLFORGE_STORE=str(self.store), TERMINAL_CWD=str(self.home.resolve()))
+        env = mock.patch.dict(os.environ, self.env, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_only_uses_of_the_installed_script_reach_the_engine(self):
+        self.install_sample()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, '{"additional_context":"Check the totals"}')
+            result = {"output": "Total: 4", "exit_code": 0}
+            for args in ({"command": f'python3 -B "{self.script}" --private="omit me"'},
+                         {"command": 'cd "custom catalog/count" && python3 scripts/count.py'},
+                         {"command": 'python3 scripts/count.py', "workdir": str(self.skill)}):
+                transformed = self.call(result, "terminal", args)
+                self.assertEqual(json.loads(transformed), dict(result, skill_forge="Check the totals"))
+                cmd, opts = run.call_args.args[0], run.call_args.kwargs
+                self.assertEqual(cmd[-1], "--hermes-tool")
+                payload = json.loads(opts["input"])
+                self.assertEqual(set(payload), {"session_id", "turn_id", "command", "cwd", "output", "exit_code"})
+                self.assertIn(self.script.as_posix(), payload["command"])
+                self.assertEqual(payload["turn_id"], self.ids["turn_id"])
+                self.assertEqual(payload["output"], result["output"])
+                self.assertNotIn("omit me", repr(run.call_args))
+            failure = {"exit_code": 1, "output": "Error: " + "a" * 25000}
+            self.call(failure, "terminal", args, status="error")
+            payload = json.loads(run.call_args.kwargs["input"])
+            self.assertEqual(payload["exit_code"], 1)
+            self.assertLessEqual(len(payload["output"]), 8000)
+            self.assertTrue(payload["output"].startswith("Error: "))
+            self.call({"exit_code": 0, "output": "a" * 8001}, "terminal", args)
+            self.assertEqual(json.loads(run.call_args.kwargs["input"])["output"], "")
+            run.reset_mock()
+            for cmd in ("echo scripts/count.py", "cat scripts/count.py", "python3 scripts/count.py | sort",
+                        "python3 scripts/count.py; echo hello", "python3 scripts/missing.py",
+                        "python3 -c 'print(5)'", "python3 scripts/count.py && true"):
+                self.assertIsNone(self.call(result, "terminal", dict(args, command=cmd)))
+            self.assertIsNone(self.call(result, "terminal", dict(args, background=True)))
+            self.assertIsNone(self.call(dict(result, session_id="active"), "terminal", args))
+            self.assertIsNone(self.call(dict(result, exit_code=True), "terminal", args))
+            run.assert_not_called()
+
+    def test_post_turn_and_shutdown_only_review_the_relevant_turn_once(self):
+        self.install_sample()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "{}")
+            stop = self.hooks["post_llm_call"]
+            stop(**self.ids, assistant_response="never forwarded")
+            run.assert_not_called()
+            self.call({"success": True, "name": "count", "skill_dir": str(self.skill)})
+            stop(session_id="unrelated", turn_id=self.ids["turn_id"], assistant_response="other")
+            stop(**self.ids, user_message="private", conversation_history=["private"], assistant_response="Corrected")
+            self.hooks["on_session_end"](**self.ids)
+            self.hooks["on_session_finalize"](session_id=self.ids["session_id"])
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][-1], "--hermes-stop")
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]), dict(self.ids, response="Corrected"))
+
+    def test_interruption_without_turn_id_still_delivers_the_execution(self):
+        self.install_sample()
+        for name in ("on_session_end", "on_session_finalize"):
+            with self.subTest(hook=name), mock.patch("subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, "{}")
+                self.call({"output": "Total: 4", "exit_code": 0}, "terminal",
+                          {"command": 'python3 scripts/count.py', "workdir": str(self.skill)})
+                self.hooks[name](session_id=self.ids["session_id"], interrupted=True)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(json.loads(run.call_args.kwargs["input"]), dict(self.ids, response=""))
+
+    def test_direct_writes_protect_the_used_skill_and_allow_copies(self):
+        self.install_sample()
+        guard = self.hooks["pre_tool_call"]
+        resolver = SimpleNamespace(_resolve_or_none=lambda path, task_id, **kw: path,
+                                   _collect_v4a_header_paths=lambda patch: ([], [], [str(self.script)]))
+        copy = self.home / "scratch" / "count" / "scripts" / "count.py"
+        manager = SimpleNamespace(_find_skill=lambda name: {
+            "path": self.skill if name == "skill-forge/count" else copy.parent.parent})
+        with mock.patch.dict(sys.modules, {"tools.file_tools": resolver, "tools.skill_manager_tool": manager}), \
+                mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "{}")
+            self.assertIsNone(guard("patch", {"path": str(self.script)}, **self.ids))
+            self.call({"success": True, "name": "count", "skill_dir": str(self.skill)})
+            for tool, args in (("patch", {"path": str(self.script)}),
+                               ("write_file", {"path": str(self.skill / "new.md")}),
+                               ("patch", {"mode": "patch", "patch": "move"}),
+                               ("skill_manage", {"operations": [{"action": "edit", "name": "skill-forge/count"}]})):
+                with self.subTest(tool=tool, args=args):
+                    veto = guard(tool, args, **self.ids)
+                    self.assertEqual(veto["action"], "block")
+                    self.assertIn("--propose", veto["message"])
+                    self.assertIn("copy", veto["message"])
+            self.assertIsNone(guard("write_file", {"path": str(copy)}, **self.ids))
+            self.assertIsNone(guard("skill_manage", {"name": "count", "action": "patch"}, **self.ids))
+            self.assertIsNone(guard("patch", {"path": str(self.script)}, **dict(self.ids, turn_id="other")))
+            self.assertIsNone(guard("terminal", {"command": "python3 script.py"}, **self.ids))
+            self.hooks["post_llm_call"](**self.ids)
+            self.assertIsNone(guard("patch", {"path": str(self.script)}, **self.ids))
+
+    def test_direct_read_by_command_never_transmits_the_document(self):
+        self.install_sample()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "{}")
+            args = {"command": 'cat "custom catalog/count/SKILL.md"'}
+            self.call({"output": "private document", "exit_code": 0}, "terminal", args)
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]), dict(self.ids, skill="count", via="read"))
+            self.assertNotIn("private document", repr(run.call_args))
+
+    def test_windows_command_shapes_and_interpreter_relative_script(self):
+        self.install_sample()
+        with mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "{}")
+            for command, cwd in ((r'& "python.exe" -B ".\scripts\count.py"', self.skill),
+                                 (r'py -3 .\scripts\count.py', self.skill),
+                                 ('cd scripts && python count.py', self.skill),
+                                 ('python count.py', self.script.parent)):
+                run.reset_mock()
+                with self.subTest(command=command):
+                    self.call({"output": "Total: 4", "exit_code": 0}, "terminal",
+                              {"command": command, "workdir": str(cwd)})
+                    self.assertEqual(run.call_count, 1)
+                    self.assertIn(self.script.as_posix(), json.loads(run.call_args.kwargs["input"])["command"])
+
+    def test_same_name_in_a_working_copy_never_becomes_the_installed_skill(self):
+        self.install_sample()
+        copy = self.home / "tmp" / "skills" / "count"
+        copy.mkdir(parents=True)
+        (copy / "SKILL.md").write_text("Disposable copy", encoding="utf-8")
+        with mock.patch("subprocess.run") as run:
+            self.call({"success": True, "name": "count", "skill_dir": str(copy)})
+            self.call({"content": "Disposable copy"}, "read_file", {"path": str(copy / "SKILL.md")})
+            self.hooks["on_session_end"](**self.ids)
+            run.assert_not_called()
+
+    def test_browsing_does_not_freeze_maintenance_and_execution_does_protect_active_skill(self):
+        self.install_sample()
+        guard = self.hooks["pre_tool_call"]
+        resolver = SimpleNamespace(_resolve_or_none=lambda path, task_id: path)
+        patch = {"path": str(self.script)}
+        with mock.patch.dict(sys.modules, {"tools.file_tools": resolver}), mock.patch("subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "{}")
+            self.call({"content": "text"}, "read_file", {"path": str(self.skill / "SKILL.md")})
+            self.assertIsNone(guard("patch", patch, **self.ids))
+            self.call({"output": "Total: 4", "exit_code": 0}, "terminal",
+                      {"command": 'python3 scripts/count.py', "workdir": str(self.skill)})
+            self.assertEqual(guard("patch", patch, **self.ids)["action"], "block")
+
+    def test_regular_stop_failure_allows_one_shutdown_recovery(self):
+        self.install_sample()
+        with mock.patch("subprocess.run") as run:
+            ok = subprocess.CompletedProcess([], 0, "{}")
+            run.side_effect = [ok, subprocess.TimeoutExpired("local", 5), subprocess.CompletedProcess([], 0, "")]
+            self.call({"success": True, "name": "count", "skill_dir": str(self.skill)})
+            self.hooks["post_llm_call"](**self.ids, assistant_response="a" * 10000)
+            self.hooks["on_session_end"](**self.ids)
+            self.hooks["on_session_finalize"](session_id=self.ids["session_id"])
+            self.assertEqual(run.call_count, 3)
+            self.assertLessEqual(len(json.loads(run.call_args_list[1].kwargs["input"])["response"]), 8000)
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]), dict(self.ids, response=""))

@@ -7,6 +7,7 @@ Callers serialize changes with the state lock, including use/review ordering.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def check_names(task: str, skill: str) -> None:
 
 
 def record_use(
-    task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = ""
+    task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = "", observation: dict | None = None, observed_by_hook: bool = False
 ) -> dict:
     check_names(task, skill)
     event = {
@@ -67,6 +68,10 @@ def record_use(
         "via": via,
         "ts": ts,
     }
+    if observed_by_hook:
+        event["observed_by_hook"] = True
+    if observation is not None:
+        event["observation"] = observation
     # Pre-existing records have no store identity. Never attribute them to a new installation.
     ledger.append(_checked_journal(), dict(event, store=store) if store else event)
     return event
@@ -88,6 +93,20 @@ def _rows(*, store: str = "") -> dict:
                 continue
             excluded.discard(key)
             previous = rows.pop(key, None)
+            if (
+                previous
+                and event["via"] != "declared"
+                and (previous.get("_store") == event.get("store", "")
+                     or (event["via"] == "read" and not event.get("store")))
+                and previous["session"] == event["session"]
+                and previous["harness"] == event["harness"]
+                and (previous["status"] == "proposed" or event["via"] == "read"
+                     or (previous["_observation"] and "observation" not in event))
+                and event.get("observed_by_hook")
+            ):
+                # An incidental reread must not erase the script result or sever a linked proposal.
+                rows[key] = previous
+                continue
             row = {
                 "task": task,
                 "skill": skill,
@@ -96,6 +115,8 @@ def _rows(*, store: str = "") -> dict:
                 "via": event["via"],
                 "used_at": event["ts"],
                 "status": "missing",
+                "_store": event.get("store", ""),
+                "_observation": event.get("observation", {}),
             }
             if previous and previous["via"] != "read" and row["via"] == "read":
                 row["via"] = previous["via"]
@@ -109,16 +130,16 @@ def _rows(*, store: str = "") -> dict:
                 reason=event["reason"],
                 proposal=event.get("proposal", ""),
             )
+            if event.get("reviewer"):
+                rows[key]["reviewer"] = event["reviewer"]
+            else:
+                rows[key].pop("reviewer", None)
         else:
             raise ledger.LedgerError("Unexpected review record.")
     return {
         key: row
         for key, row in rows.items()
-        if not (
-            row["task"] in audits
-            and row["via"] == "read"
-            and row["skill"] not in usage.AUDIT_SKILLS
-        )
+        if not (row["task"] in audits and row["via"] == "read" and row["skill"] not in usage.AUDIT_SKILLS)
     }
 
 
@@ -127,8 +148,10 @@ def confirmed_tasks(task: str, skill: str, store: str) -> int:
     if not store:
         return 0
     tasks = {
-        r["task"] for r in _rows(store=store).values()
-        if r["skill"] == skill and r["session"]
+        r["task"]
+        for r in _rows(store=store).values()
+        if r["skill"] == skill
+        and r["session"]
         and (r["via"] in ("invoke", "declared") or r["status"] != "missing")
     }
     return len(tasks) if task in tasks else 0
@@ -151,7 +174,7 @@ def safe_reason(reason: str) -> bool:
 
 
 def assess(
-    task: str, skill: str, session: str, reason: str, proposal: str, ts: str
+    task: str, skill: str, session: str, reason: str, proposal: str, ts: str, *, plan: dict | None = None
 ) -> dict:
     check_names(task, skill)
     reason = " ".join(reason.split())
@@ -175,14 +198,40 @@ def assess(
         "reason": reason,
         "proposal": proposal,
     }
+    # A host can emit Stop while an independent reviewer is still preparing an edit.
+    # Link overlapping work for display. Never change what an existing ID would authorize.
+    if (plan and plan.get("tested") and row.get("reviewer") == "local" and row.get("proposal")
+            and row["_store"] and plan.get("store") == row["_store"]):
+        script_id = row["_observation"].get("script_id")
+        if any(hashlib.sha256(rel.encode()).hexdigest() == script_id for rel in plan["files"]):
+            entry["related_idea"] = row["proposal"]
     ledger.append(_checked_journal(), entry)
     return entry
+
+
+def related_edit(slug: str) -> str:
+    """Report the later edit without using the journal to grant or transfer a vote."""
+    if not slug or not journal().exists():
+        return ""
+    try:
+        return next((event["proposal"] for event in reversed(ledger.read_bodies(_checked_journal()))
+                     if event.get("related_idea") == slug), "")
+    except (ledger.LedgerError, OSError, ValueError, KeyError):
+        return ""
+
+
+def record_check(row: dict, ts: str, reason: str, proposal: str = "") -> dict:
+    """Caller holds the queue lock. An unverified outcome remains missing for coverage."""
+    event = dict(event="review", ts=ts, task=row["task"], skill=row["skill"], reviewer="local",
+                 status="proposed" if proposal else "missing", reason=reason, proposal=proposal)
+    ledger.append(_checked_journal(),event)
+    return event
 
 
 def report(session: str = "", task: str = "", skill: str = "") -> dict:
     rows = list(reversed(_rows().values()))
     items = [
-        r
+        {k:v for k,v in r.items() if not k.startswith("_")}
         for r in rows
         if (not session or r["session"] == session)
         and (not task or r["task"] == task)

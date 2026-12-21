@@ -1,6 +1,30 @@
 # How Skill-Forge reviews a proposal
 
-**A useful proposal answers two questions. Why change the skill? Which task in this project would benefit?** With the [project rules](../rules/AGENTS.md) in place, your agent checks both during the task. It can ask a second agent to challenge the idea when one is available. You decide what to apply. The optional `/skill-end` command gives you a recap.
+**Every proposal gives you a recommendation and a reason.** The card explains what would change, why the skill needs it and how it could help your work. With the [project rules](../rules/AGENTS.md) in place, your agent looks for useful changes during the task. The [local checks](review-coverage.md#what-the-local-engine-can-catch) can also flag a conflict with a documented rule. Neither path needs a correction from you or a `/skill-end` command. You decide what to apply.
+
+## Read the recommendation
+
+Imagine a store retries an order after a connection failure. A proposed test sends the same order twice. A useful card might say the following.
+
+> **Recommendation  APPROVE** — Reusing the order ID distinguishes a retry from a second purchase. (working agent)
+>
+> **What changes?** Send the same order ID twice and check that inventory drops only once.
+>
+> **How does this help your work?** The store retries failed requests. This test would catch a second stock deduction before release.
+
+What if the proposal instead blocks any two orders containing the same items? A reviewer could recommend **REJECT** because a customer can place two legitimate orders with identical contents.
+
+The card identifies who supplied the recommendation.
+
+| Source | Meaning |
+|---|---|
+| Working agent (`agent`) | The agent doing the task supplied an explicit recommendation. |
+| Independent review (`independent`) | A separate review passed the checks for this proposal and its evidence. |
+| Local guidance (`local`) | The offline engine used the available text, test case or execution evidence. This includes older proposals saved without an opinion. |
+
+The window keeps the recommendation and its reason visible while you scroll through the evidence and any prepared edit. The terminal puts them just above the decision prompt. The same summary is available for functional tests, routing changes and free-form suggestions. If the benefit is unclear, the card says so. A recommendation to reject leaves the proposal open for your decision.
+
+When a pending proposal is tied to specific files, the kit checks the original version. If it changed or cannot be verified, the card recommends rejection until you check the current version. Look in the details for the original opinion if the recommendation changed. Displaying the summary preserves the saved proposal and its history.
 
 ## Save a suggestion in one command
 
@@ -12,7 +36,7 @@ python3 engine/session_learning.py --propose --skill import-tests \
   --text 'Send the same order ID twice and check that inventory drops only once.'
 ```
 
-This saves a **pending** proposal with basic local guidance. No extra files, second agent or user input are required. The offline engine has no built-in model. With just a title and text it can spot a stated purpose or related words in the project. It recommends rejecting the suggestion as written if the benefit remains unsubstantiated. You can still accept it.
+This saves a **pending** proposal with basic local guidance. No extra files, second agent or user input are required. For an installed skill, short text can become the paragraph added on approval. Add `--suggestion-only` if you have an idea without a ready edit. The offline engine has no built-in model. It can recognize a stated purpose, a concrete example comparing the actual and expected result, or a routing case with a request to preserve. Related words in a project alone are weak evidence. Give the agent a concrete result to check whenever possible.
 
 For a more useful recommendation, the working agent can include what it verified in the current task. For example, it might submit the following instead.
 
@@ -114,14 +138,19 @@ The engine checks the case identifier and distinct agent IDs such as `writer-17`
 
 ## Let the person decide
 
-Use `--pending` to see open proposals with recommendations. The `--pending --json` summary omits the explanations. To read one proposal, replace `SLUG` with its full identifier.
+Run `--pending` for the cards. The compact `--pending --json` list includes `recommendation` for pending items and omits their explanations. To read one proposal, replace `SLUG` with its full identifier.
 
 ```bash
 python3 engine/session_learning.py --show SLUG
+python3 engine/session_learning.py --show SLUG --json
 ```
 
-**The person can disagree with any recommendation.** Wait for an explicit decision before recording `--decide SLUG` with `--decision accepted` or `--decision rejected`. Include the person's full name in `--by` and their reason in `--reason` (at least 10 characters). Proposals from 1.x can still be decided without resubmission.
+For a chat or voice interface, use `decision_summary` from the second command. It contains `what`, `why`, `benefit`, `recommendation` (`approve` or `reject`), `reason`, `source` and `language`. Present the reason even for an unfavorable recommendation. Use `--language en` or `--language pt-BR` to choose labels and built-in guidance. The author's own words stay in their original language.
 
-For [automatic application](automatic-application.md), pass the same edit, `--tested` report and any text checks when preparing the review packet and saving the proposal. A short `--text` improvement to an existing skill previews that paragraph for addition. Use `--instruction` or `--change-from` to keep the explanation separate. Check the receipt after acceptance. For an idea recorded with `--suggestion-only` or an older proposal without an edit, proceed immediately with [skill-creator](../skills/skill-creator/SKILL.md), test, include the proposal identifier in the log and record `--applied SLUG`.
+**The person can disagree with any recommendation.** Run `--review SLUG` to open the decision window or add `--terminal` for an interactive terminal. Only the person reviewing the proposal should operate those controls. If recording a decision given separately, wait for an explicit choice before using `--decide SLUG` with `--decision accepted` or `--decision rejected`. Include the person's full name in `--by` and their reason in `--reason` (at least 10 characters). Proposals from 1.x can still be decided without resubmission.
+
+For [automatic application](automatic-application.md), pass the same edit, `--tested` report and any text checks when preparing the review packet and saving the proposal. Use `--instruction` or `--change-from` to keep the explanation separate from the edit. Check the receipt after acceptance.
+
+An improvement generated by the local execution check is an idea without an attached edit. As with `--suggestion-only` and older suggestions without an edit, the agent must implement an accepted idea with [skill-creator](../skills/skill-creator/SKILL.md), test it, include the proposal ID in the log and record `--applied SLUG`. A separate [functional test proposal](automatic-application.md#automatic-functional-tests) follows its own workflow.
 
 **Privacy.** Your coding environment controls where its models run. Keep local hints private. Leave names, private paths, secrets, prompts and transcripts out of the packet. The saved proposal can include the selected facts and the review. Keep these files outside Git and directories the team bot can read. Its proposal tool returns counts only.

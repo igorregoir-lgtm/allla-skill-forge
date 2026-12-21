@@ -6,8 +6,8 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.12.0 applies it in the background and shows you what the tests proved.<br />
-  Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
+  Approve a prepared change once. Skill-Forge 2.13.0 applies it in the background and shows you what the tests proved.<br />
+  Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
 <p align="center">
@@ -25,6 +25,8 @@
 **Your agent looks for ways to improve its work, even when everything goes right.**
 
 [Enable automatic reviews](#quick-install) with **allla Skill-Forge** once per project. From then on, your agent reviews the *skills* it uses on each task. These are the instructions that guide its work. When it spots a way to get better results, **it proposes the change without waiting for you to ask**.
+
+**The answer was right. Did the skill get it right too?** Sometimes your agent has to redo a calculation to give you the right answer. With the [integration enabled](docs/review-coverage.md), Skill-Forge also checks what happened along the way. You can get a suggestion without reporting an error, asking for a review or running `/skill-end`.
 
 Imagine every test for your online store has passed. As your agent reviews the skill it used, it spots a gap. What happens if the connection drops and the store receives the same order twice?
 
@@ -46,7 +48,15 @@ What if the idea were to block orders with identical items? The recommendation w
 
 If you reject a proposal, your skill stays as it was.
 
-### What’s new in Skill-Forge 2.12.0?
+### What’s new in Skill-Forge 2.13.0?
+
+**A second look at the work behind the answer.** A skill counts five registrations. Your agent spots two duplicates and reports three people. With [activity tracking enabled](docs/review-coverage.md), Skill-Forge can catch that discrepancy and suggest counting each person once, even if the agent already marked the skill as fine.
+
+**See the recommendation before you decide.** The [review window](docs/proposal-review.md) explains what would change, how it helps your project and why it recommends approving or rejecting the proposal. You make the decision.
+
+**Pick up an interrupted update.** If the approved change is already in place but the receipt is missing, `--resume` or `--retry` can recheck the installed change and finish the record without applying it twice.
+
+### When a service is temporarily unavailable
 
 **Approve once, even if a service goes offline.** Imagine you approve an improvement and the service a test needs stops responding. If the test times out or reports a temporary outage, Skill-Forge restores the previous version and [tries again in the background](docs/automatic-application.md#automatic-retries). You can close the chat. When the test passes, the kit finishes the update using your original approval.
 
@@ -114,9 +124,11 @@ You can also run the following command from the installed kit folder. For a mark
 ./install.sh --rules-only "/path/to/project/CLAUDE.md"
 ```
 
-### Option C — Universal Multi-Agent Setup (Codex, Cursor, Grok CLI, Hermes, or Mixed)
+### Option C — Universal Multi-Agent Setup (Codex, Cursor, Grok Build, Hermes, or Mixed)
 
 **Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
+
+**To enable the automatic second check**, follow the [integration guide](docs/review-coverage.md). For Grok Build, merge the events from [hooks.json](integrations/grok/hooks.json) into `~/.claude/settings.json`. Keep your existing settings and avoid duplicate hooks. On Windows, use Git Bash with Python on PATH. For Hermes, enable the [plugin](integrations/hermes/skill-forge) in your active profile. Cursor has a separate integration for tracking use.
 
 **Did the agent suggest the wrong skill?** It can propose a [routing rule](docs/automatic-application.md#change-a-routing-rule) with examples of what should change and what should stay the same. After approval, the kit replays the requests and checks which skill it actually suggests first.
 
@@ -141,7 +153,7 @@ For any installation, use `--rules-only` to set up another project without chang
 
 **Already using the kit?** Run `--rules-only` again to update rules added by the installer. If you pasted an earlier version or edited the block, compare it with [the current rules](rules/AGENTS.md) and keep your customizations. If several agents share a project, add the rules once to each instruction file they use.
 
-**Your agent performs the review.** It must load the rules and have permission to run the engine and save proposals. Plugin hooks provide reminders and record usage. If saving fails, the rules tell your agent to share the suggestion in the conversation and say it was not saved. A task with no useful improvement can end without a proposal.
+**Your agent needs to load the rules and have permission to save proposals.** If saving fails, the rules ask the agent to share the idea in the conversation and explain what happened. With rules alone, tracking depends on your agent. Integrations let the engine observe use directly.
 
 From the kit folder, check saved proposals with `python3 engine/session_learning.py --pending`. Use the same data folder as the agent.
 
@@ -184,9 +196,16 @@ Run `python3 engine/session_learning.py --reviews` from the kit directory. Each 
 
 The weekly report highlights skills with missing reviews. Add `--task ID` to the command to inspect one task. Counts cover observed or declared uses. You can read the agent’s conclusion and decide whether you agree.
 
-**For Cursor and Hermes**, add the [optional integrations](docs/review-coverage.md) to capture use directly in the app. This makes skipped reviews visible. With just the project rules, usage tracking depends on the agent reporting each skill.
+**How does the second check work in Grok Build, Hermes, Claude Code and Antigravity?** With the [integrations active](docs/review-coverage.md), the engine follows the task in four steps.
 
-In our [workshop registration test](docs/automatic-review.md), Antigravity, Claude Code, Codex and Grok CLI independently suggested improvements. Cursor proposed a change to one skill and explained why another needed none in the same task. Hermes recorded reviews without suggestions in interactive chats, but missed an outdated instruction.
+1. It records which skill the agent opened or ran, including a direct call to the skill’s script.
+2. If the agent decided too early that nothing needed changing, running the script reopens the review.
+3. It looks for signs that the agent corrected or filled in the result, such as a total that differs from the script’s output.
+4. If a review is missing or the results conflict, it checks the available evidence again. When it can demonstrate a discrepancy, it saves a suggestion for your decision.
+
+**For example**, five forms may represent only three registrations. If the rules require a unique code and the script counts all five forms, the engine can suggest counting each code once. It can also spot missing required fields in a JSON result. Your agent remains free to suggest other improvements.
+
+The local check depends on receiving usage and completion events. If evidence is insufficient, the review stays open. An idea saved by the engine still needs to become a tested edit. See [how to check the results](docs/automatic-review.md).
 
 To remove only the rules added by the installer, use the same path as during setup. To remove only the links created by option C, run `./install.sh --remove`.
 
@@ -258,14 +277,14 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 ## Capability Matrix by Agent
 
-| Capability | Antigravity | Claude Code | Cursor | Codex, Grok CLI, Hermes |
+| Capability | Antigravity | Claude Code | Cursor | Codex, Grok Build, Hermes |
 |---|---|---|---|---|
 | 4 core skills | Automatic (plugin) | Automatic (plugin) | Via `./install.sh` (`~/.claude/skills`) | Via `./install.sh` |
 | `rules/AGENTS.md` | Plugin or `AGENTS.md` | Include in `CLAUDE.md` | Include in `AGENTS.md` | Include in `AGENTS.md` |
-| Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md` |
-| Usage tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Optional hook | Optional Hermes plugin. Agent declarations elsewhere |
-| Correction detection via hooks | Yes | Yes | No | No |
-| Skill assessment during each task | Rules and plugin reminders | Rules and plugin reminders | Rules and optional reminder | Rules and optional Hermes reminder |
+| Pre-step routing (`skill-match`) | Automatic hook | Automatic hook | Via `AGENTS.md` | Via `AGENTS.md`. Optional hook in Grok Build |
+| Usage tracking | Native (`hooks.json`) | Native (`.claude-plugin/hooks.json`) | Optional hook | Optional integration in Grok Build and Hermes. Agent declaration in Codex |
+| Correction detection via hooks | Yes | Yes | No | Optional in Grok Build |
+| Skill assessment during each task | Rules and second check | Rules and second check | Rules and optional reminder | Rules for all. Optional second check in Grok Build and Hermes |
 | Register a prepared functional test | On approval | On approval | On approval | On approval |
 | Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
@@ -279,13 +298,13 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 **Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
 
-**Have proposals from an earlier version?** You can still review them. The kit preserves their original contents and any decisions you already made.
+**See the recommendation when you decide, even on older proposals.** It stays above the details in the window and next to the decision prompt in the terminal. The summary explains in plain language what changes, how it helps your work and why the recommendation is to **approve** or **reject**. If information is missing, the summary flags the gap. Your history and past decisions stay intact. Other tools can display `decision_summary` from `--show SLUG --json` or read `recommendation` from `--pending --json`.
 
 ## What happens when you approve
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
-**2. Approve once.** Open the review window with the full proposal ID. Enter your name and reason and choose **Approve and apply**. The local queue keeps working after the window closes. You can check your receipt at any time.
+**2. Approve once.** Open the window with the full proposal ID. Enter your name and reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
@@ -363,6 +382,8 @@ A damaged ledger stops new proposals, decisions and applications. Preserve the d
 The level, stated plainly: the ledger reveals accidents, a cut tail and careless edits. Someone who controls the data directory can rewrite the ledger and its anchor together. For a record that resists that, keep the skills in a repository whose reviews the git host enforces (see above).
 
 ## Privacy
+
+The local check compares script output and the agent’s answer in memory. The automatic review record keeps signals such as counts, failures and identifiers derived for the task. It leaves out the full output. Reasons and proposals written by the agent are saved locally.
 
 By default the hooks keep, for each prompt, its length and a short hash, never its text. Set `SKILLFORGE_LOG_PROMPTS=1` to also keep the first characters of a prompt that corrected a skill or that no skill matched; any other value keeps the default. To remove text kept earlier, including by versions before 1.4.0:
 

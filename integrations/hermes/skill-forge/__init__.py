@@ -1,57 +1,235 @@
 """Optional Hermes adapter. Link this directory into the profile's plugins directory."""
 # ruff: noqa: N999 -- Hermes loads plugins by their manifest's directory name.
+import importlib.util
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
+from threading import Lock
 
 # Follow the plugin link back to the kit. Never execute a project-supplied script.
 _ENGINE = Path(__file__).resolve().parents[3] / "engine" / "session_learning.py"
 _SKILL_FILE = re.compile(r"(?:^|/)skills/(?:skill-forge/)?([^/]+)/SKILL\.md\Z")
 
 
+def _kit_module(name):
+    # Resolve trusted, stdlib-only helpers without putting the kit or project on Hermes's sys.path.
+    spec = importlib.util.spec_from_file_location("_skillforge_" + name, _ENGINE.with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_paths = _kit_module("paths")
+_operands = _kit_module("tool_events").operands
+_lock = Lock()
+_turns = {}
+_SKILL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+def _send(flag, event):
+    try:
+        response = subprocess.run(
+            [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), flag],
+            input=json.dumps(event), capture_output=True, encoding="utf-8", timeout=5, check=False,
+        )
+        if response.returncode == 0:
+            record = json.loads(response.stdout or "{}")
+            if isinstance(record, dict):
+                return record
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _cwd():
+    return Path(os.environ.get("TERMINAL_CWD") or os.getcwd()).expanduser().resolve()
+
+
+def _folder(path):
+    """Resolve both the original location and a profile link to the selected store."""
+    if not path:
+        return None
+    root = Path(path).expanduser().resolve()
+    if (root.parent == _paths.store_dir() and _SKILL.fullmatch(root.name)
+            and (root / "SKILL.md").is_file() and not (root / "SKILL.md").is_symlink()):
+        return root
+    return None
+
+
+def _command(command, base):
+    """Use the shared literal-command parser. Never execute client input."""
+    read, files = _operands(command, base)
+    if len(files) != 1 or not files[0]:
+        return None
+    file = files[0].resolve(strict=True)
+    if read:
+        if file.name.casefold() == "skill.md" and (root := _folder(file.parent)):
+            return root, None
+    elif file.is_file() and file.parent.name == "scripts" and (root := _folder(file.parent.parent)):
+        return root, file
+    return None
+
+
+def _terminal(args, data, status):
+    output, code = data.get("output"), data.get("exit_code")
+    if (not isinstance(output, str) or type(code) is not int or args.get("background")
+            or data.get("session_id") or data.get("timed_out") or data.get("interrupted")
+            or (status != "ok" and not (status == "error" and code > 0))):
+        return None
+    base = _cwd()
+    if args.get("workdir"):
+        base = (base / Path(args["workdir"]).expanduser()).resolve()
+    found = _command(args.get("command"), base)
+    if not found:
+        return None
+    root, script = found
+    if not script:
+        return (root, {"skill": root.name, "via": "read"}) if output.strip() and code == 0 else None
+    # The engine only needs the target, exit code and a bounded sample. Drop all arguments.
+    return root, {"command": shlex.quote(script.as_posix()), "cwd": str(base),
+                  "output": output[:8000] if code or len(output) <= 8000 else "", "exit_code": code}
+
+
 def _transform(tool_name, args, result, *, status="", session_id="", turn_id="", **kwargs):
-    """Only a successful skill load is evidence of use. Never infer a review."""
-    if (tool_name not in ("skill_view", "read_file") or status != "ok"
-            or not session_id or not turn_id or not isinstance(args, dict)):
+    """Track reported skill uses and actual executions. Hermes keeps the original result on None."""
+    if (tool_name not in ("skill_view", "read_file", "terminal") or not isinstance(args, dict)
+            or not all(isinstance(v, str) and v.strip() for v in (session_id, turn_id))):
         return None
     try:
         data = json.loads(result)
         if not isinstance(data, dict) or data.get("error") or data.get("success") is False:
             return None
-        if tool_name == "skill_view":
-            if args.get("file_path") or data.get("success") is not True:
+        if tool_name == "terminal":
+            found = _terminal(args, data, status)
+            if not found:
                 return None
-            skill, via = data.get("name"), "invoke"
-        else:
-            match = _SKILL_FILE.search(str(args.get("path", "")).replace("\\", "/"))
-            if not match or not data.get("content") or data.get("is_binary"):
-                return None
-            skill, via = match.group(1), "read"
-        if not isinstance(skill, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", skill):
+            root, fields = found
+        elif status != "ok":
             return None
+        elif tool_name == "skill_view":
+            skill = data.get("name")
+            if (args.get("file_path") or data.get("success") is not True
+                    or not isinstance(skill, str) or not _SKILL.fullmatch(skill)):
+                return None
+            directory = data.get("skill_dir")
+            root = _folder(directory)
+            if directory and (not root or root.name != skill) and (_paths.store_dir() / skill / "SKILL.md").is_file():
+                return None
+            fields = {"skill": skill, "via": "invoke"}
+        else:
+            path = data.get("path") or args.get("path")
+            if not isinstance(path, str) or not data.get("content") or data.get("is_binary"):
+                return None
+            match = _SKILL_FILE.search(path.replace("\\", "/"))
+            doc = (_cwd() / Path(path).expanduser()).resolve()
+            root = _folder(doc.parent) if doc.name.casefold() == "skill.md" else None
+            skill = root.name if root else match.group(1) if match else ""
+            if not _SKILL.fullmatch(skill):
+                return None
+            if not root and doc.is_file() and (_paths.store_dir() / skill / "SKILL.md").is_file():
+                return None
+            fields = {"skill": skill, "via": "read"}
 
-        event = {"session_id": session_id, "turn_id": turn_id, "skill": skill, "via": via}
-        response = subprocess.run(
-            [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), "--hermes-tool"],
-            input=json.dumps(event), capture_output=True, encoding="utf-8", timeout=5, check=False,
-        )
-        if response.returncode == 0:
-            notice = json.loads(response.stdout).get("additional_context")
-            if isinstance(notice, str) and notice:
-                data["skill_forge"] = notice
-                return json.dumps(data, ensure_ascii=False)
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        key = session_id, turn_id
+        with _lock:
+            active = _turns.pop(key, set())
+            # A read can be an inventory or intentional maintenance. Protect real use only.
+            if root and fields.get("via") != "read":
+                active.add(root)
+            _turns[key] = active
+            if len(_turns) > 128:
+                _turns.pop(next(iter(_turns)))
+        record = _send("--hermes-tool", dict(fields, session_id=session_id, turn_id=turn_id))
+        notice = record.get("additional_context") if record else None
+        if isinstance(notice, str) and notice:
+            data["skill_forge"] = notice
+            return json.dumps(data, ensure_ascii=False)
+    except (OSError, RuntimeError, ValueError, TypeError):
         pass
-    # Hermes interprets None as "preserve the original tool result".
+    return None
+
+
+def _finish(session_id="", turn_id="", assistant_response="", **kwargs):
+    """A normal reply and the shutdown callbacks can refer to the same turn."""
+    if not isinstance(session_id, str) or not session_id:
+        return
+    with _lock:
+        keys = [k for k in _turns if k[0] == session_id and (not turn_id or k[1] == turn_id)]
+        for key in keys:
+            del _turns[key]
+    for _, turn in keys:
+        response = assistant_response[:8000] if turn_id and isinstance(assistant_response, str) else ""
+        sent = _send("--hermes-stop", dict(session_id=session_id, turn_id=turn, response=response))
+        if sent is None and turn_id:
+            # An interrupted transport can recover at session end. Never retain the response.
+            with _lock:
+                _turns.setdefault((session_id, turn), set())
+
+
+def _targets(tool, args, task):
+    """Use Hermes's own name, category and workspace resolution, including batch operations."""
+    if tool == "skill_manage":
+        from tools.skill_manager_tool import _find_skill
+
+        operations = args.get("operations") or [args]
+        for op in operations:
+            if not isinstance(op, dict) or op.get("action") not in ("edit", "patch", "delete", "write_file", "remove_file"):
+                continue
+            name = op.get("name") or args.get("name")
+            if isinstance(name, str) and name and (candidate := _find_skill(name)):
+                yield Path(candidate["path"]).resolve()
+        return
+
+    from tools.file_tools import _resolve_or_none
+
+    path = args.get("path")
+    if isinstance(path, str) and path and (real := _resolve_or_none(path, task)):
+        yield Path(real)
+    if tool == "patch" and args.get("mode") == "patch" and isinstance(args.get("patch"), str):
+        from tools.file_tools import _collect_v4a_header_paths
+
+        paths = _collect_v4a_header_paths(args["patch"])
+        if isinstance(paths, tuple):
+            _, contents, entries = paths
+            for group, entry in ((contents, False), (entries, True)):
+                for path in group:
+                    if real := _resolve_or_none(path, task, entry=entry):
+                        yield Path(real)
+
+
+def _guard(tool_name, args, *, task_id="", session_id="", turn_id="", **kwargs):
+    if tool_name not in ("patch", "write_file", "skill_manage") or not isinstance(args, dict):
+        return None
+    try:
+        with _lock:
+            active = tuple(_turns.get((session_id, turn_id), ()))
+        if active:
+            for path in _targets(tool_name, args, task_id):
+                for root in active:
+                    if path.is_relative_to(root):
+                        return {"action": "block", "message": (
+                            f"Keep the installed skill {root.name} unchanged during this task. "
+                            "Correct the deliverable, test on a disposable copy and submit the change "
+                            "with --propose --task using the Skill-Forge notice. Only a person can approve it."
+                        )}
+    except (ImportError, TypeError, ValueError, RuntimeError, OSError, KeyError):
+        # Unavailable host APIs must not disable unrelated edits in an older client.
+        pass
     return None
 
 
 def _reminder(**kwargs):
     return {"context": (
         "Skill-Forge project workflow. If you use a skill, check it against the project and actual results. "
+        "Assess EACH skill after checking the actual result. Revisit an earlier conclusion after "
+        "a new execution. If you corrected or supplemented the result, look for a reusable change. "
         "Before answering, use the terminal to record the assessment for EACH skill. "
+        "Read the response: an existing proposal ID from the engine supersedes an earlier assessment. "
+        "Show that ID, the everyday change, benefit and recommendation. Do not duplicate a proposal. "
         "The skill_forge field in the tool result gives the task ID and exact command. "
         "Use that complete command, including its root lookup, for every step. Each terminal can start "
         "without SF_ROOT. If the path resolves to /engine/session_learning.py, retry using the full "
@@ -91,4 +269,8 @@ def _reminder(**kwargs):
 
 def register(ctx):
     ctx.register_hook("pre_llm_call", _reminder)
+    ctx.register_hook("pre_tool_call", _guard)
     ctx.register_hook("transform_tool_result", _transform)
+    ctx.register_hook("post_llm_call", _finish)
+    ctx.register_hook("on_session_end", _finish)
+    ctx.register_hook("on_session_finalize", _finish)

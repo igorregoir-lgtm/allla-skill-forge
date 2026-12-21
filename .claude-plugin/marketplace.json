@@ -8,7 +8,7 @@
     {
       "name": "allla-skill-forge",
       "source": "./",
-      "description": "Your agent reviews its skills and proposes improvements automatically. Approve a prepared edit once. Skill-Forge applies it in the background and shows whether the same case failed before and passed after the change. Works with Antigravity, Claude Code, Codex, Cursor, Grok CLI, and Hermes."
+      "description": "Your agent reviews its skills and proposes improvements automatically. Approve a prepared edit once. Skill-Forge applies it in the background and shows whether the same case failed before and passed after the change. Works with Antigravity, Claude Code, Codex, Cursor, Grok Build, and Hermes."
     }
   ]
 }
