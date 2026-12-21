@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 
@@ -166,6 +166,13 @@ _HOOK_FALLBACK_OUTPUT = {
     "hermes_tool": "{}",
     "agy_stop": '{"decision": "allow"}',
 }
+
+
+RETRY_DELAYS = (5, 30, 120, 600)
+
+
+def _retry_now():
+    return datetime.now(timezone.utc)
 
 
 def _now_iso() -> str:
@@ -856,6 +863,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         via = "interactive-review"
     detached = bool(batch or getattr(args, "background", False))
     inline = args.decision == "accepted" and not detached
+    wakeups = []
     with (_application_lock() if inline else contextlib.nullcontext()), _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
@@ -909,7 +917,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
             if not inline and not getattr(args, "as_json", False):
                 print("Queued for background checks. Use --pending to follow progress.", flush=True)
         elif args.decision == "accepted" and "change" in prop:
-            result = _apply_accepted(fpath, prop)
+            result = _apply_accepted(fpath, prop, wakeups=wakeups)
         elif args.decision == "accepted" and not getattr(args, "as_json", False):
             if _test_suggestion_store(prop):
                 if prop["advice"].get("test_base"):
@@ -922,10 +930,7 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         # Release the state lock while the author works. A concurrent rejection
         # must still be able to withdraw this request.
         result = cmd_resume(only=slug)
-    if inline and (queued or "change" in prop):
-        receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
-        return result or receipt_code
-    if queued:
+    if (queued and not inline) or wakeups:
         try:
             _launch_worker()
         except (OSError, subprocess.SubprocessError) as exc:
@@ -933,9 +938,22 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
             if getattr(args, "as_json", False):
                 cmd_receipt(slug, True, args.language)
             return EXIT_ERROR
+    if inline and (queued or "change" in prop):
+        receipt_code = cmd_receipt(slug, getattr(args, "as_json", False), getattr(args, "language", ""))
+        return result or receipt_code
     if getattr(args, "as_json", False):
         return cmd_receipt(slug, True, args.language)
     return 0
+
+
+def _retryable_test(prop, attempt, selection):
+    """Delay only a rolled-back improvement with explicit transient test results."""
+    tests = attempt.get("functional", {}).get("tests", [])
+    failures = [t for t in tests if t["status"] != "passed"]
+    return (prop["kind"] == "improve" and prop["change"]["mode"] != "functional-test"
+            and attempt.get("stage") == "functional" and attempt.get("rollback") == "restored"
+            and attempt["functional"].get("retryable") is True and bool(selection.get("tests"))
+            and bool(failures) and all(t.get("reason") == "timeout" or t.get("exit_code") == 75 for t in failures))
 
 
 def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Optional[bool]) -> dict:
@@ -950,6 +968,21 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
         body["error"] = report["error"]
     elif success:
         body.update(report)
+    if not success:
+        # No installed edit to undo. The normal staged commit recovers an interrupted queue write.
+        try:
+            _commit(fpath, updated, body)
+        except OSError:
+            if "retry" not in report:
+                raise
+            # A Windows reader can briefly block the last rename after the ledger committed.
+            # Reconcile under the same lock before deciding whether a worker must be woken.
+            _settle_interrupted()
+            states, _, problems = _ledger_view(start=False)
+            if (problems or _ledger_refusal(updated, states)
+                    or _find_single_proposal(prop["slug"]) != dict(updated, _file=str(fpath))):
+                raise
+        return updated
     # The queue lock hides the intermediate projection. A failed write can still undo the edit.
     _atomic_write_json(fpath, updated)
     try:
@@ -960,7 +993,7 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
         raise
 
 
-def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None) -> int:
+def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None, wakeups=None) -> int:
     author = test_preparation.requested(prop)
     if (prop["status"] != "accepted" or prop.get("applied") or ("change" not in prop and not author)
             or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
@@ -1024,9 +1057,14 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
     with (_queue_lock() if background else contextlib.nullcontext()):
         states, applied, _ = _ledger_view(start=False)
         lineage = _approved_lineage(prop, states, applied)
-    attempts, selection = [], {}
-    for number in (1, 2):
+    progress = prop.get("application", {})
+    retry = progress.get("retry")
+    attempts = list(progress["attempts"]) if retry else []
+    selection = {"binding": progress["retry_binding"]} if retry else {}
+    for number in ((len(attempts) + 1,) if retry else (1, 2)):
         attempt = {"number": number, "started_at": _now_iso()}
+        if retry:
+            attempt["retry_number"] = retry["number"]
         attempts.append(attempt)
         rejection = {}
         try:
@@ -1050,15 +1088,27 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None)
                 # apply() has unwound. Retry the exact same sealed bytes, never the vote.
                 time.sleep(0.2)
                 continue
-            print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
-                  file=sys.stderr)
+            report = {"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
+                      "functional": attempt.get("functional", {"status": "not_run", "tests": []})}
+            if wakeups is not None and _retryable_test(prop, attempt, selection):
+                used = retry["number"] if retry else 0
+                if used < len(RETRY_DELAYS):
+                    due = _retry_now() + timedelta(seconds=RETRY_DELAYS[used])
+                    report.update(state="queued", destination=_destination(), batch=progress.get("batch", ""),
+                                  retry_binding=selection["binding"],
+                                  retry={"number": used + 1, "limit": len(RETRY_DELAYS), "due_at": due.isoformat()})
+                else:
+                    report["retry_exhausted"] = True
             try:
-                recorded = record({"error": reason, "attempts": attempts, "checks": attempt.get("checks", []),
-                                   "functional": attempt.get("functional", {"status": "not_run", "tests": []})},
-                                  False, exc)
+                recorded = record(report, False, exc)
             except (OSError, ledger.LedgerError):
                 print("Could not record the failure. Check --verify-chain.", file=sys.stderr)
                 return EXIT_ERROR
+            if "retry" in report:
+                wakeups.append(due)
+                return 0
+            print("Accepted, application failed: %s. Check the files before --retry %s" % (reason, prop["slug"]),
+                  file=sys.stderr)
             if rejection.get("outputs"):
                 _keep_failure_evidence(recorded, attempt, rejection)
             return EXIT_ERROR if isinstance(exc, (OSError, ledger.LedgerError)) else EXIT_REFUSED
@@ -1161,15 +1211,31 @@ def _approved_lineage(prop, states, applied):
 def cmd_resume(*, only=None):
     """The verified acceptances are the durable queue. A wake-up never carries an edit."""
     result = 0
+    while True:
+        wakeups = []
+        result = _drain_once(only, wakeups) or result
+        if not wakeups:
+            return result
+        # Other approvals, withdrawals and installations proceed during the wait.
+        time.sleep(max(0, (min(wakeups) - _retry_now()).total_seconds()))
+
+
+def _drain_once(only, wakeups):
+    result = 0
     with _application_lock():
         with _queue_lock():
             problems = ledger.verify(paths.ledger_path())
             if problems:
                 return _refuse_on_ledger(problems, "--resume")
-            # Approval order, even for two clicks during the same second.
-            jobs = [b["slug"] for b in ledger.read_bodies(paths.ledger_path())
-                    if b.get("event") == "accepted" and "application_sha" in b]
-            pending = {p["slug"] for p in _load_proposals() if p["status"] == "accepted" and not p.get("applied")}
+            # Only the ledger can exclude a job. An inline approval can join the queue
+            # later, and a missing or altered proposal must still be reported.
+            bodies = ledger.read_bodies(paths.ledger_path())
+            states, _, problems = _replay(bodies)
+            if problems:
+                return _refuse_on_ledger(problems, "--resume")
+            jobs = [b["slug"] for b in bodies if b.get("event") == "accepted"]
+            pending = {slug for slug, state in states.items() if state.get("status") == "accepted"
+                       and not state.get("applied") and "application_sha" in state}
         for slug in jobs:
             if slug not in pending or (only is not None and slug != only):
                 continue
@@ -1190,12 +1256,26 @@ def cmd_resume(*, only=None):
                     print("Use the original data folder, store and log for " + slug, file=sys.stderr)
                     result = EXIT_REFUSED
                     continue
-                previous = _previous_append(prop, states, applied)
                 path = Path(prop.pop("_file"))
+                if "retry" in progress:
+                    if progress["state"] == "running":
+                        # A crash may have happened after installation. Never replay an uncertain write.
+                        stopped = {k: v for k, v in progress.items() if k not in ("state", "retry", "retry_binding")}
+                        stopped["error"] = "automatic retry interrupted, inspect the installation"
+                        _record_attempt(path, prop, _now_iso(), stopped, False)
+                        result = EXIT_REFUSED
+                        continue
+                    due = datetime.fromisoformat(progress["retry"]["due_at"])
+                    if due > _retry_now():
+                        wakeups.append(due)
+                        continue
+                    previous = progress.get("previous_append")
+                else:
+                    previous = _previous_append(prop, states, applied)
                 if progress["state"] == "queued":
                     prop = _record_attempt(path, prop, _now_iso(), dict(progress, state="running"), None)
             # No queue lock across file checks, synchronization, log I/O or rollback.
-            code = _apply_accepted(path, prop, background=True, previous=previous)
+            code = _apply_accepted(path, prop, background=True, previous=previous, wakeups=wakeups)
             result = code or result
     return result
 
@@ -1432,7 +1512,7 @@ def cmd_receipt(slug, as_json=False, language=""):
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
                   functional_verified=verified, application=app, summary=summary,
                   effect_verified=applied and proposal_acceptance.verified(app))
-    if prop["status"] == "accepted" and not applied and app.get("unverified_link"):
+    if prop["status"] == "accepted" and not applied and (app.get("unverified_link") or app.get("retry_exhausted")):
         result["next_action"] = "--retry " + slug
     elif (prop.get("advice", {}).get("test_base") and "change" not in prop
             and prop["status"] != "rejected" and app.get("state") not in ("queued", "running")):
@@ -1552,7 +1632,8 @@ def cmd_pending(args: argparse.Namespace) -> int:
                    (test_preparation.requested(p) and test_preparation.enabled()) else {}),
                 **({"test_suggestion": True} if _test_suggestion_store(p) else {}),
                 **({"background": p["application"]["state"]} if "state" in p.get("application", {}) else {}),
-                **({"application_error": p["application"]["error"]}
+                **({"retry": p["application"]["retry"]} if "retry" in p.get("application", {}) else
+                   {"application_error": p["application"]["error"]}
                    if "error" in p.get("application", {}) else {}),
             }
             for p in pending + accepted_unapplied

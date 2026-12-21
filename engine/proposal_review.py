@@ -253,6 +253,9 @@ def application_summary(proposal: dict, pt: bool) -> str:
             status = "Teste cadastrado. A skill continua intacta." if pt else "Test registered. The skill is unchanged."
         else:
             status = "Alteração aplicada." if pt else "Update applied."
+            if any(a.get("retry_number") for a in app.get("attempts", [])):
+                status += (" O kit retomou a aplicação com a aprovação original." if pt else
+                           " The kit resumed using the original approval.")
     elif proposal.get("status") == "rejected":
         status = "Proposta rejeitada." if pt else "Proposal rejected."
     elif proposal.get("status") == "pending":
@@ -268,6 +271,17 @@ def application_summary(proposal: dict, pt: bool) -> str:
                 f"Restaure a pasta original e use --retry {slug}." if pt else
                 f"Approval saved. Could not verify the {name} folder. "
                 f"Restore the original folder and use --retry {slug}.")
+    elif app.get("retry"):
+        retry = app["retry"]
+        number, limit, due = retry["number"], retry["limit"], retry["due_at"]
+        if app.get("state") == "running":
+            return (f"Retomada automática {number} de {limit} em andamento." if pt else
+                    f"Automatic retry {number} of {limit} in progress.")
+        return (f"Aprovação mantida. Versão anterior restaurada. Retomada automática {number} de {limit} em {due}."
+                if pt else f"Approval saved. Previous version restored. Automatic retry {number} of {limit} due {due}.")
+    elif app.get("retry_exhausted"):
+        status = ("Limite de tentativas atingido. Confira a falha antes de usar --retry." if pt else
+                  "Automatic retries exhausted. Inspect the failure before using --retry.")
     elif app.get("error"):
         status = "Aceita, mas a aplicação falhou." if pt else "Accepted, but application failed."
     else:

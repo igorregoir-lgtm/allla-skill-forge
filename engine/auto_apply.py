@@ -258,6 +258,24 @@ def _log_path(folder: Path) -> Path:
     return log
 
 
+def _retry_binding(base, candidate, destinations, tests):
+    # Only the fingerprint crosses processes. The registered paths and case stay local.
+    return digest(ledger.canon({
+        "base": base,
+        "candidate": {rel: digest(content) for rel, content in candidate.items()},
+        "links": [(os.path.normcase(str(path)), label) for path, label in destinations],
+        "tests": tests,
+    }))
+
+
+def _check_retry_sources(folder, tests):
+    for test in tests:
+        if "script" in test:
+            raw = functional_tests._source(Path(test["script"]), folder.parent)
+            if digest(raw) != test["sha256"]:
+                raise ValueError("registered test changed during automatic retry")
+
+
 @contextlib.contextmanager
 def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None,
           rejection=None, lineage=frozenset()):
@@ -299,6 +317,13 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 previous or found["SKILL.md"] in lineage):
             raise ValueError("target changed since proposal")
     candidate = before if testing else _result(plan, before)
+    resuming = "retry_number" in attempt
+    if resuming:
+        tests = functional_tests.list_tests(folder.name)
+        if not tests or _retry_binding(found, candidate, destinations, tests) != selection["binding"]:
+            raise ValueError("approved retry inputs changed")
+        _check_retry_sources(folder, tests)
+        selection["tests"] = tests
     attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
     if not testing:
         acceptance = proposal_acceptance.start(plan, before, candidate, attempt, folder.name)
@@ -366,6 +391,8 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != registration["sha256"]):
                 raise ValueError("generated test registration changed")
             if functional["status"] not in ("passed", "not_configured"):
+                if not testing and selection is not None and selection.get("tests") and functional.get("retryable"):
+                    selection.setdefault("binding", _retry_binding(found, candidate, destinations, selection["tests"]))
                 if outputs:
                     rejection.update(candidate=dict(candidate), changes=dict(changed), outputs=outputs,
                                     before=None if before["SKILL.md"] is None else digest(before["SKILL.md"]))
@@ -392,8 +419,10 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             originals[log] = prior, log_mode, updated
             if log.read_bytes() != updated:
                 raise ValueError("change log verification failed")
-            if testing and functional_tests.list_tests(folder.name) != selection["tests"]:
+            if (testing or resuming) and functional_tests.list_tests(folder.name) != selection["tests"]:
                 raise ValueError("registration no longer matches the tested case")
+            if resuming:
+                _check_retry_sources(folder, selection["tests"])
             attempt["stage"] = "receipt"
             yield {"checks": checks, "functional": functional, "links": links,
                    "installed_sha256": attempt["installed_sha256"],

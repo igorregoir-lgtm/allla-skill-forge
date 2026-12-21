@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.11.1 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.12.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -46,7 +46,13 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Se você rejeitar a proposta, a skill fica como estava.
 
-### O que mudou no Skill-Forge 2.11.1?
+### O que mudou no Skill-Forge 2.12.0?
+
+**Uma aprovação basta, mesmo se um serviço sair do ar.** Imagine que você aprove uma melhoria e um serviço usado pelo teste pare de responder. Se o teste exceder o tempo limite ou sinalizar uma falha temporária, o Skill-Forge restaura a versão anterior e [volta a tentar em segundo plano](docs/automatic-application.md#automatic-retries). Pode fechar a conversa. Quando o teste passar, o kit conclui a atualização com a sua aprovação original.
+
+**Você continua no controle durante a espera.** O comprovante mostra quando será a próxima tentativa. Enquanto a melhoria estiver na fila, você pode retirar a aprovação. Se o teste identificar um erro de funcionamento, o kit para e registra o que aconteceu.
+
+### Outras formas de acompanhar as melhorias aprovadas
 
 **Aprove dois acréscimos à mesma skill, mesmo em dias diferentes.** Imagine que uma proposta acrescente uma verificação de pedidos repetidos e outra, de cancelamentos. As duas partiram da mesma versão. O Skill-Forge pode incluir o segundo parágrafo sem perder o primeiro quando o histórico confirma que só houve acréscimos aprovados nesse intervalo. Se alguém editou o arquivo por fora ou o substituiu, o kit pausa a atualização para revisão.
 
@@ -318,7 +324,9 @@ Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadas
 
 **Se algo der errado**, o Skill-Forge preserva sua aprovação. Consulte o motivo em `--pending`. Se a pasta do Hermes sumiu, foi substituída ou redirecionada, o kit pausa a atualização e preserva os demais perfis. Restaure a pasta original ou, se o Codex estava indisponível, restabeleça o acesso. Depois, use `--retry "<slug>"` com o identificador completo da proposta. O kit reutiliza o teste anexado ou pede ao Codex que crie o teste que falta, se você aprovou essa opção.
 
-Ao atualizar uma skill, o kit faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior. Depois de resolver o problema, o agente pode repetir a mesma edição. Se a edição mudar, você recebe uma nova proposta.
+**O kit pode retomar a aplicação quando uma falha temporária passa.** Se um teste funcional cadastrado retornar o código `75` ou exceder o limite de tempo durante a aplicação de uma melhoria preparada para uma skill existente, o Skill-Forge tenta restaurar a versão anterior. Se o problema persistir após duas tentativas e a restauração tiver sido concluída, o kit agenda novas tentativas em segundo plano. Sua aprovação continua valendo e você pode fechar o aplicativo em que aprovou a proposta. Consulte `--pending --json` ou `--receipt SLUG --json` para ver a próxima tentativa agendada.
+
+Se o teste apontar um resultado errado ou as tentativas agendadas acabarem, confira a falha e corrija a causa antes de usar `--retry SLUG`. Depois de uma interrupção, como a reinicialização da máquina, use `--resume` na instalação original para retomar a fila. Veja [os critérios e prazos das tentativas automáticas](docs/automatic-application.md#automatic-retries).
 
 **Quer ler a mensagem do teste?** Na pasta do kit, substitua `<slug>` pelo identificador completo da proposta. O comando apenas consulta os dados locais. A skill e a sua decisão permanecem como estavam.
 

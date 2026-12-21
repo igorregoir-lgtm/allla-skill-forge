@@ -220,11 +220,14 @@ class OnApplication(KitEnvCase):
         self.decide(code=0)
         self.assertEqual(self.folders(), [])
 
-    def test_timeout_in_both_attempts_keeps_the_partial_output_once(self):
+    def test_only_terminal_timeout_keeps_the_partial_output_once(self):
         self.register("import time\nprint(%r, flush=True)\ntime.sleep(30)\n" % MARK, timeout=1)
-        self.decide()
+        with mock.patch.object(sf, "_launch_worker"), mock.patch.object(sf, "RETRY_DELAYS", (0,)):
+            self.assertEqual(self.main("--decide", self.slug, *YES)[0], 0)
+            self.assertEqual(self.folders(), [])
+            self.assertEqual(self.main("--resume")[0], 2)
         found, = self.evidence()
-        self.assertEqual(found["attempt"], 2)
+        self.assertEqual(found["attempt"], 3)
         self.assertEqual((found["tests"][0]["status"], found["tests"][0]["reason"]), ("error", "timeout"))
         self.assertIn(MARK, found["outputs"]["occupancy"])
 

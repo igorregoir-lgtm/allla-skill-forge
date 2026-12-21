@@ -1,8 +1,8 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.11.1 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.12.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
-By default the single-decision command `--decide` waits for the checks, installation, search refresh, link verification and receipt. Interactive `--review` runs those steps in the background. Both work after the chat ends. A recommendation or a request to see the queue leaves the skill unchanged.
+The single-decision command `--decide` waits for the first round of checks and returns a receipt. Interactive `--review` runs the checks in the background. If the first round schedules an [automatic retry](#automatic-retries), an independent worker takes over and the approval command can exit. A recommendation or a request to see the queue leaves the skill unchanged.
 
 ## Recover the installed Hermes profile
 
@@ -20,13 +20,21 @@ The local process starts on approval. It can finish after the review closes. Eac
 
 | To check | Use with `engine/session_learning.py` |
 |---|---|
-| Decisions and outstanding edits | `--pending --json` shows `background` as `queued` or `running`, and `application_error` on failure. |
+| Decisions and outstanding edits | `--pending --json` shows `background` as `queued` or `running`, and `application_error` on failure. See [automatic retries](#automatic-retries) for scheduled work. |
 | A specific result | `--receipt SLUG` checks the history and summarizes the result. Add `--json` for tools. |
-| Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. |
+| Interrupted work | `--resume` drains queued and interrupted jobs in the foreground using the original data folder, store and log. A later interactive approval also wakes the queue. If the worker stopped during an active retry, inspect the installation before retrying. |
 | A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
 | History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
 
 Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs Python with Tk and a desktop. On machines without either, use an interactive terminal.
+
+## Automatic retries
+
+An accepted, sealed edit to an existing skill qualifies when a registered functional test explicitly returns exit code `75` or exceeds its time limit, and the kit successfully restores the previous version. The first round can try the edit twice in quick succession. After that round, a persistent eligible failure schedules up to four more attempts, with delays of 5, 30, 120 and 600 seconds in order. Creating a skill, creating a test and manually running `--retry` are outside this schedule.
+
+An independent worker waits without holding the queue or application locks. You can close the approving process while it waits, and other approved edits can proceed. Before each retry, the kit checks that the acceptance is still active and verifies the approved bytes, the base version, the original destination and the registered tests. The same approval covers the entire schedule. To withdraw it before application, record a rejection. If the machine or worker stops, run `--resume` with the original data folder, store and log to continue the saved queue. If the interruption occurred during a retry already marked `running`, the engine stops that edit for inspection because a write may already have occurred.
+
+Use `--pending --json` or `--receipt SLUG --json` to see the retry. The fields `retry.number`, `retry.limit` and `retry.due_at` give the scheduled attempt number, limit and due time. If the outcome is an ordinary rejection or the schedule runs out, the kit stops. A result marked `retry_exhausted` means the schedule ran out. Inspect the failure and resolve the cause before using `--retry SLUG`. A terminal timeout can retain [private local evidence](#local-evidence-of-a-rejection). For a temporary failure that schedules a retry, the kit records the attempt without saving the candidate or test output as failure evidence.
 
 ## What the agent tests and what the engine checks
 
@@ -60,7 +68,7 @@ def check(document, module):
 
 The same case runs on the original, the candidate and the installed version. The Python test must also detect empty and broken controls. A failing candidate stops the edit. An installed failure rolls it back. An execution error cannot prove the old version failed. A test that already passed can protect an existing result, but leaves the improvement unproven. The engine records the case digest and outcomes under `application.acceptance`. It never executes commands from a JSON case.
 
-An app can append `--background --json` to a single human acceptance of a prepared edit. It can then close without holding the queue open. The worker resolves the destination before leaving the caller’s folder. Check the receipt again for the final result. If startup fails, the vote stays in the queue for `--resume`. The default single-decision command still waits for completion.
+An app can append `--background --json` to a single human acceptance of a prepared edit. It can then close without holding the queue open. The worker resolves the destination before leaving the caller’s folder. Check the receipt again for the final result. If startup fails, the vote stays in the queue for `--resume`. The default single-decision command waits for the first round and returns success if it schedules an automatic retry. Check the receipt to tell a queued retry from a completed application.
 
 ### Change a routing rule
 
@@ -194,7 +202,7 @@ Use `application.functional.tests` for individual outcomes and `application.atte
 
 ### Local evidence of a rejection
 
-When a registered test rejects an application, or times out on both attempts, the engine tries to save evidence under `failures/<slug>/` in the state folder (`~/.skillforge/state` by default). It does this after rollback and receipt recording. The folders are private to your account on macOS and Linux (0700 for folders and 0600 for files).
+When a registered test rejects an application or ends in a terminal timeout, the engine tries to save evidence under `failures/<slug>/` in the state folder (`~/.skillforge/state` by default). It does this after rollback and receipt recording. Evidence is saved only when the application has stopped. The folders are private to your account on macOS and Linux (0700 for folders and 0600 for files).
 
 - `candidate/` holds the proposed files. The limit is 4 MiB and 1,000 files. If the candidate exceeds either limit, the kit keeps just the changes when they fit. Otherwise it omits the files.
 - `output-<test>.txt` keeps the first 8 KiB and last 24 KiB of each captured output, for up to 16 failed cases.
@@ -307,6 +315,6 @@ The result was one applied proposal, one log row, three matching history events 
 - Before writing, the engine verifies the queue and the selected store, the original `SKILL.md` and the affected files. It checks the candidate's header, size, bundled script references, Python syntax and JSON. It repeats the checks on the saved bytes. No commands from proposals are run. The approved files must still match after synchronization.
 - `--show "<slug>" --json` includes the receipt under `application`. It records checks, verified tool names in `links`, file hashes and the log row fingerprint. `--verify-chain` checks the proposal history and matching log rows. It does not certify that later edits to installed skills were authorized. Local file access and names alone do not authenticate a human. Keep the host's required reviews for shared repositories.
 - On an ordinary failed check or write the engine keeps the acceptance, attempts to restore its own writes and records the problem. It will not overwrite a concurrent edit while restoring. Inspect any incomplete restoration and the history before retrying. Each individual file replacement is atomic. A power loss, a failed ledger write or a competing editor can require restoring matching backups. Keep backups of the store, log and queue.
-- A timeout, an explicit temporary failure or a recoverable file operation can trigger one automatic retry when safe. The engine keeps the approval and records both attempts. A failed functional test triggers restoration of the previous version. A skill without a registered test can still be updated.
+- A timeout, an explicit temporary failure or a recoverable file operation can trigger an immediate retry when safe. Only the qualifying registered-test failures described under [automatic retries](#automatic-retries) can schedule later attempts. A skill without a registered test can still be updated.
 - If the problem persists, resolve the cause and run `python3 engine/session_learning.py --retry "<slug>"`. This reuses the recorded decision and cannot take a different edit. To withdraw an unapplied acceptance, record a rejection. If the proposed contents or base version must change, make a fresh proposal. A recorded automatic plan cannot be closed manually with `--applied`.
 - Explicit ideas without edits, missing targets, legacy text-only records and retirements still use the active agent and [skill-creator](../skills/skill-creator/SKILL.md). A standalone legacy decision records the vote and leaves the work visible until implemented and verified. The weekly report is read-only with respect to both queues. Selecting the allla history in that report does not convert Markdown records to native Skill-Forge proposals.
