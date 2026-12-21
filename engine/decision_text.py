@@ -29,6 +29,13 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _COMPARE = re.compile(r"\b(?:instead of|rather than|expected|should have|should be|versus|"
                       r"em vez (?:de|d[oa]s?)|deveria|esperad[oa]s?|enquanto o correto|"
                       r"o rec[áa]lculo|quando (?:h[áa]|o correto)|pelo regulamento|pela regra)\b", re.IGNORECASE)
+# Agents often put the remedy in the title and use the body to describe the incident.
+_INCIDENT = re.compile(
+    r"^(?:(?:o|a|the) (?:script|programa|comando|agente|relatório|resultado|skill|saída|"
+    r"program|command|agent|report|result|output)|atualmente|antes da mudança|currently|"
+    r"before the change)\b", re.I)
+_INSTRUCTION = re.compile(
+    r"\b(?:deve(?:m|rá|rão)?|precisa(?:m)?|passa(?:m)? a|vai|irá|should|must|will|shall|needs? to)\b", re.I)
 _QUANTITY = re.compile(r"\b(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
                        r"um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b", re.IGNORECASE)
 
@@ -138,9 +145,15 @@ def describe(proposal: dict, pt: bool) -> dict:
     title = str(proposal.get("title", "")).strip()
     fallback = ("A proposta pede uma alteração na skill." if pt else "The proposal requests a skill change.")
     plain = fields.get("plain", "")
-    choice = fields.get("what") or (plain if len(plain) < 180 else "") or title or plain
-    if re.search(r"[/{}=]|\.py\b|\.md\b", choice) and title and not re.search(r"[/{}=]|\.py\b|\.md\b", title):
-        choice = title
+    incident = _INCIDENT.match(plain) and not _INSTRUCTION.search(plain)
+    choice = (fields.get("what") or (title if incident else "")
+              or (plain if len(plain) < 180 else "") or title or plain)
+    technical = r"[/{}=]|\.py\b|\.md\b"
+    if title and re.search(technical, choice) and not re.search(technical, title):
+        # Keep the exact edit in the details. A concise action fits above the decision buttons.
+        if (not fields.get("what") and not _INSTRUCTION.search(choice)) or (
+                len(choice) > 165 and 3 <= len(title.split()) and len(title) <= 100):
+            choice = title
     proof = fields.get("proof") or plan.get("tested", "")
     concrete = (len(fields.get("when", "")) >= 10 and len(fields.get("what", "")) >= 10
                 and _COMPARE.search(proof) and len(set(_QUANTITY.findall(proof.casefold()))) >= 2)

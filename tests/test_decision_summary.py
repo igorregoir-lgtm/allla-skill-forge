@@ -81,6 +81,33 @@ class BeforeDeciding(KitEnvCase):
         self.assertIn("What changes?", out.getvalue())
         self.assertIn("How does this help your work?", out.getvalue())
 
+    def test_an_action_title_describes_the_change_when_the_body_only_reports_a_problem(self):
+        for title, body in (
+            ("Contar cada código confirmado uma vez", "O script listou o mesmo código duas vezes."),
+            ("Count each confirmed code once", "The script counted the same entry twice."),
+        ):
+            summary = proposal_review.decision_summary({"title": title, "text": body})
+            self.assertEqual(summary["what"], title)
+
+    def test_an_explicit_change_takes_precedence_over_a_broad_title(self):
+        summary = proposal_review.decision_summary({"title": "Check reports",
+            "text": "Change: Count each delivery code once."})
+        self.assertEqual(summary["what"], "Count each delivery code once.")
+
+    def test_a_long_technical_explanation_does_not_truncate_a_clear_action(self):
+        summary = proposal_review.decision_summary({
+            "title": "Deduplicar referências de entrega",
+            "text": "Mudança: Deduplica por referência em scripts/report.py " + "com detalhes " * 20,
+        })
+        self.assertEqual(summary["what"], "Remover duplicatas de referências de entrega")
+
+    def test_a_specific_instruction_beats_a_generic_title(self):
+        for body in ("O script deve contar cada código uma vez.",
+                     "The script should count each code once.",
+                     "Mudança: Contar cada código uma vez no boletim.py."):
+            summary = proposal_review.decision_summary({"title": "Check reports", "text": body})
+            self.assertRegex(summary["what"], "cada código|each code")
+
     def test_multilingual_evidence_without_special_format_or_accents(self):
         for language, body, recommendation, gain in (
             ("pt-BR", "Gatilho: ao conferir a lista de vagas. Mudanca: contar cada codigo uma vez. "
