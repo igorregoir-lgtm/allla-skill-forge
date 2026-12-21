@@ -318,7 +318,9 @@ If the test file changes, review it and register it again. To remove the registr
 
 **If something goes wrong**, Skill-Forge keeps your approval. Check `--pending` for the reason. If the Hermes folder is missing, replaced or redirected, the kit pauses the update and leaves other profiles untouched. Restore the original folder or, if Codex was unavailable, restore access. Then use `--retry "<slug>"` with the full proposal ID. The kit reuses any attached test or asks Codex to write the missing one if you approved that option.
 
-For an edit, the kit retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version. After resolving the issue, the agent can retry the same edit. A different edit needs a new proposal.
+**A temporary test outage can clear on its own.** If a registered functional test returns code `75` or times out while applying a prepared improvement to an existing skill, Skill-Forge tries to restore the previous version. After two attempts, if the problem persists and restoration succeeded, it schedules more attempts in the background. Your approval still applies and you can close the approving app. Check `--pending --json` or `--receipt SLUG --json` for the next scheduled attempt.
+
+If the test reports a wrong result or the scheduled attempts run out, inspect the failure and fix the cause before using `--retry SLUG`. After an interruption such as a machine restart, use `--resume` from the original installation to continue the queue. See [automatic retries](docs/automatic-application.md#automatic-retries) for eligibility and timing.
 
 **Want to see the test message?** In the kit folder, replace `<slug>` with the full proposal ID. This command only reads the local evidence. It leaves the skill and your decision unchanged.
 

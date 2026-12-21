@@ -318,7 +318,9 @@ Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadas
 
 **Se algo der errado**, o Skill-Forge preserva sua aprovação. Consulte o motivo em `--pending`. Se a pasta do Hermes sumiu, foi substituída ou redirecionada, o kit pausa a atualização e preserva os demais perfis. Restaure a pasta original ou, se o Codex estava indisponível, restabeleça o acesso. Depois, use `--retry "<slug>"` com o identificador completo da proposta. O kit reutiliza o teste anexado ou pede ao Codex que crie o teste que falta, se você aprovou essa opção.
 
-Ao atualizar uma skill, o kit faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior. Depois de resolver o problema, o agente pode repetir a mesma edição. Se a edição mudar, você recebe uma nova proposta.
+**O kit pode retomar a aplicação quando uma falha temporária passa.** Se um teste funcional cadastrado retornar o código `75` ou exceder o limite de tempo durante a aplicação de uma melhoria preparada para uma skill existente, o Skill-Forge tenta restaurar a versão anterior. Se o problema persistir após duas tentativas e a restauração tiver sido concluída, o kit agenda novas tentativas em segundo plano. Sua aprovação continua valendo e você pode fechar o aplicativo em que aprovou a proposta. Consulte `--pending --json` ou `--receipt SLUG --json` para ver a próxima tentativa agendada.
+
+Se o teste apontar um resultado errado ou as tentativas agendadas acabarem, confira a falha e corrija a causa antes de usar `--retry SLUG`. Depois de uma interrupção, como a reinicialização da máquina, use `--resume` na instalação original para retomar a fila. Veja [os critérios e prazos das tentativas automáticas](docs/automatic-application.md#automatic-retries).
 
 **Quer ler a mensagem do teste?** Na pasta do kit, substitua `<slug>` pelo identificador completo da proposta. O comando apenas consulta os dados locais. A skill e a sua decisão permanecem como estavam.
 

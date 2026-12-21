@@ -101,6 +101,23 @@ class Sequence(KitEnvCase):
         self.assertEqual(self.skill.read_bytes(), (BODY + "\n" + FIRST + "\n\n" + SECOND + "\n").encode())
         self.assertEqual(engine.verify_chain()[0], [])
 
+    def test_delayed_job_allows_next_edit_but_cannot_change_its_own_base(self):
+        a, b = self.propose(), self.propose(SECOND)
+        script = self.home / "temporary.py"
+        script.write_text("from pathlib import Path\nimport sys\n"
+                          "sys.exit(75 if %r in Path(sys.argv[1]).read_text() else 0)\n" % FIRST, encoding="utf-8")
+        self.assertEqual(engine.main(["--register-test", str(script), "--skill", "orders"]), 0)
+        self.review([("accepted", PERSON, REASON)] * 2, a, b)
+        wakeups = []
+        self.assertEqual(engine._drain_once(None, wakeups), 0)
+        self.assertTrue(self.read(b)["applied"])
+        self.assertEqual(self.read(a)["application"]["retry"]["number"], 1)
+        with mock.patch.object(engine, "_retry_now", return_value=wakeups[0]):
+            self.assertEqual(engine.main(["--resume"]), 2)
+        self.assertEqual(self.read(a)["application"]["error"], "approved retry inputs changed")
+        self.assertEqual(self.skill.read_bytes(), (BODY + "\n" + SECOND + "\n").encode())
+        self.assertEqual(engine.verify_chain()[0], [])
+
     def test_default_review_uses_creation_order_instead_of_filename_order(self):
         ids = [self.propose(line) for line in (FIRST, SECOND, "A third condition.")]
         seen = []
