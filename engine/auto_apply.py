@@ -58,12 +58,12 @@ def _snapshot(folder: Path, rel: str) -> Optional[bytes]:
     return raw
 
 
-def _folder(store: Path, name: str, kind: str) -> Path:
+def _folder(store: Path, name: str, kind: str, *, may_exist: bool = False) -> Path:
     if kind not in ("improve", "new") or not NAME.fullmatch(name) or DEVICE.fullmatch(name):
         raise ValueError("expected a single skill name and an improvement or new skill")
     folder = store / name
     exists = _regular(folder, directory=True)
-    if kind == "new" and exists:
+    if kind == "new" and exists and not may_exist:
         raise ValueError("new skill directory already exists")
     if kind == "improve" and (not exists or _snapshot(folder, "SKILL.md") is None):
         raise ValueError("skill missing from the selected store")
@@ -239,6 +239,47 @@ def _result(plan: dict, before: dict) -> dict:
     return result
 
 
+def _found_installed(plan: dict, found: dict, bases) -> Optional[dict]:
+    """What the files held before this plan, when they already are exactly what it produces from a
+    content it was approved for: what an application leaves when it stops after its last file and
+    before its record. A file whose earlier content is gone comes back as None. There is no answer
+    for anything else: a part of the files, or one byte more, is a target that changed."""
+    if plan["mode"] == "replace":
+        origin = dict(found)
+        for rel, data in found.items():
+            wanted = plan["files"].get(rel)
+            if wanted is not None and data != wanted.encode():
+                return None
+            if (None if data is None else digest(data)) != plan["base"][rel]:
+                if wanted is None:
+                    return None
+                origin[rel] = None
+        return origin if origin != found else None
+    if plan["mode"] != "append" or set(found) != {"SKILL.md"} or found["SKILL.md"] is None:
+        return None
+    page = found["SKILL.md"]
+    line = plan["files"]["SKILL.md"].encode().replace(b"\r\n", b"\n")
+    for newline in (b"\r\n", b"\n"):
+        for gap in (newline, newline * 2):
+            ending = gap + line.replace(b"\n", newline) + newline
+            if not page.endswith(ending):
+                continue
+            base = page[:-len(ending)]
+            if digest(base) not in bases:
+                continue
+            try:
+                if _result(plan, {"SKILL.md": base})["SKILL.md"] == page:
+                    return {"SKILL.md": base}
+            except ValueError:
+                pass
+    return None
+
+
+def _same_row(line: str, row: str) -> bool:
+    """Whether a line of the change log is the row this application writes, whatever its date."""
+    return line.split(" | ", 1)[1:] == row.rstrip("\n").split(" | ", 1)[1:]
+
+
 def _write(path: Path, data: bytes, mode: int) -> None:
     kit_io.atomic_write_text(path, data.decode("utf-8"), newline="", mode=mode)
 
@@ -278,12 +319,20 @@ def _check_retry_sources(folder, tests):
 
 @contextlib.contextmanager
 def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=None, before_author=None,
-          rejection=None, lineage=frozenset()):
-    """Caller serializes installations. Keep originals until the application event is durable.
+          rejection=None, lineage=frozenset(), durable=None, answered=()):
+    """Caller serializes installations. Keep originals until the application event is durable:
+    `durable()` says so when a failure reaches the block, and from then on nothing is undone.
 
     When a registered test rejects the edit, `rejection` (a dict) receives the candidate bytes and
     the bounded case output, in memory, for the caller to keep after the rollback. Never `attempt`
-    nor the receipt fields this function yields: both become the receipt."""
+    nor the receipt fields this function yields: both become the receipt.
+
+    An application that stopped after installing and before its record is found in place: the
+    approved files already on disk, or the approved test already in the registry. Nothing of it is
+    written again. The checks and the functional tests run on what was found, the row it left in
+    the change log is kept, and the receipt says `resumed`. A failure then undoes only what this
+    run wrote, and what was found stays as it was found. Files that the receipt of another
+    application answers for (`answered`) were not left by this one: the target changed."""
     if attempt is None:
         attempt = {}
     attempt.update(stage="prepare", checks=[], functional={"status": "not_run", "tests": []})
@@ -291,7 +340,7 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     store = paths.store_dir()
     if plan["store"] != _store_id(store):
         raise ValueError("target store changed since proposal")
-    folder = _folder(store, proposal["skill"], proposal["kind"])
+    folder = _folder(store, proposal["skill"], proposal["kind"], may_exist=True)
     recovered = []
     destinations = check_destinations(folder, recovered)
     if before_author is not None and destinations != before_author:
@@ -306,17 +355,34 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     else:
         _validate_files(plan["files"])
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
-    if previous and digest(before["SKILL.md"]) != previous:
-        raise ValueError("target changed after the preceding approved append")
+    # The content this edit was approved for: the output of the preceding append of the review, or
+    # else the text it was written against and what approved appends alone made of that text.
+    bases = {previous} if previous else {plan["base"].get("SKILL.md"), *lineage}
+    origin = None if testing else _found_installed(plan, before, bases)
+    if origin is not None:
+        effect = {(rel, digest(data)) for rel, data in before.items() if data != origin[rel]}
+        if any(effect <= files for files in answered):
+            origin = None
+    in_place = origin is not None
     found = {k: None if v is None else digest(v) for k, v in before.items()}
-    if found != plan["base"]:
-        # An approved append may land on the exact verified output of other approved appends
-        # to this skill: the preceding one in this review, or a chain of receipts the ledger
-        # vouches for. A replacement or an external edit never qualifies.
-        if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not (
-                previous or found["SKILL.md"] in lineage):
-            raise ValueError("target changed since proposal")
-    candidate = before if testing else _result(plan, before)
+    if not in_place:
+        origin = before
+        if proposal["kind"] == "new" and _regular(folder, directory=True):
+            raise ValueError("new skill directory already exists")
+        if previous and digest(before["SKILL.md"]) != previous:
+            raise ValueError("target changed after the preceding approved append")
+        if found != plan["base"]:
+            # An approved append may land on the exact verified output of other approved appends
+            # to this skill: the preceding one in this review, or a chain of receipts the ledger
+            # vouches for. A replacement or an external edit never qualifies.
+            if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not (
+                    previous or found["SKILL.md"] in lineage):
+                raise ValueError("target changed since proposal")
+    if testing:
+        case = plan.get("case") or functional_cases.decision_case(before["SKILL.md"])
+        in_place = (bool(case) and functional_cases.fingerprint(case) == plan["case_sha256"]
+                    and functional_tests.has_generated(folder, case))
+    candidate = before if testing or in_place else _result(plan, before)
     resuming = "retry_number" in attempt
     if resuming:
         tests = functional_tests.list_tests(folder.name)
@@ -326,8 +392,12 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         selection["tests"] = tests
     attempt["checks"] = _check(folder, candidate) + _check_assertions(plan, candidate)
     if not testing:
-        acceptance = proposal_acceptance.start(plan, before, candidate, attempt, folder.name)
-    changed = {k: v for k, v in candidate.items() if v != before[k]}
+        # A request is routed by the live store, which already holds an edit found in place: there is
+        # no earlier answer to measure, and the receipt says so.
+        routed = (plan.get("acceptance") or {}).get("kind") == "routing"
+        acceptance = proposal_acceptance.start(plan, dict.fromkeys(origin) if in_place and routed else origin,
+                                               candidate, attempt, folder.name)
+    changed = {k: v for k, v in candidate.items() if v != origin[k]}
     log = _log_path(folder)
     if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json",
                paths.data_dir() / "functional-tests.json", paths.data_dir() / "functional-tests.json.lock"):
@@ -339,25 +409,32 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         if not previous:
             previous = "# SKILL-LOG\n\n| Date | Skill | Kind | Reason | Summary |\n|---|---|---|---|---|\n"
         slug = proposal["slug"]
-        if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), previous):
-            raise ValueError("proposal already in change log")
         summary = "Registered functional test" if testing else "Validated " + ", ".join(sorted(changed))
         row = "| %s | %s | %s | %s | %s |\n" % (
             now[:10], folder.name, proposal["kind"], slug, summary)
         updated = (previous + ("" if previous.endswith("\n") else "\n") + row).encode()
+        named = [text for text in previous.splitlines()
+                 if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), text)]
+        if named:
+            # Only an application found in place may meet a row, and only the one it wrote itself.
+            if not in_place or len(named) != 1 or not _same_row(named[0], row):
+                raise ValueError("proposal already in change log")
+            row, updated = named[0] + "\n", None
         originals = {}
         created = []
         created_links = []
         registration = None
         # The receipt says when the change did not land on the text the proposal was written for.
-        evidence = {"appended_onto": found["SKILL.md"]} if found != plan["base"] else {}
+        evidence = {}
+        if plan["mode"] == "append" and digest(origin["SKILL.md"]) != plan["base"]["SKILL.md"]:
+            evidence["appended_onto"] = digest(origin["SKILL.md"])
         try:
             attempt["stage"] = "install"
             # The lock serializes engine writes. Recheck for an editor outside this process.
             if not folder.exists():
                 folder.mkdir(mode=0o700)
                 created.append(folder)
-            for rel in sorted(changed, key=lambda n: n == "SKILL.md"):
+            for rel in () if in_place else sorted(changed, key=lambda n: n == "SKILL.md"):
                 target = folder / rel
                 if _snapshot(folder, rel) != before[rel]:
                     raise ValueError("target changed during checks")
@@ -379,8 +456,11 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                     raise ValueError("expected the same functional case")
                 evidence["controls"] = functional_cases.prove(case, raw, actual.get(target_script), functional_tests._read)
                 checks.extend(["installed case", "empty control", "broken control"])
-                registration = functional_tests.install_generated(folder, case)
-                selection = {"tests": [dict(registration, name="generated")]}
+                if in_place:
+                    entry = functional_tests.generated_entry(case)  # in the registry already, and left there
+                else:
+                    entry = registration = functional_tests.install_generated(folder, case)
+                selection = {"tests": [dict(entry, name="generated")]}
             elif acceptance["kind"] != "routing":
                 proposal_acceptance.finish(acceptance, actual, attempt, folder.name, plan)
                 evidence["acceptance"] = attempt["acceptance"]
@@ -388,14 +468,14 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             outputs = [] if rejection is not None and not testing else None
             functional = functional_tests.run(folder, selection=selection, evidence=outputs)
             attempt["functional"] = functional
-            if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != registration["sha256"]):
+            if testing and (len(functional["tests"]) != 1 or functional["tests"][0]["sha256"] != entry["sha256"]):
                 raise ValueError("generated test registration changed")
             if functional["status"] not in ("passed", "not_configured"):
                 if not testing and selection is not None and selection.get("tests") and functional.get("retryable"):
                     selection.setdefault("binding", _retry_binding(found, candidate, destinations, selection["tests"]))
                 if outputs:
                     rejection.update(candidate=dict(candidate), changes=dict(changed), outputs=outputs,
-                                    before=None if before["SKILL.md"] is None else digest(before["SKILL.md"]))
+                                    before=None if origin["SKILL.md"] is None else digest(origin["SKILL.md"]))
                 raise ValueError("functional test " + functional["status"])
             if any(_snapshot(folder, rel) != content for rel, content in candidate.items()):
                 raise ValueError("skill changed during functional tests")
@@ -415,14 +495,17 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             attempt["stage"] = "log"
             if (log.read_bytes() if _regular(log) else None) != prior:
                 raise ValueError("change log changed during application")
-            _write(log, updated, log_mode)
-            originals[log] = prior, log_mode, updated
-            if log.read_bytes() != updated:
-                raise ValueError("change log verification failed")
+            if updated is not None:
+                _write(log, updated, log_mode)
+                originals[log] = prior, log_mode, updated
+                if log.read_bytes() != updated:
+                    raise ValueError("change log verification failed")
             if (testing or resuming) and functional_tests.list_tests(folder.name) != selection["tests"]:
                 raise ValueError("registration no longer matches the tested case")
             if resuming:
                 _check_retry_sources(folder, selection["tests"])
+            if in_place:
+                evidence["resumed"] = True
             attempt["stage"] = "receipt"
             yield {"checks": checks, "functional": functional, "links": links,
                    "installed_sha256": attempt["installed_sha256"],
@@ -430,6 +513,8 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                              if testing else {k: digest(v) for k, v in changed.items()}), **evidence,
                    "log_sha": digest(row.encode())}
         except BaseException as failure:
+            if durable is not None and durable():
+                raise  # the ledger holds the application: what failed after it undoes nothing
             incomplete = False
             if registration:
                 try:
@@ -462,5 +547,5 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             if incomplete:
                 attempt["rollback"] = "incomplete"
                 raise OSError("restoration incomplete, inspect files before retry") from failure
-            attempt["rollback"] = "restored"
+            attempt["rollback"] = "left as found" if in_place else "restored"
             raise

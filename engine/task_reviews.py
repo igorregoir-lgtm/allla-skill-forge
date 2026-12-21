@@ -31,6 +31,22 @@ def _checked_journal() -> Path:
     return path
 
 
+def interrupted() -> bool:
+    """A hint, read without a lock, that finish_interrupted() has something to do."""
+    return ledger.has_unanchored_tail(journal())
+
+
+def finish_interrupted() -> bool:
+    """Finishes a use or an assessment whose append wrote its line and stopped before its anchor:
+    the anchor is brought up to that line (ledger.reanchor). Returns whether it was. The caller
+    holds the exclusive state lock, as every writer of the journal does. Linked or irregular files
+    are left alone, as every writer leaves them: the reader then reports them."""
+    try:
+        return ledger.reanchor(_checked_journal())
+    except ledger.LedgerError:
+        return False
+
+
 def check_names(task: str, skill: str) -> None:
     if not TASK.fullmatch(task) or not SAFE_SKILL_NAME_RE.fullmatch(skill):
         raise ValueError(
