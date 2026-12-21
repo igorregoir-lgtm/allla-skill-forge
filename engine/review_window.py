@@ -38,9 +38,10 @@ def ask(prop, position, total, name, language, terminal, validate):
     pt = language == "pt-BR"
     automatic = "change" in prop or (test_preparation.requested(prop) and test_preparation.enabled())
     title = f"Skill-Forge   {position} {'de' if pt else 'of'} {total}   ·   {_safe(prop.get('skill', ''))}"
-    card = _safe(prop["slug"]) + "\n" + _safe(prop.get("title", "")) + "\n\n" + proposal_review.card(prop, language)
-    if "advice" not in prop and "review" not in prop:
-        card += "\n" + proposal_review._display(str(prop.get("text", "")))
+    summary = proposal_review.decision_summary(prop, language)
+    opinion = proposal_review.headline(summary)
+    details = (_safe(prop["slug"]) + "\n" + _safe(prop.get("title", "")) + "\n\n"
+               + proposal_review.details(prop, summary))
     if not terminal:
         try:
             import tkinter as tk
@@ -54,7 +55,8 @@ def ask(prop, position, total, name, language, terminal, validate):
             except (tk.TclError, RuntimeError, OSError):
                 terminal = True
     if terminal:
-        return _terminal(title, card, name, pt, automatic, validate)
+        # The question stays next to the opinion even after printing a long replacement file.
+        return _terminal(title, details + "\n\n" + opinion, name, pt, automatic, validate)
     result = "quit"
     try:
         root.title(title)
@@ -69,10 +71,11 @@ def ask(prop, position, total, name, language, terminal, validate):
         else:
             hint = ("Sem edição anexada. A aplicação depende do agente." if pt else
                     "No attached edit. Implementation requires the agent.")
-        ttk.Label(box, text=hint, wraplength=550).grid(row=0, columnspan=2, sticky="w")
+        ttk.Label(box, text=opinion + "\n\n" + hint, wraplength=min(735, root.winfo_screenwidth() - 110),
+                  justify="left").grid(row=0, columnspan=2, sticky="w")
         body = ScrolledText(box, wrap="word", padx=10, pady=10, width=40, height=8, font="TkDefaultFont")
         body.grid(row=1, columnspan=2, sticky="nsew", pady=12)
-        body.insert("1.0", card)
+        body.insert("1.0", details)
         body.configure(state="disabled")
         who, why = ttk.Entry(box), ttk.Entry(box)
         who.insert(0, name)

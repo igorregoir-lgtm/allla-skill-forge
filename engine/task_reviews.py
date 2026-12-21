@@ -39,7 +39,7 @@ def check_names(task: str, skill: str) -> None:
 
 
 def record_use(
-    task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = ""
+    task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = "", observation: dict | None = None, observed_by_hook: bool = False
 ) -> dict:
     check_names(task, skill)
     event = {
@@ -51,6 +51,10 @@ def record_use(
         "via": via,
         "ts": ts,
     }
+    if observed_by_hook:
+        event["observed_by_hook"] = True
+    if observation is not None:
+        event["observation"] = observation
     # Pre-existing records have no store identity. Never attribute them to a new installation.
     ledger.append(_checked_journal(), dict(event, store=store) if store else event)
     return event
@@ -72,6 +76,18 @@ def _rows(*, store: str = "") -> dict:
                 continue
             excluded.discard(key)
             previous = rows.pop(key, None)
+            if (
+                previous
+                and event["via"] != "declared"
+                and previous.get("_store") == event.get("store", "")
+                and previous["session"] == event["session"]
+                and previous["harness"] == event["harness"]
+                and (previous["status"] == "proposed" or event["via"] == "read")
+                and event.get("observed_by_hook")
+            ):
+                # An incidental reread must not erase the script result or sever a linked proposal.
+                rows[key] = previous
+                continue
             row = {
                 "task": task,
                 "skill": skill,
@@ -80,6 +96,8 @@ def _rows(*, store: str = "") -> dict:
                 "via": event["via"],
                 "used_at": event["ts"],
                 "status": "missing",
+                "_store": event.get("store", ""),
+                "_observation": event.get("observation", {}),
             }
             if previous and previous["via"] != "read" and row["via"] == "read":
                 row["via"] = previous["via"]
@@ -93,16 +111,16 @@ def _rows(*, store: str = "") -> dict:
                 reason=event["reason"],
                 proposal=event.get("proposal", ""),
             )
+            if event.get("reviewer"):
+                rows[key]["reviewer"] = event["reviewer"]
+            else:
+                rows[key].pop("reviewer", None)
         else:
             raise ledger.LedgerError("Unexpected review record.")
     return {
         key: row
         for key, row in rows.items()
-        if not (
-            row["task"] in audits
-            and row["via"] == "read"
-            and row["skill"] not in usage.AUDIT_SKILLS
-        )
+        if not (row["task"] in audits and row["via"] == "read" and row["skill"] not in usage.AUDIT_SKILLS)
     }
 
 
@@ -111,8 +129,10 @@ def confirmed_tasks(task: str, skill: str, store: str) -> int:
     if not store:
         return 0
     tasks = {
-        r["task"] for r in _rows(store=store).values()
-        if r["skill"] == skill and r["session"]
+        r["task"]
+        for r in _rows(store=store).values()
+        if r["skill"] == skill
+        and r["session"]
         and (r["via"] in ("invoke", "declared") or r["status"] != "missing")
     }
     return len(tasks) if task in tasks else 0
@@ -163,10 +183,18 @@ def assess(
     return entry
 
 
+def record_check(row: dict, ts: str, reason: str, proposal: str = "") -> dict:
+    """Caller holds the queue lock. An unverified outcome remains missing for coverage."""
+    event = dict(event="review", ts=ts, task=row["task"], skill=row["skill"], reviewer="local",
+                 status="proposed" if proposal else "missing", reason=reason, proposal=proposal)
+    ledger.append(_checked_journal(),event)
+    return event
+
+
 def report(session: str = "", task: str = "", skill: str = "") -> dict:
     rows = list(reversed(_rows().values()))
     items = [
-        r
+        {k:v for k,v in r.items() if not k.startswith("_")}
         for r in rows
         if (not session or r["session"] == session)
         and (not task or r["task"] == task)

@@ -1,6 +1,10 @@
 name: skill-forge
 version: 1.0.0
-description: "Observe skill use and remind Hermes to record its review during the task."
+description: "Observe skill use and execution results, protect active skills and request a review at turn end."
 provides_hooks:
   - pre_llm_call
+  - pre_tool_call
   - transform_tool_result
+  - post_llm_call
+  - on_session_end
+  - on_session_finalize

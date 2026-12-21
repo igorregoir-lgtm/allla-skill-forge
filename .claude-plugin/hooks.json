@@ -24,11 +24,22 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Skill",
+        "matcher": "Skill|Read|Bash|read_file|run_terminal_command|shell|read|bash|exec_command|shell_command|terminal|PowerShell",
         "hooks": [
           {
             "type": "command",
             "command": "sh -c 'f=\"$CLAUDE_PLUGIN_ROOT/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-skill || exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'f=\"$CLAUDE_PLUGIN_ROOT/engine/session_learning.py\"; [ -f \"$f\" ] && exec python3 \"$f\" --cc-stop || exit 0'",
             "timeout": 5
           }
         ]
