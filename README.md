@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.11.1 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.12.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -46,7 +46,13 @@ What if the idea were to block orders with identical items? The recommendation w
 
 If you reject a proposal, your skill stays as it was.
 
-### What’s new in Skill-Forge 2.11.1?
+### What’s new in Skill-Forge 2.12.0?
+
+**Approve once, even if a service goes offline.** Imagine you approve an improvement and the service a test needs stops responding. If the test times out or reports a temporary outage, Skill-Forge restores the previous version and [tries again in the background](docs/automatic-application.md#automatic-retries). You can close the chat. When the test passes, the kit finishes the update using your original approval.
+
+**Stay in control while you wait.** Your receipt shows when the next attempt is due. You can withdraw approval while the update is queued. If the test finds a real problem, the kit stops and records what happened.
+
+### More ways to manage approved changes
 
 **Approve two additions to the same skill, even on different days.** Suppose one proposal adds a check for repeat orders and another adds a check for cancellations. Both started from the same version. Skill-Forge can add the second paragraph without losing the first when the verified history accounts for every change in between. If someone edited the file outside the kit or replaced it, the update pauses for review.
 

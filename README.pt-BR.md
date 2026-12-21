@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.11.1 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.12.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -46,7 +46,13 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Se você rejeitar a proposta, a skill fica como estava.
 
-### O que mudou no Skill-Forge 2.11.1?
+### O que mudou no Skill-Forge 2.12.0?
+
+**Uma aprovação basta, mesmo se um serviço sair do ar.** Imagine que você aprove uma melhoria e um serviço usado pelo teste pare de responder. Se o teste exceder o tempo limite ou sinalizar uma falha temporária, o Skill-Forge restaura a versão anterior e [volta a tentar em segundo plano](docs/automatic-application.md#automatic-retries). Pode fechar a conversa. Quando o teste passar, o kit conclui a atualização com a sua aprovação original.
+
+**Você continua no controle durante a espera.** O comprovante mostra quando será a próxima tentativa. Enquanto a melhoria estiver na fila, você pode retirar a aprovação. Se o teste identificar um erro de funcionamento, o kit para e registra o que aconteceu.
+
+### Outras formas de acompanhar as melhorias aprovadas
 
 **Aprove dois acréscimos à mesma skill, mesmo em dias diferentes.** Imagine que uma proposta acrescente uma verificação de pedidos repetidos e outra, de cancelamentos. As duas partiram da mesma versão. O Skill-Forge pode incluir o segundo parágrafo sem perder o primeiro quando o histórico confirma que só houve acréscimos aprovados nesse intervalo. Se alguém editou o arquivo por fora ou o substituiu, o kit pausa a atualização para revisão.
 
