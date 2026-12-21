@@ -69,11 +69,12 @@ jobs:
 
   # The engine's file lock has a Windows branch (msvcrt) and the linker writes symlinks; this
   # job is what makes that promise tested instead of written. Engine only: the steward bot is
-  # deployed on Linux.
+  # deployed on Linux. The limit only stops a hung job: on 21/12/2026 the job took 453-501 s
+  # in four runs against the old 10 min limit, while #43 and #44 added 111 tests.
   engine-windows:
     name: engine (Windows, Python 3.13)
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
