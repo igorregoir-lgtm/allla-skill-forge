@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
+import approval_continuity
 import functional_cases
 import functional_tests
 import kit_io
@@ -110,6 +111,7 @@ def prepare(name: str, kind: str, instruction: Optional[str], source: Optional[s
         base[rel] = None if data is None else digest(data)
     plan = {"store": _store_id(folder.parent), "base": base, "files": files,
             "mode": "append" if instruction is not None else "replace"}
+    approval_continuity.freeze(folder, plan, original)
     plan["acceptance"] = proposal_acceptance.automatic(plan, original)
     return plan
 
@@ -355,10 +357,17 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
     else:
         _validate_files(plan["files"])
     before = {rel: _snapshot(folder, rel) for rel in plan["base"]}
-    # The content this edit was approved for: the output of the preceding append of the review, or
-    # else the text it was written against and what approved appends alone made of that text.
+    # A stopped append may follow its original text or the latest verified version.
+    # A preceding append in the same review narrows recovery to that exact version.
     bases = {previous} if previous else {plan["base"].get("SKILL.md"), *lineage}
     origin = None if testing else _found_installed(plan, before, bases)
+    combination = (not testing and approval_continuity.scoped(plan)
+                   and getattr(lineage, "valid", False)
+                   and lineage.found_combination(plan, before["SKILL.md"]))
+    if combination:
+        # The recovered document is exact. Never claim a before/after test
+        # against a prior version for which only the fingerprints remain.
+        origin = {"SKILL.md": None}
     if origin is not None:
         effect = {(rel, digest(data)) for rel, data in before.items() if data != origin[rel]}
         if any(effect <= files for files in answered):
@@ -371,18 +380,44 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             raise ValueError("new skill directory already exists")
         if previous and digest(before["SKILL.md"]) != previous:
             raise ValueError("target changed after the preceding approved append")
-        if found != plan["base"]:
-            # An approved append may land on the exact verified output of other approved appends
-            # to this skill: the preceding one in this review, or a chain of receipts the ledger
-            # vouches for. A replacement or an external edit never qualifies.
-            if plan["mode"] != "append" or set(before) != {"SKILL.md"} or not (
-                    previous or found["SKILL.md"] in lineage):
-                raise ValueError("target changed since proposal")
     if testing:
         case = plan.get("case") or functional_cases.decision_case(before["SKILL.md"])
         in_place = (bool(case) and functional_cases.fingerprint(case) == plan["case_sha256"]
                     and functional_tests.has_generated(folder, case))
-    candidate = before if testing or in_place else _result(plan, before)
+    # Reconstruct only an approved update. Never reinterpret proposal prose.
+    binding = plan.get("continuity")
+    if binding and approval_continuity.workspace(folder) != binding["workspace"]:
+        raise ValueError("target changed since proposal")
+    if not getattr(lineage, "valid", True):
+        raise ValueError("target changed since proposal")
+    integrated = []
+    if (testing or not in_place) and found != plan["base"]:
+        if (plan["mode"] != "append" and not approval_continuity.scoped(plan)) or (
+                set(before) != {"SKILL.md"} or found["SKILL.md"] not in lineage):
+            raise ValueError("target changed since proposal")
+        integrated = lineage.paths.get(found["SKILL.md"], [])
+    guards = getattr(lineage, "prior", [])
+    if binding and binding.get("already_present") and plan["mode"] == "append":
+        integrated = lineage.earlier_append(plan, found["SKILL.md"]) if found["SKILL.md"] in lineage else []
+        if not integrated:
+            raise ValueError("instruction already present")
+    if in_place:
+        candidate = before
+        if combination:
+            integrated = lineage.paths[lineage.latest]
+        elif plan["mode"] == "append" and digest(origin["SKILL.md"]) != plan["base"]["SKILL.md"]:
+            integrated = lineage.paths.get(digest(origin["SKILL.md"]), [])
+            if not integrated:
+                raise ValueError("target changed since proposal")
+    elif (integrated and binding
+            and approval_continuity.same_edit(plan, guards, integrated)
+            and approval_continuity.retained(plan, before["SKILL.md"])):
+        candidate = before
+    elif integrated and approval_continuity.scoped(plan):
+        candidate = {"SKILL.md": approval_continuity.combine(plan, before["SKILL.md"])}
+    else:
+        candidate = before if testing else _result(plan, before)
+    covered = bool(integrated and not in_place and candidate == before)
     resuming = "retry_number" in attempt
     if resuming:
         tests = functional_tests.list_tests(folder.name)
@@ -397,6 +432,7 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         routed = (plan.get("acceptance") or {}).get("kind") == "routing"
         acceptance = proposal_acceptance.start(plan, dict.fromkeys(origin) if in_place and routed else origin,
                                                candidate, attempt, folder.name)
+        _preserve(guards, candidate, folder, attempt, "candidate")
     changed = {k: v for k, v in candidate.items() if v != origin[k]}
     log = _log_path(folder)
     if log in (paths.match_index_path(), paths.linked_stores_path(), paths.data_dir() / "active-store.json",
@@ -410,14 +446,16 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
             previous = "# SKILL-LOG\n\n| Date | Skill | Kind | Reason | Summary |\n|---|---|---|---|---|\n"
         slug = proposal["slug"]
         summary = "Registered functional test" if testing else "Validated " + ", ".join(sorted(changed))
+        if covered:
+            summary = "Verified prior application"
         row = "| %s | %s | %s | %s | %s |\n" % (
             now[:10], folder.name, proposal["kind"], slug, summary)
         updated = (previous + ("" if previous.endswith("\n") else "\n") + row).encode()
         named = [text for text in previous.splitlines()
                  if re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(slug), text)]
         if named:
-            # Only an application found in place may meet a row, and only the one it wrote itself.
-            if not in_place or len(named) != 1 or not _same_row(named[0], row):
+            # A verified no-op may also have written its own exact row before a crash.
+            if not (in_place or covered) or len(named) != 1 or not _same_row(named[0], row):
                 raise ValueError("proposal already in change log")
             row, updated = named[0] + "\n", None
         originals = {}
@@ -425,12 +463,24 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
         created_links = []
         registration = None
         # The receipt says when the change did not land on the text the proposal was written for.
-        evidence = {}
-        if plan["mode"] == "append" and digest(origin["SKILL.md"]) != plan["base"]["SKILL.md"]:
-            evidence["appended_onto"] = digest(origin["SKILL.md"])
+        start_digest = plan["base"]["SKILL.md"] if origin["SKILL.md"] is None else digest(origin["SKILL.md"])
+        if in_place and combination:
+            start_digest = lineage.latest
+        evidence = {"based_on": start_digest}
+        if binding and not covered and (plan["mode"] == "append" or approval_continuity.scoped(plan)):
+            fingerprints = approval_continuity.installed_lines(candidate["SKILL.md"])
+            if fingerprints:
+                evidence["installed_lines"] = fingerprints
+        if integrated:
+            evidence.update(resolution="already_satisfied" if covered else "consolidated",
+                            integrated_with=integrated)
+            if plan["mode"] == "append" and not covered:
+                evidence["appended_onto"] = start_digest
         try:
             attempt["stage"] = "install"
             # The lock serializes engine writes. Recheck for an editor outside this process.
+            if binding and approval_continuity.workspace(folder) != binding["workspace"]:
+                raise ValueError("target changed during checks")
             if not folder.exists():
                 folder.mkdir(mode=0o700)
                 created.append(folder)
@@ -492,6 +542,13 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 # Exercise the same public query and refreshed index as the next prompt.
                 proposal_acceptance.finish(acceptance, actual, attempt, folder.name, plan)
                 evidence["acceptance"] = attempt["acceptance"]
+            if not testing:
+                _preserve(guards, actual, folder, attempt, "installed")
+                if guards:
+                    evidence["preserved"] = attempt["preserved"]
+            if binding and (approval_continuity.workspace(folder) != binding["workspace"]
+                            or _snapshot(folder, "SKILL.md") != actual["SKILL.md"]):
+                raise ValueError("skill changed during checks")
             attempt["stage"] = "log"
             if (log.read_bytes() if _regular(log) else None) != prior:
                 raise ValueError("change log changed during application")
@@ -549,3 +606,27 @@ def apply(proposal: dict, now: str, *, previous=None, attempt=None, selection=No
                 raise OSError("restoration incomplete, inspect files before retry") from failure
             attempt["rollback"] = "left as found" if in_place else "restored"
             raise
+
+
+def _preserve(prior, contents, folder, attempt, phase):
+    """Replay checks attached to verified approvals, independently of registered tests."""
+    if not prior:
+        return
+    reports = attempt.setdefault("preserved", {})
+    for proposal in prior:
+        plan = proposal["change"]
+        slug = proposal["slug"]
+        case = plan.get("acceptance", {})
+        kind = case.get("kind")
+        fragment = plan["mode"] == "append" or approval_continuity.scoped(plan)
+        if (not fragment and kind in (None, "content")
+                and not plan.get("must_contain") and not plan.get("must_not_contain")):
+            continue  # A whole-file digest is not a repeatable behavior test.
+        result = reports.setdefault(slug, {})
+        result[phase] = "failed"
+        _check_assertions(plan, contents)
+        if fragment and not approval_continuity.retained(plan, contents["SKILL.md"]):
+            raise ValueError("lost approved instruction: " + slug)
+        if not proposal_acceptance.preserved(case, plan, contents, folder, phase, _snapshot):
+            raise ValueError("previous acceptance failed: " + slug)
+        result[phase] = "passed"

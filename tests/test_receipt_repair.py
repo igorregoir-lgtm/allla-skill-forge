@@ -573,14 +573,55 @@ class RetryFinishesWhatItFindsInPlace(ReceiptCase):
 
     # Only the approved result counts as found, and only when no other application answers for it.
 
+    def test_interrupted_combination_uses_the_verified_installation(self):
+        original = BODY + "Check.\n\nCount.\n"
+        self.file.write_bytes(original.encode())
+        first = self.propose_files("Check the order", {"SKILL.md": original.replace("Check.", "Check number.")})
+        self.slug = self.propose_files("Count once", {"SKILL.md": original.replace("Count.", "Count once.")})
+        self.cli("--decide", first, *YES)
+        self.killed("dies-before:applied", "--decide", self.slug, *YES)
+        combined = self.file.read_bytes()
+        self.assertEqual(combined, (BODY + "Check number.\n\nCount once.\n").encode())
+        stamp = self.file.stat().st_mtime_ns
+        self.cli("--retry", self.slug)
+        restored = self.receipt()
+        self.assertTrue(restored["applied"])
+        self.assertEqual(restored["integrity"]["status"], "passed")
+        self.cli("--verify-chain")
+        receipt = restored["application"]
+        self.assertTrue(receipt["resumed"])
+        self.assertEqual(receipt["integrated_with"], [first])
+        self.assertEqual((self.file.read_bytes(), self.file.stat().st_mtime_ns), (combined, stamp))
+        self.assertEqual(self.log_rows(), 1)
+
+    def test_stopped_receipt_for_an_already_satisfied_edit(self):
+        again = self.propose_edit("Same requirement", "--instruction", LINE)
+        self.cli("--decide", self.slug, *YES)
+        self.killed("dies-before:applied", "--decide", again, *YES)
+        self.slug = again
+        self.cli("--retry", again)
+        receipt = self.applied_and_sound()["application"]
+        self.assertEqual(receipt["resolution"], "already_satisfied")
+        self.assertFalse(receipt.get("resumed"))
+        self.assertEqual((self.edits(), self.log_rows()), (1, 1))
+
     def test_the_text_another_approval_installed_is_not_an_interrupted_edit(self):
         again = self.propose_edit("Duplicates again", "--instruction", LINE)
         self.cli("--decide", self.slug, *YES)
-        for command in (("--decide", again, *YES), ("--retry", again)):
-            res = self.refused(*command)
-            self.assertIn("instruction already present", res.stderr)
-        self.assertFalse(json.loads(self.cli("--receipt", again, "--json"))["applied"])
-        self.assertEqual((self.edits(), self.events().count("applied")), (1, 1))
+        installed = self.file.stat().st_mtime_ns
+        self.cli("--decide", again, *YES)
+        receipt = json.loads(self.cli("--receipt", again, "--json"))
+        self.assertTrue(receipt["applied"])
+        app = receipt["application"]
+        self.assertEqual(app["resolution"], "already_satisfied")
+        self.assertEqual(app["integrated_with"], [self.slug])
+        self.assertFalse(app.get("resumed"))
+        self.assertEqual(app["files"], {})
+        self.assertFalse(receipt["effect_verified"])
+        self.refused("--retry", again)
+        self.assertEqual(self.file.stat().st_mtime_ns, installed)
+        self.assertEqual((self.edits(), self.events().count("applied")), (1, 2))
+        self.cli("--verify-chain")
 
     def test_the_files_another_approval_installed_are_not_an_interrupted_edit(self):
         files = {"SKILL.md": BODY + LINE + "\n"}
@@ -606,7 +647,10 @@ class RetryFinishesWhatItFindsInPlace(ReceiptCase):
         self.altered((BODY + "\n" + LINE + "\nOne more rule.\n").encode())
 
     def test_an_approved_edit_on_top_of_another_base_is_refused(self):
-        self.altered((BODY.replace("# Seats", "# Chairs") + "\n" + LINE + "\n").encode())
+        wrong = (BODY.replace("# Seats", "# Chairs") + "\n" + LINE + "\n").encode()
+        plan = self.saved()["change"]
+        self.assertIsNone(sf.auto_apply._found_installed(plan, {"SKILL.md": wrong}, {plan["base"]["SKILL.md"]}))
+        self.altered(wrong)
 
     def test_an_approved_edit_set_apart_differently_is_refused(self):
         self.altered((BODY + "\n\n" + LINE + "\n").encode())

@@ -64,7 +64,7 @@ If you reject a proposal, your skill stays as it was.
 
 ### More ways to manage approved changes
 
-**Approve two additions to the same skill, even on different days.** Suppose one proposal adds a check for repeat orders and another adds a check for cancellations. Both started from the same version. Skill-Forge can add the second paragraph without losing the first when the verified history accounts for every change in between. If someone edited the file outside the kit or replaced it, the update pauses for review.
+**Approve independent edits to the same skill once.** One proposal changes how to check repeat orders and another updates the cancellation instructions. Skill-Forge can combine separate paragraphs and compatible edits within the document when it can verify the intervening changes. It checks earlier instructions again. If another approval already covered the exact edit, the receipt says so and the file stays unchanged. A conflict pauses installation and preserves your decision. [See the checks and limits](docs/automatic-application.md#combining-approvals-for-one-skill).
 
 **See why a test rejected the change.** If a registered test fails, Skill-Forge can keep a local copy of the proposed change and the test’s message. You can [inspect the failure](docs/automatic-application.md#local-evidence-of-a-rejection) without rerunning the change. The message stays out of the standard receipt and the team dashboard.
 

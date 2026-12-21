@@ -25,6 +25,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_apply  # noqa: E402
+import approval_continuity  # noqa: E402
 import failure_evidence  # noqa: E402
 import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
@@ -373,6 +374,14 @@ def _test_suggestion_store(prop: dict) -> str:
     return advice.get("test_store", "") if isinstance(advice, dict) else ""
 
 
+def _job(prop: dict) -> dict:
+    """A direct vote reserves a turn before it has an application receipt.
+    Both --retry and --resume may finish it under the installation lock.
+    A worker job, including a scheduled retry, belongs to --resume alone.
+    """
+    return prop.get("inline_job", prop.get("application", {}))
+
+
 def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
     """What a proposal file says, in the terms the ledger records. The text is kept as its hash."""
     state = {
@@ -389,9 +398,13 @@ def _projection(prop: Dict[str, Any]) -> Dict[str, Any]:
     if _has_advice(prop):
         details = {k: prop[k] for k in ("context", "review", "advice") if k in prop}
         state["review_sha"] = hashlib.sha256(ledger.canon(details)).hexdigest()
-    for key in ("change", "application"):
-        if key in prop:
-            state[key + "_sha"] = hashlib.sha256(ledger.canon({key: prop[key]})).hexdigest()
+    if "change" in prop:
+        state["change_sha"] = hashlib.sha256(ledger.canon({"change": prop["change"]})).hexdigest()
+    # Bind the kind as well as the destination. Substituting a direct job for a
+    # queued one must fail verification. Existing receipts keep the same digest.
+    job = {key: prop[key] for key in ("application", "inline_job") if key in prop}
+    if job:
+        state["application_sha"] = hashlib.sha256(ledger.canon(job)).hexdigest()
     return state
 
 
@@ -413,6 +426,8 @@ def _replay(bodies: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Li
             if states[slug]["status"] not in ("pending", "accepted") or "change_sha" in states[slug]:
                 problems.append("invalid test preparation for " + slug)
             states[slug]["change_sha"] = body.get("change_sha", "")
+            if "application_sha" in body:
+                states[slug]["application_sha"] = body["application_sha"]
         elif event in ("accepted", "rejected"):
             states[slug].update(status=event, decided_by=body.get("by", ""), decision_reason=body.get("reason", ""))
             if "application_sha" in body:
@@ -888,6 +903,27 @@ def _decision_problems(by: str, reason: str) -> List[str]:
     return problems
 
 
+def _lane_busy(prop: dict, states: dict, *, earlier=None) -> bool:
+    """Read under the queue lock. Only an active job in this store and skill owns the turn.
+
+    Inline votes and explicit retries join behind existing jobs. While draining, only earlier
+    votes count, in ledger order. Never infer that an older job finished from a missing file.
+    """
+    store = prop.get("change", {}).get("store") or _test_suggestion_store(prop)
+    for slug, state in states.items():
+        if (slug == prop["slug"] or (earlier is not None and slug not in earlier)
+                or state.get("skill") != prop["skill"] or state.get("status") != "accepted"
+                or state.get("applied") or "application_sha" not in state):
+            continue
+        prior = _find_single_proposal(slug)
+        if not prior or _ledger_refusal(prior, states):
+            return True
+        prior_store = prior.get("change", {}).get("store") or _test_suggestion_store(prior)
+        if prior_store == store and _job(prior).get("state") in ("queued", "running"):
+            return True
+    return False
+
+
 def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
     by = " ".join(args.by.split())
     reason = args.reason.strip()
@@ -902,8 +938,10 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         via = "interactive-review"
     detached = bool(batch or getattr(args, "background", False))
     inline = args.decision == "accepted" and not detached
+    result = 0
     wakeups = []
-    with (_application_lock() if inline else contextlib.nullcontext()), _queue_lock():
+    # Record votes in ledger order even while the installer is checking an earlier one.
+    with _queue_lock():
         states, _, problems = _ledger_view(start=True)
         if problems:
             return _refuse_on_ledger(problems, "--decide")
@@ -939,37 +977,53 @@ def cmd_decide(args: argparse.Namespace, *, batch="", shown=None) -> int:
         # An unprepared test also needs a durable job. Only new suggestions that
         # disclosed the author can request one. A prepared case always takes priority.
         author = test_preparation.requested(prop) and test_preparation.enabled()
-        queued = args.decision == "accepted" and (author or (detached and "change" in prop))
+        waiting = inline and (author or "change" in prop) and _lane_busy(prop, states)
+        queued = args.decision == "accepted" and (waiting or author or (detached and "change" in prop))
         if getattr(args, "background", False) and not queued:
             print("--background requires a prepared edit or authorized test", file=sys.stderr)
             return EXIT_REFUSED
-        if queued:
-            prop["application"] = {"state": "queued", "batch": batch, "destination": _destination()}
+        # Save the job with the vote even when this process will run it immediately.
+        # An interruption between the ledger write and the first check must not lose its turn.
+        if queued or (inline and "change" in prop):
+            store = prop.get("change", {}).get("store") or _test_suggestion_store(prop)
+            key = "application" if queued else "inline_job"
+            prop[key] = {"state": "queued" if queued else "running",
+                         "batch": batch, "destination": _destination(store)}
             event["application_sha"] = _projection(prop)["application_sha"]
-        elif args.decision == "rejected" and prop.get("application", {}).get("state") in ("queued", "running"):
-            prop.pop("application")
+        elif args.decision == "rejected" and _job(prop).get("state") in ("queued", "running"):
+            prop.pop("inline_job", None)
+            prop.pop("application", None)
             event["withdrawn_job"] = True
         _commit(fpath, prop, event)
-        if not getattr(args, "as_json", False):
-            print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
-        if queued:
-            if not inline and not getattr(args, "as_json", False):
-                print("Queued for background checks. Use --pending to follow progress.", flush=True)
-        elif args.decision == "accepted" and "change" in prop:
-            result = _apply_accepted(fpath, prop, wakeups=wakeups)
-        elif args.decision == "accepted" and not getattr(args, "as_json", False):
-            if _test_suggestion_store(prop):
-                if prop["advice"].get("test_base"):
-                    print("Agent: finish this approved test now using --prepare-test " + slug + " --case-from FILE.")
-                else:
-                    print("Legacy test suggestion. No automatic registration authorized.")
+    if not getattr(args, "as_json", False):
+        print("proposal %s -> %s by %s" % (prop["slug"], args.decision, by))
+    if queued:
+        if not inline and not getattr(args, "as_json", False):
+            print("Queued for background checks. Use --pending to follow progress.", flush=True)
+        if inline and not waiting:
+            result = cmd_resume(only=slug)
+    elif args.decision == "accepted" and "change" in prop:
+        # A worker might have finished first, or the reviewer withdrawn the vote.
+        # Hold the installation lock alone during checks, just like --resume.
+        with _application_lock():
+            with _queue_lock():
+                current = _find_single_proposal(slug)
+                states, _, problems = _ledger_view(start=False)
+                if problems or not current or _ledger_refusal(current, states):
+                    return _refuse_on_ledger(problems or ["Missing or changed approval: " + slug], "--decide")
+            if current == dict(prop, _file=str(fpath)):
+                result = _apply_accepted(fpath, prop, background=True, wakeups=wakeups)
+            elif not current["applied"] and current.get("application", {}).get("state") != "queued":
+                result = EXIT_REFUSED
+    elif args.decision == "accepted" and not getattr(args, "as_json", False):
+        if _test_suggestion_store(prop):
+            if prop["advice"].get("test_base"):
+                print("Agent: finish this approved test now using --prepare-test " + slug + " --case-from FILE.")
             else:
-                print("No file edit attached. The active agent should implement, test and record this decision now.")
-    if inline and queued:
-        # Release the state lock while the author works. A concurrent rejection
-        # must still be able to withdraw this request.
-        result = cmd_resume(only=slug)
-    if (queued and not inline) or wakeups:
+                print("Legacy test suggestion. No automatic registration authorized.")
+        else:
+            print("No file edit attached. The active agent should implement, test and record this decision now.")
+    if (queued and (not inline or waiting)) or wakeups:
         try:
             _launch_worker()
         except (OSError, subprocess.SubprocessError) as exc:
@@ -1005,6 +1059,7 @@ def _record_attempt(fpath: Path, prop: dict, now: str, report: dict, success: Op
     its staged file with it, and the failure goes on to undo the effect."""
     event = "application_started" if success is None else "applied" if success else "application_failed"
     updated = dict(prop, application=report)
+    updated.pop("inline_job", None)
     if success:
         updated.update(applied=True, applied_at=now, applied_note="Applied automatically")
     updated["history"] = prop.get("history", []) + [{"ts": now, "event": event, **report}]
@@ -1041,25 +1096,29 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
             or _decision_problems(prop.get("decided_by", ""), prop.get("decision_reason", ""))):
         print("Expected an accepted, unapplied edit with a named decision", file=sys.stderr)
         return EXIT_REFUSED
-    def check_decision():
+    def check_decision(*, verify_prior=False):
         current = _find_single_proposal(prop["slug"])
-        states, _, problems = _ledger_view(start=False)
+        states, applied, problems = _ledger_view(start=False)
         if problems or current != dict(prop, _file=str(fpath)) or _ledger_refusal(prop, states):
             raise ledger.LedgerError("proposal changed during application")
+        if verify_prior and lineage.prior:
+            checked = _approved_lineage(prop, states, applied)
+            if not checked.valid or checked.prior != lineage.prior:
+                raise ledger.LedgerError("previous approval changed during application")
 
     def record(report, success, failure=None, recorded=None):
         # Nothing is committed until the original, still active acceptance is verified.
         with (_queue_lock() if background else contextlib.nullcontext()):
-            check_decision()
-            batch = prop.get("application", {}).get("batch")
+            check_decision(verify_prior=success)
+            batch = _job(prop).get("batch")
             if batch:
                 report = dict(report, batch=batch)
                 if not success:
                     report["previous_append"] = previous
             if prop.get("change", {}).get("test_author") == "codex":
                 report = dict(report, test_author="codex")
-            if not success and "destination" in prop.get("application", {}):
-                report = dict(report, destination=prop["application"]["destination"])
+            if not success and "destination" in _job(prop):
+                report = dict(report, destination=_job(prop)["destination"])
             if not success and report.get("attempts") and "acceptance" in report["attempts"][-1]:
                 report["acceptance"] = report["attempts"][-1]["acceptance"]
             if isinstance(failure, skills_link.DestinationError):
@@ -1070,7 +1129,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
 
     before_author = None
     if author:
-        if not background or prop.get("application", {}).get("destination") != _destination():
+        if not background or not _at_destination(prop.get("application", {})):
             print("Use the original installation to prepare this test.", file=sys.stderr)
             return EXIT_REFUSED
         started = _now_iso()
@@ -1100,7 +1159,7 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
         states, applied, _ = _ledger_view(start=False)
         lineage = _approved_lineage(prop, states, applied)
         answered = _answered_files(prop, states, applied)
-    progress = prop.get("application", {})
+    progress = _job(prop)
     retry = progress.get("retry")
     attempts = list(progress["attempts"]) if retry else []
     selection = {"binding": progress["retry_binding"]} if retry else {}
@@ -1189,10 +1248,20 @@ def _transient_failure(exc, attempt):
             and attempt.get("functional", {}).get("retryable") is True)
 
 
-def _destination():
-    # A shared queue must never redirect a job to another installation or its log.
-    return auto_apply.digest(ledger.canon({"paths": [os.path.normcase(str(path)) for path in
-                              (paths.store_dir(), paths.data_dir(), paths.skill_log_path())]}))
+def _destination(store_id=None):
+    # The proposal names the store. A vote from another installation must never
+    # redirect the job there or prevent a retry at the reviewed store.
+    return auto_apply.digest(ledger.canon({"store": store_id or auto_apply._store_id(paths.store_dir()),
+                              "paths": [os.path.normcase(str(path)) for path in
+                                        (paths.data_dir(), paths.skill_log_path())]}))
+
+
+def _at_destination(app):
+    if app.get("destination") == _destination():
+        return True
+    # Older jobs bound all three paths in a single digest. Do not loosen that binding.
+    return app.get("destination") == auto_apply.digest(ledger.canon({"paths": [
+        os.path.normcase(str(path)) for path in (paths.store_dir(), paths.data_dir(), paths.skill_log_path())]}))
 
 
 def _launch_worker():
@@ -1226,30 +1295,43 @@ def _previous_append(prop, states, applied):
         if not prior or _ledger_refusal(prior, states):
             return None
         plan, receipt = prior.get("change", {}), prior.get("application", {})
-        if (receipt.get("batch") == prop["application"]["batch"] and plan.get("mode") == "append"
+        if (receipt.get("batch") == _job(prop)["batch"] and plan.get("mode") == "append"
                 and plan["store"] == prop["change"]["store"] and plan["base"] == prop["change"]["base"]):
-            return receipt["files"]["SKILL.md"]
+            return receipt["installed_sha256"]
         return None
     return None
 
 
 def _approved_lineage(prop, states, applied):
-    """What SKILL.md may have become since this proposal through approved appends alone. Every
-    link is the authenticated receipt of an append to the same skill in the same store, read in
-    the order the ledger applied them."""
+    """Only checked approvals from this named skill and store can explain intervening edits."""
     plan = prop.get("change", {})
-    reached = {plan.get("base", {}).get("SKILL.md")}
+    lineage = approval_continuity.Lineage(plan.get("base", {}).get("SKILL.md"))
+    if prop["kind"] != "improve" or not applied:
+        return lineage
+    records = {}
+    for item in _load_proposals():
+        slug = item["slug"]
+        records[slug] = None if slug in records else item
     for done in applied:
         if states[done]["skill"] != prop["skill"]:
             continue
-        prior = _find_single_proposal(done)
+        prior = records.get(done)
         if not prior or _ledger_refusal(prior, states):
+            lineage.valid = False
             continue
         earlier, receipt = prior.get("change", {}), prior.get("application", {})
-        if (earlier.get("mode") == "append" and earlier.get("store") == plan.get("store")
-                and earlier["base"]["SKILL.md"] in reached):
-            reached.add(receipt.get("files", {}).get("SKILL.md"))
-    return frozenset(reached)
+        if earlier.get("store") != plan.get("store"):
+            continue
+        if not _skill_log_names(done, receipt.get("log_sha", ""))[0]:
+            lineage.valid = False
+            continue
+        if earlier.get("mode") == "functional-test":
+            continue  # The installed test registry runs these checks.
+        lineage.prior.append(prior)
+        lineage.latest = receipt.get("installed_sha256")
+        if earlier.get("mode") == "append" or approval_continuity.scoped(earlier):
+            lineage.add(prior)
+    return lineage
 
 
 def _answered_files(prop, states, applied):
@@ -1291,7 +1373,9 @@ def _drain_once(only, wakeups):
             jobs = [b["slug"] for b in bodies if b.get("event") == "accepted"]
             pending = {slug for slug, state in states.items() if state.get("status") == "accepted"
                        and not state.get("applied") and "application_sha" in state}
+        earlier = set()
         for slug in jobs:
+            earlier.add(slug)
             if slug not in pending or (only is not None and slug != only):
                 continue
             with _queue_lock():
@@ -1302,14 +1386,18 @@ def _drain_once(only, wakeups):
                 if not prop or _ledger_refusal(prop, states):
                     result = _refuse_on_ledger(["Missing or changed approval: " + slug], "--resume")
                     continue
-                progress = prop.get("application", {})
+                progress = _job(prop)
                 if (prop["status"] != "accepted" or prop.get("applied")
                         or ("change" not in prop and not test_preparation.requested(prop))
                         or progress.get("state") not in ("queued", "running")):
                     continue
-                if progress["destination"] != _destination():
+                if not _at_destination(progress):
                     print("Use the original data folder, store and log for " + slug, file=sys.stderr)
                     result = EXIT_REFUSED
+                    continue
+                if _lane_busy(prop, states, earlier=earlier):
+                    # A preceding retry has its own wake-up. Keep this job queued and let
+                    # the next independent skill run before the worker goes to sleep.
                     continue
                 path = Path(prop.pop("_file"))
                 if "retry" in progress:
@@ -1389,14 +1477,26 @@ def cmd_retry(slug: str, as_json=False, language="") -> int:
             if prop.get("application", {}).get("state") in ("queued", "running"):
                 print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
                 return EXIT_REFUSED
-            app = prop.get("application", {})
-            if "destination" in app and app["destination"] != _destination():
+            # A direct job reached the head of the lane before it reserved its
+            # turn. Later waiting votes must not prevent it from finishing.
+            if "inline_job" not in prop and _lane_busy(prop, states):
+                print("Another approval for this skill is pending. Use --resume first.", file=sys.stderr)
+                return EXIT_REFUSED
+            app = _job(prop)
+            if "destination" in app and not _at_destination(app):
                 print("Use the original data folder, store and log for " + slug, file=sys.stderr)
                 return EXIT_REFUSED
             previous = app.get("previous_append")
-            if previous and (not app.get("batch") or previous != _previous_append(prop, states, applied)):
-                print("The preceding approved edit changed. Check the skill before retrying.", file=sys.stderr)
-                return EXIT_REFUSED
+            if previous:
+                # Later votes can finish after a terminal failure. Pin this retry to the
+                # current tip only if it descends from the exact installation we used.
+                lineage = _approved_lineage(prop, states, applied)
+                prefix = lineage.paths.get(previous)
+                if (not app.get("batch") or prefix is None or lineage.latest not in lineage
+                        or lineage.paths[lineage.latest][:len(prefix)] != prefix):
+                    print("The preceding approved edit changed. Check the skill before retrying.", file=sys.stderr)
+                    return EXIT_REFUSED
+                previous = lineage.latest
             fpath = Path(prop.pop("_file"))
             if (test_preparation.requested(prop) and prop["status"] == "accepted"
                     and not prop.get("applied") and app.get("error") and app.get("destination")):
@@ -1466,8 +1566,16 @@ def _seal_test(fpath, prop, plan):
     slug = prop["slug"]
     stamp = _now_iso()
     current = dict(prop, change=plan, history=prop["history"] + [{"event": "test_prepared", "ts": stamp}])
+    # An accepted case becomes executable at this step. Keep it resumable if the
+    # agent stops before applying it. A background author already owns a job.
+    job = {}
+    if prop["status"] == "accepted" and prop.get("application", {}).get("state") != "running":
+        current.pop("application", None)
+        current["inline_job"] = {"state": "running", "batch": prop.get("application", {}).get("batch", ""),
+                                 "destination": _destination()}
+        job["application_sha"] = _projection(current)["application_sha"]
     _commit(fpath, current, {"event": "test_prepared", "ts": stamp, "slug": slug,
-                             "change_sha": _projection(current)["change_sha"]})
+                             "change_sha": _projection(current)["change_sha"], **job})
     return current
 
 
@@ -1495,7 +1603,10 @@ def cmd_prepare_test(args) -> int:
         if app.get("state") in ("queued", "running"):
             print("Already preparing this test. Check --receipt or use --resume.", file=sys.stderr)
             return EXIT_REFUSED
-        if "destination" in app and app["destination"] != _destination():
+        if prop["status"] == "accepted" and _lane_busy(prop, states):
+            print("Another approval for this skill is pending. Use --resume first.", file=sys.stderr)
+            return EXIT_REFUSED
+        if "destination" in app and not _at_destination(app):
             print("Use the original data folder, store and log for " + slug, file=sys.stderr)
             return EXIT_REFUSED
         plan = test_preparation.from_file(prop, args.case_from, args.test_script or "")
@@ -1586,7 +1697,8 @@ def cmd_receipt(slug, as_json=False, language=""):
             if "reason" in outcome:
                 print("    " + outcome["reason"])
         if applied and "files" in app:
-            print(("Arquivos atualizados" if pt else "Updated files") + " — " + ", ".join(app["files"]))
+            if app["files"]:
+                print(("Arquivos atualizados" if pt else "Updated files") + " — " + ", ".join(app["files"]))
             print(("Destinos verificados" if pt else "Verified destinations") + " — %d" % len(app.get("links", [])))
         print(("Histórico verificado" if pt else "History verified") + " (%d)." % events)
     return 0
