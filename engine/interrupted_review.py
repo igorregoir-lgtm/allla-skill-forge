@@ -35,8 +35,23 @@ def _proposal(command: str, cwd: Path) -> dict | None:
         if header[2] not in lines:
             return None
         command = "\n".join(lines[lines.index(header[2]) + 1:])
-        if not command.startswith(("python3 ", "python ", "py ")):
+        if not command.startswith(("python3 ", "python ", "py ", "SKILLFORGE_STORE=")):
             return None
+    # A client may restate its current store before the submission. Only compare
+    # literal paths and the known working directory. Never expand shell input.
+    if command.startswith("SKILLFORGE_STORE="):
+        match = re.match(r'SKILLFORGE_STORE=(?:"([^"\r\n]+)"|([^\s\x60\'"]+))[ \t]+', command)
+        if not match:
+            return None
+        value = match[1] or match[2]
+        for here in ("$(pwd)/", "$PWD/", "${PWD}/"):
+            if value.startswith(here):
+                value = "./" + value[len(here):]
+                break
+        store = _path(cwd, value)
+        if not store or store.resolve(strict=True) != paths.store_dir():
+            return None
+        command = command[match.end():]
     # Bash examples wrap before options. A bare newline still separates commands.
     command = re.sub(r"(?<=[ \t])\\\r?\n[ \t]*(?=--[a-z])", " ", command)
     lex = shlex.shlex(command.strip(), posix=True, punctuation_chars="|&;<>\x60()\r\n")

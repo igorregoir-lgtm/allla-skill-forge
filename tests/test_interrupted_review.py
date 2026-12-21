@@ -139,6 +139,22 @@ class InterruptedReview(KitEnvCase):
         self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
         self.assertNotIn(b"private-data", (self.data / "state/reviews.jsonl").read_bytes())
 
+    def test_store_assignment_must_resolve_to_the_same_store_without_running_the_shell(self):
+        self.use()
+        prefix = "python3 - << 'PY'\nprint('private-data')\nPY\n"
+        submit = self.cmd.replace("engine/session_learning.py",
+                                  f'"{KIT_ROOT.as_posix()}/engine/session_learning.py"')
+        for value in ('"$(pwd)/skills"', '"$PWD/skills"', '"${PWD}/skills"', f'"{self.store.as_posix()}"'):
+            command = prefix + "SKILLFORGE_STORE=" + value + " " + submit
+            self.assertEqual(self.target(command, cwd=str(self.data))["status"], "blocked")
+        for value in ('"$(pwd)/other"', '"$(other)/skills"', '"$UNKNOWN/skills"', "'$(pwd)/skills'"):
+            self.assertIsNone(self.target(prefix + "SKILLFORGE_STORE=" + value + " " + submit, cwd=str(self.data)))
+        attempt = prefix + 'SKILLFORGE_STORE="$(pwd)/skills" ' + submit
+        self.call("--cc-skill", **self.event(attempt, cwd=str(self.data)))
+        self.call("--cc-stop", sessionId="sample", hookEventName="stop")
+        self.assertEqual(self.report()["registration"], "blocked")
+        self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
+
     def test_denial_never_retried_or_counted_as_no_change(self):
         self.use()
         for event, expected in (("PostToolUseFailure", "interrupted"), ("PermissionDenied", "blocked"),
