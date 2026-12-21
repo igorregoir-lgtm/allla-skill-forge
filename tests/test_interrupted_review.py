@@ -125,6 +125,20 @@ class InterruptedReview(KitEnvCase):
         self.call("--cc-skill", **self.event(f'python3 "{script.as_posix()}"', hookEventName="post_tool_use",
                                            toolResult={"stdout": '{"items":["private-value"]}', "exit_code": 0}))
 
+    def test_refusal_of_preparation_and_submission_in_one_tool_call(self):
+        self.use()
+        for eol in ("\n", "\r\n"):
+            prepare = eol.join(["python3 - << 'PY'", "print('private-data')", "PY", ""])
+            self.assertEqual(self.target(prepare + self.cmd)["status"], "blocked")
+            self.assertIsNone(self.target(prepare + "echo other" + eol + self.cmd))
+            self.assertIsNone(self.target(prepare.replace("PY" + eol, "OTHER" + eol) + self.cmd))
+            self.assertIsNone(self.target(eol.join(["python3 - << 'PY'", self.cmd, "PY", "echo done"])))
+        self.call("--cc-skill", **self.event(prepare + self.cmd))
+        self.call("--cc-stop", sessionId="sample", hookEventName="stop")
+        self.assertEqual(self.report()["registration"], "blocked")
+        self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
+        self.assertNotIn(b"private-data", (self.data / "state/reviews.jsonl").read_bytes())
+
     def test_denial_never_retried_or_counted_as_no_change(self):
         self.use()
         for event, expected in (("PostToolUseFailure", "interrupted"), ("PermissionDenied", "blocked"),

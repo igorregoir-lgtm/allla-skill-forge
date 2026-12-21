@@ -26,6 +26,17 @@ def _proposal(command: str, cwd: Path) -> dict | None:
     if (not isinstance(command, str) or len(command) > 32768 or "--propose" not in command
             or "\0" in command):
         return None
+    # Grok may submit a Python check and a proposal in one denied tool call.
+    # Discard the entire literal here-document, even if it contains a sample command.
+    first, _, rest = command.replace("\r\n", "\n").partition("\n")
+    header = re.fullmatch(r"""python3? +- +<< *(['"])([A-Za-z_]\w{0,31})\1 *""", first)
+    if header:
+        lines = rest.split("\n")
+        if header[2] not in lines:
+            return None
+        command = "\n".join(lines[lines.index(header[2]) + 1:])
+        if not command.startswith(("python3 ", "python ", "py ")):
+            return None
     # Bash examples wrap before options. A bare newline still separates commands.
     command = re.sub(r"(?<=[ \t])\\\r?\n[ \t]*(?=--[a-z])", " ", command)
     lex = shlex.shlex(command.strip(), posix=True, punctuation_chars="|&;<>\x60()\r\n")
