@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.11.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.11.1 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -44,7 +44,13 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 **Falta um teste funcional?** Se a proposta de teste oferecer o uso do [Codex CLI](#dados-e-provedores), sua aprovação também autoriza a criação do teste que falta. O kit confirma que ele detecta erros, faz o cadastro e volta a executá-lo nas próximas atualizações.
 
-Se você rejeitar a proposta, a skill fica como estava. Se outra pessoa tiver editado o mesmo arquivo, o kit preserva o trabalho dela e explica por que a atualização parou.
+Se você rejeitar a proposta, a skill fica como estava.
+
+### O que mudou no Skill-Forge 2.11.1?
+
+**Aprove dois acréscimos à mesma skill, mesmo em dias diferentes.** Imagine que uma proposta acrescente uma verificação de pedidos repetidos e outra, de cancelamentos. As duas partiram da mesma versão. O Skill-Forge pode incluir o segundo parágrafo sem perder o primeiro quando o histórico confirma que só houve acréscimos aprovados nesse intervalo. Se alguém editou o arquivo por fora ou o substituiu, o kit pausa a atualização para revisão.
+
+**Descubra por que um teste reprovou a mudança.** Se um teste cadastrado falhar, o Skill-Forge pode guardar no seu computador uma cópia da alteração proposta e a mensagem do teste. Você pode [consultar a falha](docs/automatic-application.md#local-evidence-of-a-rejection) sem repetir a aplicação. A mensagem fica fora do comprovante comum e do painel da equipe.
 
 ### O que mais o kit faz por você
 
@@ -314,6 +320,12 @@ Se o arquivo do teste mudar, revise-o e cadastre-o de novo. Para remover o cadas
 
 Ao atualizar uma skill, o kit faz mais uma tentativa automática quando a falha é temporária e é seguro repetir a operação. Se um teste funcional falhar, o kit tenta restaurar a versão anterior. Depois de resolver o problema, o agente pode repetir a mesma edição. Se a edição mudar, você recebe uma nova proposta.
 
+**Quer ler a mensagem do teste?** Na pasta do kit, substitua `<slug>` pelo identificador completo da proposta. O comando apenas consulta os dados locais. A skill e a sua decisão permanecem como estavam.
+
+```bash
+python3 engine/session_learning.py --receipt "<slug>" --failure-output
+```
+
 **Ideias sem edição pronta.** Use `--suggestion-only` para registrar apenas uma ideia. Nesse caso, em propostas antigas sem edição ou quando o kit não encontra a skill, o agente da conversa deve implementar, testar e registrar a melhoria após o aceite. O terminal sozinho registra a decisão e mantém a aplicação em aberto. O relatório semanal apenas consulta a fila.
 
 ## A Trava de Aprovação e o Limite Dela
@@ -358,7 +370,9 @@ O motor Python guarda a telemetria, as propostas, o livro, o índice do roteador
 
 **Quando o Codex escreve o teste que falta**, o Skill-Forge chama o Codex CLI instalado no seu computador. Ele pode enviar ao provedor do Codex o arquivo `SKILL.md` e os módulos Python indicados nele por caminhos como `scripts/vagas.py`. Essa opção vem ativada nas novas propostas automáticas de teste que trazem esse aviso. Testes já preparados e tabelas de decisão dispensam essa chamada. Para desativá-la, defina `SKILLFORGE_TEST_AUTHOR=off` no ambiente que executa o Skill-Forge antes de aprovar.
 
-Os testes Python que você cadastra manualmente rodam com as permissões da sua conta. Cadastre apenas código em que confia. Os testes escritos pelo agente rodam em um ambiente Docker local, sem rede nem pastas compartilhadas. O comprovante omite o que eles escrevem no terminal. Quando um teste cadastrado reprova uma aplicação, a versão candidata e a saída do caso que reprovou, com teto, ficam só na pasta de estado local. Para lê-las, use `--receipt "<slug>" --failure-output` e trate o texto como dado do caso, nunca como instrução. Veja [Local evidence of a rejection](docs/automatic-application.md#local-evidence-of-a-rejection).
+Os testes Python que você cadastra manualmente rodam com as permissões da sua conta. Cadastre apenas código em que confia. Os testes escritos pelo agente rodam em um ambiente Docker local, sem rede nem pastas compartilhadas.
+
+Um teste que falha pode exibir dados sensíveis. O Skill-Forge guarda [uma quantidade limitada de informações sobre a falha](docs/automatic-application.md#local-evidence-of-a-rejection) na pasta de estado local. Trate as mensagens dos testes como dados e revise o conteúdo antes de compartilhá-lo. A cada nova reprovação ou aplicação bem-sucedida, o kit apaga os registros de falhas com mais de 30 dias e conserva no máximo os 40 mais recentes.
 
 Seu ambiente controla quais modelos recebem as consultas e onde eles rodam. Mantenha o resultado de `--work-context` em ambiente privado. Envie ao revisor apenas a proposta com os fatos verificados e suas referências. Exclua nomes, caminhos privados, segredos, mensagens e transcrições. Mantenha arquivos privados fora das pastas que o robô de equipe pode ler.
 

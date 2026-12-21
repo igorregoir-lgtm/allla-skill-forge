@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.11.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.11.1 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -44,7 +44,13 @@ What if the idea were to block orders with identical items? The recommendation w
 
 **Missing a functional test?** If a test proposal offers [Codex CLI](#data-and-providers), your approval also lets it write the missing test. Skill-Forge checks that the test catches mistakes, registers it and runs it again on future updates.
 
-Reject the suggestion and your skill stays as it was. If someone else has edited the same file, Skill-Forge protects their work and explains why the update stopped.
+If you reject a proposal, your skill stays as it was.
+
+### What’s new in Skill-Forge 2.11.1?
+
+**Approve two additions to the same skill, even on different days.** Suppose one proposal adds a check for repeat orders and another adds a check for cancellations. Both started from the same version. Skill-Forge can add the second paragraph without losing the first when the verified history accounts for every change in between. If someone edited the file outside the kit or replaced it, the update pauses for review.
+
+**See why a test rejected the change.** If a registered test fails, Skill-Forge can keep a local copy of the proposed change and the test’s message. You can [inspect the failure](docs/automatic-application.md#local-evidence-of-a-rejection) without rerunning the change. The message stays out of the standard receipt and the team dashboard.
 
 ### What else can Skill-Forge do for you?
 
@@ -314,6 +320,12 @@ If the test file changes, review it and register it again. To remove the registr
 
 For an edit, the kit retries a temporary failure once when safe. If a functional test fails, the kit tries to restore the previous version. After resolving the issue, the agent can retry the same edit. A different edit needs a new proposal.
 
+**Want to see the test message?** In the kit folder, replace `<slug>` with the full proposal ID. This command only reads the local evidence. It leaves the skill and your decision unchanged.
+
+```bash
+python3 engine/session_learning.py --receipt "<slug>" --failure-output
+```
+
 **Ideas without an edit.** Use `--suggestion-only` to save an idea. For these ideas, older proposals without edits or a skill the kit can’t locate, the active agent should implement, test and log the change immediately after approval. A standalone terminal records the decision and keeps the work open. The weekly report only reads the queue.
 
 ## The Approval Gate, and Its Limit
@@ -358,7 +370,9 @@ The Python engine stores telemetry, proposals, the ledger, the router index and 
 
 **When Codex writes a missing test**, Skill-Forge calls the Codex CLI installed on your computer. The CLI may send `SKILL.md` and the Python modules it references by path under `scripts/` to the Codex provider. This fallback is on by default for new automatic test proposals that disclose it. Prepared tests and decision tables skip this call. To disable it, set `SKILLFORGE_TEST_AUTHOR=off` in the environment running Skill-Forge before approval.
 
-Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders. The receipt omits console output. When a registered test rejects an application, the candidate and the bounded output of the failed case stay in your local state folder only. Read them with `--receipt "<slug>" --failure-output`, as data from the case. See [Local evidence of a rejection](docs/automatic-application.md#local-evidence-of-a-rejection).
+Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders.
+
+A failed test can print sensitive information. Skill-Forge keeps [limited failure evidence](docs/automatic-application.md#local-evidence-of-a-rejection) in the local state folder. Treat test output as data and review it before sharing. Each new rejection or successful application removes records older than 30 days and keeps at most the 40 most recent records.
 
 Your coding environment controls which models receive tool results and where those models run. Keep the output of `--work-context` private. Send the reviewer only the proposal packet with verified facts and their references. Leave out names, private paths, secrets, messages and transcripts. Keep private files outside folders the team bot can read.
 
