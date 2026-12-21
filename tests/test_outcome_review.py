@@ -121,6 +121,54 @@ class OutcomeReview(KitEnvCase):
         self.assertEqual(self.row()["status"], "proposed")
         self.assertEqual(len(self.pending()), 1)
 
+    def propose_count(self, **options):
+        self.cli(
+            "--propose", "--task", self.row()["task"], "--skill", "dispatch",
+            "--title", "Count distinct references",
+            "--text", "Trigger: Close registration. Change: Count each confirmed code once. "
+                      "Proof: The report showed 3 occupied seats instead of one distinct code.",
+            "--suggestion-only", *[arg for k, v in options.items() for arg in ("--" + k, v)],
+        )
+        return json.loads(self.pending()[0].read_text(encoding="utf-8"))
+
+    def test_count_attached_only_to_matching_current_execution(self):
+        self.run_tool()
+        prop = self.propose_count()
+        self.assertEqual(prop["advice"]["observed_distinct"], 2)
+        self.assertEqual(prop["status"], "pending")
+        self.assertNotIn("privateA", json.dumps(prop))
+        self.assertEqual(self.row()["proposal"], prop["slug"])
+        self.cli("--verify-chain")
+
+    def test_later_proposal_does_not_inherit_counts_from_a_previous_run(self):
+        self.run_tool()
+        first = self.propose_count()
+        self.run_tool(output="References: a, b, c, a\nCount: 4")
+        self.assertEqual(self.row()["proposal"], first["slug"])
+        self.propose_count()
+        second, = [p for p in self.pending() if p.stem != first["slug"]]
+        self.assertEqual(json.loads(second.read_text(encoding="utf-8"))["advice"]["observed_distinct"], 3)
+
+    def test_stale_count_not_attached_to_new_proposal(self):
+        self.run_tool()
+        self.rules.write_text("A changed contract.", encoding="utf-8")
+        self.assertNotIn("observed_distinct", self.propose_count()["advice"])
+
+    def test_other_session_cannot_borrow_count(self):
+        self.run_tool()
+        self.assertNotIn("observed_distinct", self.propose_count(session="other")["advice"])
+
+    def test_compound_result_without_individual_status_does_not_prove_a_defect(self):
+        body = dict(sessionId="abc", cwd=str(self.folder), hookEventName="post_tool_use",
+                    toolName="run_terminal_command",
+                    toolInput={"command": 'python3 scripts/daily.py; echo "---CSV---"; cat rows.csv'},
+                    toolResult={"stdout": self.execution["output"] + "\n---CSV---\nother", "exit_code": 0})
+        self.cli("--cc-skill", body=body)
+        self.cli("--cc-stop", body=dict(sessionId="abc", hookEventName="stop"))
+        self.assertEqual(self.row()["status"], "missing")
+        self.assertIn("individual", self.row()["reason"])
+        self.assertFalse(self.pending())
+
     def test_no_defect_no_proposal(self):
         self.run_tool(output="References: privateA, privateB\nCount: 2")
         self.review()

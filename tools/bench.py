@@ -41,7 +41,7 @@ MEASURED_FILES = (
     "kit_io.py", "skills_link.py", "stocktake.py", "usage.py", "task_reviews.py", "review_hooks.py", "proposal_review.py",
     "review_window.py", "work_sources.py", "functional_tests.py", "functional_cases.py",
     "test_author.py", "test_preparation.py", "proposal_acceptance.py", "approval_continuity.py", "routing_rules.py", "failure_evidence.py",
-    "outcome_review.py", "decision_text.py", "tool_events.py",
+    "outcome_review.py", "decision_text.py", "review_facts.py", "tool_events.py",
 )
 
 # id: the claim; bound: seconds the slowest run must stay under; commands: what it covers;

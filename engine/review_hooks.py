@@ -39,19 +39,52 @@ def _pointer(harness: str, session: str) -> Path:
     return paths.state_dir() / "review-tasks" / _digest(harness, session)
 
 
-def _native_task(harness: str, session: str, *, fresh: bool) -> str:
+def _native_task(harness: str, session: str, *, fresh: bool, create: bool = True) -> str:
     # Without a session ID there is no safe way to share a pointer across calls.
     if not session:
-        return uuid.uuid4().hex
+        return uuid.uuid4().hex if create else ""
     pointer = _pointer(harness, session)
+    if not create and not pointer.parent.is_dir():
+        return ""
     with kit_io.exclusive_lock(pointer.parent / ".lock"):
         if not fresh and pointer.is_file() and not pointer.is_symlink():
             task = pointer.read_text(encoding="ascii", errors="replace")
             if task_reviews.TASK.fullmatch(task):
                 return task
+        if not create:
+            return ""
         task = uuid.uuid4().hex
         kit_io.atomic_write_text(pointer, task)
         return task
+
+
+def _interruption_status(payload: dict) -> str:
+    event = payload.get("hookEventName") or payload.get("hook_event_name") or os.getenv("GROK_HOOK_EVENT")
+    return {"permissiondenied": "blocked", "posttoolusefailure": "interrupted"}.get(
+        str(event).lower().replace("_", ""), ""
+    )
+
+
+def is_interruption(payload: dict) -> bool:
+    """Never count a refused operation as a tool use, even if it cannot be attributed."""
+    return bool(_interruption_status(payload))
+
+
+def interruption(harness: str, payload: dict) -> dict | None:
+    """Bind a Grok refusal to an existing task, without opening or resuming a session."""
+    status = _interruption_status(payload)
+    session = native_session(payload)
+    if not status or harness != "grok" or not session:
+        return None
+    task = _native_task(harness, session, fresh=False, create=False)
+    if not task:
+        return None
+    from interrupted_review import target
+    match = target(payload, session, task)
+    if not match:
+        return None
+    skill, store = match
+    return dict(harness=harness, session=session, task=task, skill=skill, store=store, status=status)
 
 
 def begin(harness: str, session: str) -> str:

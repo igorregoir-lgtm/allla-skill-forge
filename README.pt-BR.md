@@ -48,6 +48,14 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Se você rejeitar a proposta, a skill fica como estava.
 
+### Dá para confiar na melhoria sugerida?
+
+**Veja o que o agente encontrou.** A lista tem seis inscrições e só quatro códigos diferentes. Se a regra diz que cada código ocupa uma vaga, a skill precisa contar quatro. Quando a proposta está ligada à mesma tarefa, o parecer local pode comparar o relato com a [execução registrada](docs/review-coverage.md). Se o agente escrever que havia três códigos distintos, o parecer aponta a diferença e explica o que conferir antes de decidir.
+
+**Entenda por que vale aprovar ou esperar.** O [parecer](docs/proposal-review.md) reconhece relatos em português e inglês, inclusive quando falta um campo obrigatório, como a unidade em uma remessa de 26 caixas. Se faltar prova, ele pode recomendar **rejeitar por enquanto** e indicar o que verificar. Se o teste da mudança falhou, o parecer avisa e recomenda conferir a correção. O agente continua livre para sugerir melhorias preventivas. Você decide.
+
+**Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
+
 ### O que mudou no Skill-Forge 2.13.0?
 
 **O agente acertou a resposta depois de refazer a conta?** Imagine que uma skill conte cinco inscrições. O agente percebe que duas se repetem e informa que há três pessoas inscritas. Com a [integração ativa](docs/review-coverage.md), o Skill-Forge pode identificar a diferença e propor que a skill conte cada pessoa uma única vez, mesmo que o agente já tenha registrado que estava tudo certo.
@@ -128,7 +136,7 @@ Se preferir, execute o comando abaixo na pasta do kit instalado. Se usou o marke
 
 **Ative a avaliação automática no projeto.** Inclua o conteúdo de [`rules/AGENTS.md`](rules/AGENTS.md) no arquivo de instruções que seu agente carrega, como `AGENTS.md` ou `CLAUDE.md`. Com as regras ativas, o agente avalia as skills durante a tarefa, sem precisar de um comando extra. A opção `--project-rules` faz essa inclusão por você.
 
-**Para a segunda avaliação automática**, siga o [guia de integração](docs/review-coverage.md). No Grok Build, acrescente os eventos de [hooks.json](integrations/grok/hooks.json) ao arquivo `~/.claude/settings.json`, preservando as outras configurações e evitando duplicatas. No Windows, use o Git Bash com Python no PATH. No Hermes, ative o [plugin](integrations/hermes/skill-forge) no perfil que você usa. O Cursor tem uma integração própria para registrar o uso.
+**Para a segunda avaliação automática**, siga o [guia de integração](docs/review-coverage.md). No Grok Build, acrescente os eventos de [hooks.json](integrations/grok/hooks.json) ao arquivo `~/.claude/settings.json`, preservando as outras configurações e evitando duplicatas. Quem já usa o Grok Build deve incluir também `PermissionDenied` e `PostToolUseFailure` e reiniciar o cliente. No Windows, use o Git Bash com Python no PATH. No Hermes, ative o [plugin](integrations/hermes/skill-forge) no perfil que você usa. O Cursor tem uma integração própria para registrar o uso.
 
 **O agente indicou a skill errada?** Ele pode propor uma [regra de roteamento](docs/automatic-application.md#change-a-routing-rule) com exemplos do que deve mudar e do que precisa continuar igual. Depois da aprovação, o kit repete os pedidos e confere qual skill ficou em primeiro lugar.
 

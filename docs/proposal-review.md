@@ -26,9 +26,15 @@ The window keeps the recommendation and its reason visible while you scroll thro
 
 When a pending proposal is tied to specific files, the kit checks the original version. If it changed or cannot be verified, the card recommends rejection until you check the current version. Look in the details for the original opinion if the recommendation changed. Displaying the summary preserves the saved proposal and its history.
 
+## What to check before deciding
+
+Local guidance compares like quantities, including numbers written as words in English or Portuguese. It can also recognize a required field missing from a reported result. If the same run showed four distinct identifiers but the proposal says three, check the count before accepting. The engine uses the count only when the recorded skill, task, store and source version match.
+
+A failed test of the **original** can demonstrate the problem. A failed test of the **proposed change** is a reason to reject that change. A missing or inconclusive example can instead lead to **reject for now**. Look for `decision_summary.insufficient_evidence` in `--show SLUG --json`. This flag describes the reason for the advice. It never casts a vote or prevents filing a preventive suggestion. Text analysis can miss unfamiliar phrasing, so read the example before deciding.
+
 ## Save a suggestion in one command
 
-Imagine an order import that deducts stock twice when a store retries a request. Run the following examples from the kit root in Bash, replacing the sample data with your own. Choose one submission method to avoid duplicates.
+Imagine an order import that deducts stock twice when a store retries a request. Run the following examples from the kit root in Bash, replacing the sample data with your own. Choose one submission method to avoid duplicates. To compare with a recorded run, add `--task TASK_ID` from `--reviews` to either example. An independent review uses its own evidence packet.
 
 ```bash
 python3 engine/session_learning.py --propose --skill import-tests \

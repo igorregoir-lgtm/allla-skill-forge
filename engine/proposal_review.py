@@ -158,7 +158,7 @@ def advice(proposal: dict, context: dict, args, mentions: dict) -> dict:
     """Preserve the original one-command workflow, including callers without a model."""
     lang = context.get("language") or language(proposal, args.language)
     pt = lang == "pt-BR"
-    summary = decision_text.describe(proposal, pt)
+    summary = decision_text.describe(proposal, pt, args.why.strip() or context.get("evidence", ""))
     benefit = args.benefit.strip() or summary["benefit"]
     reason = args.reason.strip()
     why = (args.why.strip() or context.get("evidence", "")
@@ -180,17 +180,18 @@ def advice(proposal: dict, context: dict, args, mentions: dict) -> dict:
         else:
             benefit = (f'O objetivo é “{proposal["title"]}”. Ainda falta mostrar em qual tarefa isso faz diferença.'
                        if pt else f'The goal is “{proposal["title"]}”. Which task benefits is still unclear.')
-    if not recommendation and decision_text.failed_proof(proposal, why):
-        recommendation, reason = "reject", _failed_reason(pt)
     if not recommendation:
         recommendation = "approve" if (why and args.benefit.strip()) or summary.get("comparison") else "reject"
-    if not reason:
         if recommendation == "approve":
-            reason = (why or benefit)
-        else:
-            reason = ("Ainda falta demonstrar o ganho em uma tarefa concreta." if pt else
-                      "The improvement to a real task has yet to be demonstrated.")
+            reason = reason or summary.get("reason") or why or benefit
+        override = _evidence_warning(proposal, summary, why, pt)
+        if override:
+            recommendation, reason = "reject", override[0]
+    if not reason:
+        reason = (why or benefit) if recommendation == "approve" else _need_example(pt)
+    prior = proposal.get("advice", {})
     return {
+        **({"observed_distinct": prior["observed_distinct"]} if "observed_distinct" in prior else {}),
         "language": lang, "why": why, "benefit": benefit, "objection": args.objection.strip(),
         "recommendation": recommendation, "reason": reason,
         "source": "agent" if args.recommendation else "local", "mentions": list(mentions),
@@ -363,45 +364,67 @@ def _acceptance_text(case, pt):
     return text
 
 
-def _failed_reason(pt: bool) -> str:
-    return ("O teste relatado falhou ou ficou inconclusivo. Confira o resultado da mudança antes de aprovar."
-            if pt else "The reported test failed or was inconclusive. Verify the change before approving it.")
+def _need_example(pt: bool) -> str:
+    return ("Por enquanto, faltam evidências. Compare num exemplo o resultado obtido com o esperado "
+            "ou mostre o que a mudança ajudaria a evitar." if pt else
+            "For now, there is too little evidence. Give an example comparing the actual and expected "
+            "results or show what the change would help prevent.")
+
+
+def _evidence_warning(proposal, report, why, pt):
+    """Return the explanation and whether more evidence could settle the question."""
+    result = decision_text.proof_result(proposal, why)
+    if result == "failed":
+        return ("O teste relatado falhou. Confira a correção antes de aprovar." if pt else
+                "The reported test failed. Verify the fix before approving it."), False
+    if result == "inconclusive":
+        return ("Por enquanto, o teste ficou inconclusivo. Repita o exemplo e compare o resultado com o esperado."
+                if pt else "For now, the test was inconclusive. Repeat the example and compare the actual and expected results."), True
+    if report.get("conflict"):
+        return report["conflict"], True
+    return None
 
 
 def decision_summary(proposal: dict, preferred: str = "") -> dict:
     """Render advice without modifying any stored proposal, review or decision."""
     lang = language(proposal, preferred)
     pt = lang == "pt-BR"
-    report = decision_text.describe(proposal, pt)
     review = proposal.get("review") or proposal.get("advice") or {}
+    report = decision_text.describe(proposal, pt, review.get("why", ""))
     source = "independent" if "review" in proposal else review.get("source", "local")
     verdict = review.get("recommendation")
     if verdict not in ("approve", "reject"):
         verdict = "approve" if report.get("comparison") else "reject"
     reason = review.get("reason")
+    insufficient = source == "local" and verdict == "reject" and not report.get("comparison")
     if not reason:
         if verdict == "approve":
-            reason = report.get("proof") or ("O caso permite conferir o efeito esperado." if pt else
-                                              "The case lets you check the expected result.")
+            reason = report.get("reason") or report.get("proof") or (
+                "O caso permite conferir o efeito esperado." if pt else "The case lets you check the expected result.")
         else:
-            reason = ("Não consegui confirmar pelo relato o efeito esperado em uma tarefa concreta." if pt else
-                      "I could not establish what difference the change would make to a real task.")
-    if source == "local" and decision_text.failed_proof(proposal, review.get("why", "")):
-        verdict, reason = "reject", _failed_reason(pt)
+            reason = _need_example(pt)
+    if source in ("local", "agent"):
+        warning = _evidence_warning(proposal, report, review.get("why", ""), pt)
+        # Show conflicting facts above the buttons and preserve the author's opinion below.
+        # Incomplete evidence alone does not replace an agent's recommendation.
+        if warning and (source == "local" or report.get("conflict") or not warning[1]):
+            source, verdict = "local", "reject"
+            reason, insufficient = warning
     if proposal.get("status") == "pending" and review.get("outcome_script_id"):
         other = task_reviews.related_edit(proposal.get("slug", ""))
         if other:
-            verdict = "reject"
+            verdict, insufficient = "reject", False
             reason = (f"Compare com {other}. Há uma edição para o mesmo programa. Evite aprovar duas vezes."
                       if pt else f"Compare with {other}. An edit targets the same script. Avoid approving twice.")
     if decision_text.changed(proposal):
-        source, verdict = "local", "reject"
+        source, verdict, insufficient = "local", "reject", False
         reason = ("A skill mudou ou não foi possível conferir a versão original. Confira a mudança na versão atual."
                   if pt else "The skill changed or its original version could not be verified. Check the current version.")
     why = review.get("why") or report.get("why") or report.get("proof")
     benefit = review.get("benefit") or report.get("benefit")
     return {
         "language": lang, "source": source, "recommendation": verdict, "reason": decision_text.short(reason),
+        "insufficient_evidence": insufficient,
         "what": decision_text.short(report["what"]),
         "why": decision_text.short(why or ("O motivo não foi informado." if pt else "No cause was reported.")),
         "benefit": decision_text.short(benefit or ("Ainda falta explicar o ganho em uma tarefa concreta." if pt else

@@ -34,6 +34,30 @@
         ]
       }
     ],
+    "PermissionDenied": [
+      {
+        "matcher": "Bash|bash|run_terminal_command|shell|exec_command|shell_command|terminal|PowerShell|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'r=\"$SKILLFORGE_ROOT\"; if [ -z \"$r\" ]; then r=$(tr -d \"\\r\" 2>/dev/null < \"${SKILLFORGE_DATA:-$HOME/.skillforge}/root\") || exit 0; fi; [ -n \"$r\" ] && [ -f \"$r/engine/session_learning.py\" ] || exit 0; for p in python3 python py; do if command -v \"$p\" >/dev/null 2>&1; then \"$p\" \"$r/engine/session_learning.py\" --cc-skill; break; fi; done; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|bash|run_terminal_command|shell|exec_command|shell_command|terminal|PowerShell|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'r=\"$SKILLFORGE_ROOT\"; if [ -z \"$r\" ]; then r=$(tr -d \"\\r\" 2>/dev/null < \"${SKILLFORGE_DATA:-$HOME/.skillforge}/root\") || exit 0; fi; [ -n \"$r\" ] && [ -f \"$r/engine/session_learning.py\" ] || exit 0; for p in python3 python py; do if command -v \"$p\" >/dev/null 2>&1; then \"$p\" \"$r/engine/session_learning.py\" --cc-skill; break; fi; done; exit 0'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

@@ -48,6 +48,14 @@ What if the idea were to block orders with identical items? The recommendation w
 
 If you reject a proposal, your skill stays as it was.
 
+### How do you know a suggestion is worth taking?
+
+**See what the agent found.** Six registrations have just four different codes. If each code reserves one seat, the skill should count four. When the proposal is linked to the same task, local guidance can compare it with the [recorded run](docs/review-coverage.md). If the agent writes that there were three distinct codes, the recommendation highlights the difference and tells you what to check.
+
+**Know when to approve or hold off.** The [review](docs/proposal-review.md) understands reports in English and Portuguese, including missing required fields such as the unit in a shipment of 26 boxes. When evidence is missing, it can recommend **rejecting for now** and explain what would settle the question. If a test of the proposed edit failed, it flags the failure and suggests checking the fix. Your agent can still suggest ways to prevent problems. You decide.
+
+**Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
+
 ### What’s new in Skill-Forge 2.13.0?
 
 **A second look at the work behind the answer.** A skill counts five registrations. Your agent spots two duplicates and reports three people. With [activity tracking enabled](docs/review-coverage.md), Skill-Forge can catch that discrepancy and suggest counting each person once, even if the agent already marked the skill as fine.
@@ -128,7 +136,7 @@ You can also run the following command from the installed kit folder. For a mark
 
 **Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
 
-**To enable the automatic second check**, follow the [integration guide](docs/review-coverage.md). For Grok Build, merge the events from [hooks.json](integrations/grok/hooks.json) into `~/.claude/settings.json`. Keep your existing settings and avoid duplicate hooks. On Windows, use Git Bash with Python on PATH. For Hermes, enable the [plugin](integrations/hermes/skill-forge) in your active profile. Cursor has a separate integration for tracking use.
+**To enable the automatic second check**, follow the [integration guide](docs/review-coverage.md). For Grok Build, merge the events from [hooks.json](integrations/grok/hooks.json) into `~/.claude/settings.json`. Keep your existing settings and avoid duplicate hooks. Already using Grok Build? Add `PermissionDenied` and `PostToolUseFailure` too, then restart the client. On Windows, use Git Bash with Python on PATH. For Hermes, enable the [plugin](integrations/hermes/skill-forge) in your active profile. Cursor has a separate integration for tracking use.
 
 **Did the agent suggest the wrong skill?** It can propose a [routing rule](docs/automatic-application.md#change-a-routing-rule) with examples of what should change and what should stay the same. After approval, the kit replays the requests and checks which skill it actually suggests first.
 

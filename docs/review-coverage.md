@@ -28,6 +28,8 @@ With execution hooks active, the engine takes a second look when the agent recor
 - **A required field is absent.** The instructions explicitly list `Required JSON fields: count, currency`. The script returns a complete JSON object with only `count`. The engine can suggest checking both fields before delivery.
 - **The cause is uncertain.** A failed command, a reported workaround or a different labeled total in the final answer can reopen a review as `missing`. This gives the agent a reason to investigate. The engine needs enough evidence to recommend a specific fix.
 
+The adapters can read complete text and supported byte-encoded results. They ignore ambiguous or truncated output. For a supported sequence of commands with a clear separator, the kit can isolate the script's output. A success code for the whole sequence cannot establish that the script succeeded. Run the script on its own to resolve that uncertainty.
+
 These checks use the selected skill's instructions, supported local Markdown references and the observed run. They never execute the script again. The engine rechecks the source before saving a suggestion, reuses an equivalent open finding for the same version and preserves an existing decision. The [proposal card](proposal-review.md) explains the change, benefit and recommendation. The agent can still propose other improvements at any point.
 
 Some hosts signal completion while a second agent is still working. If a tested edit for the same script arrives later in the same task, the two records authorize different things. The earlier idea points to the edit and recommends checking it before deciding. A vote on the idea never authorizes a later edit. Compare their scope before deciding.
@@ -41,8 +43,10 @@ Use the same kit, data folder and skill store in the agent and your reporting sh
 ## Capture use in Grok Build
 
 1. Review the [Grok Build hooks](../integrations/grok/hooks.json). The commands need `sh` and Python 3.9+ on the app's search path. On Windows, make Git Bash's `sh` available to the app.
-2. In Grok Build with Claude compatibility enabled, merge the five event lists under `hooks` into `~/.claude/settings.json`. On Windows use the `.claude` folder under your user profile. If the file is absent, create the folder and copy the example as `settings.json`. Keep existing settings and other hooks. This user-level file also affects Claude Code. Avoid loading Skill-Forge twice if the Claude Code plugin already supplies the same hooks.
-3. Run `grok inspect --json` in the project. Check that the kit's commands appear for session start, prompt submission, tool use, stop and session end. Follow the client's folder trust prompts only for projects you trust. Start a new session and check for `"harness": "grok"` in `--reviews --json` after using a skill.
+2. In Grok Build with Claude compatibility enabled, merge the seven event lists under `hooks` into `~/.claude/settings.json`. On Windows use the `.claude` folder under your user profile. If the file is absent, create the folder and copy the example as `settings.json`. Keep existing settings and other hooks. This user-level file also affects Claude Code. Avoid loading Skill-Forge twice if the Claude Code plugin already supplies the same hooks.
+3. Run `grok inspect --json` in the project. Check that the kit's commands appear for session start, prompt submission, tool use, permission denial, tool failure, stop and session end. Follow the client's folder trust prompts only for projects you trust. Start a new session and check for `"harness": "grok"` in `--reviews --json` after using a skill.
+
+Upgrading an existing setup? Include `PermissionDenied` and `PostToolUseFailure`. If Grok reports one of those events for a recognizable `--propose` command tied to this task, session and installed skill, the review stays `missing`. Its `outcome` is `inconclusive` and `registration` is `blocked` or `interrupted`. When available, `observed` shows the counts from the earlier run. The journal omits the refused command, its text and the error details. The engine does not retry the command or create a replacement at turn end. A new execution can supply new evidence. A saved proposal remains linked even if a late failure arrives. Clients that omit these events cannot report a refusal this way.
 
 The commands use `SKILLFORGE_ROOT` or the installer’s `root` file in `SKILLFORGE_DATA` (default `~/.skillforge`). If neither resolves to a kit, the commands exit quietly. To disconnect, remove only the entries you added.
 
@@ -53,6 +57,8 @@ For a trusted project on macOS or Linux, review the [hook configuration](../inte
 The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read` calls for `skills/NAME/SKILL.md` and named `Skill` calls when available. The host supplies a conversation ID and a generation ID. The adapter sends a reminder back with a task ID. Remove just this entry to disconnect.
 
 ## Capture use directly in Hermes
+
+When Hermes loads a skill, the plugin can point the agent to files referenced in the instructions. It checks paths inside the installed skill before including them in the session.
 
 Choose the intended Hermes profile. Set `HERMES_HOME` first for a custom profile. From a trusted, stable kit checkout, link the adapter into that profile. Use a directory link so the adapter can find the engine in the kit. Keep any existing plugin with the same name intact. On macOS or Linux, run the following in Bash.
 

@@ -19,10 +19,10 @@ CONTRAST = re.compile(
     re.I,
 )
 SCRIPT = re.compile(r"scripts/[\w.-]{1,100}")
-REF = re.compile(r"(?:\x60|\]\()([\w.-]+(?:/[\w.-]+)?\.md)(?:\x60|\))")
+REF = re.compile(r"(?:\x60|\]\()([\w.-]+(?:/[\w.-]+)*\.md)(?:\x60|\))")
 FIELDS = re.compile(
     r"^(?:required json fields|campos (?:json obrigatorios|obrigatorios (?:do |no )?json))"
-    r"\s*:\s*([a-z0-9_,. \x60-]{1,300})$",
+    r"[ \t]*:[ \t]*([a-z0-9_,. \x60-]{1,300})$",
     re.M,
 )
 DUPLICATES_ALLOWED = re.compile(
@@ -80,6 +80,19 @@ def _measurements(text, task):
     return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
 
 
+def _limited_scope(statement):
+    # A citation or a universal rule does not partition the records into groups.
+    statement = re.sub(
+        r"\b(?:n[oa]|em|in the) (?:regulamento|manual|documentacao|norma|specification)\b"
+        r"|\bem tod[oa]s? [oa]s? (?:sistema|base|arquivo|conjunto|grupos|lotes|registros)\b"
+        r"|\bn[oa] (?:sistema|base|arquivo|conjunto) inteir[oa]\b",
+        "",
+        statement,
+    )
+    return re.search(r"\b(?:per|within|by|for each|in|inside|only|por|em|n[oa]s?|numa?s?|"
+                     r"(?:de|para|a) cada|dentro|apenas|somente)\b", statement)
+
+
 def _duplicate_total(code, rules, text):
     """Match the printed list AND total to the same literal unique key in the rule."""
     if len(code) > 32000 or DUPLICATES_ALLOWED.search(rules):
@@ -107,6 +120,8 @@ def _duplicate_total(code, rules, text):
             ):
                 continue
             columns.pop(name, None)
+            lists.pop(name, None)
+            counts.pop(name, None)
             if (
                 isinstance(value, ast.ListComp)
                 and isinstance(value.elt, ast.Subscript)
@@ -118,22 +133,19 @@ def _duplicate_total(code, rules, text):
         if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
             continue
         call = node.value
-        if not (
-            isinstance(call.func, ast.Name)
-            and call.func.id == "print"
-            and len(call.args) == 2
-            and isinstance(call.args[0], ast.Constant)
-            and isinstance(call.args[0].value, str)
-        ):
+        if not (isinstance(call.func, ast.Name) and call.func.id == "print"):
             continue
-        label = call.args[0].value.strip()
-        arg = call.args[1]
-        if not (
-            label and isinstance(arg, ast.Call) and len(arg.args) == 1 and isinstance(arg.args[0], ast.Name)
-        ):
+        if len(call.args) == 2 and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
+            label = call.args[0].value.strip()
+        elif len(call.args) == 1:
+            label = ""
+        else:
+            continue
+        arg = call.args[-1]
+        if not (isinstance(arg, ast.Call) and len(arg.args) == 1 and isinstance(arg.args[0], ast.Name)):
             continue
         name = arg.args[0].id
-        if isinstance(arg.func, ast.Name) and arg.func.id == "len":
+        if label and isinstance(arg.func, ast.Name) and arg.func.id == "len":
             counts[name] = label
         elif (
             isinstance(arg.func, ast.Attribute)
@@ -155,13 +167,17 @@ def _duplicate_total(code, rules, text):
             r"(?:(?:chave|identificador|id)\s+)?(?:unic[oa]|unique)\b"
         )
         # A key unique within a batch can repeat legitimately across the printed list.
-        scoped = (r"\b(?:per|within|by|for each|in each|in a|inside|only|por|em cada|para cada|"
-                  r"dentro|apenas|somente|no lote|na turma)\b")
         statements = [line for line in re.split(r"[.?!;\n]", rules) if re.search(pattern, line)]
-        if not statements or any(re.search(scoped, line) for line in statements):
+        if not statements or any(_limited_scope(line) for line in statements):
             continue
         label, sep = lists[name]
-        values = field(label).split(sep)
+        if label:
+            values = field(label).split(sep)
+        else:
+            candidates = [line.strip() for line in text.splitlines() if sep in line]
+            if len(candidates) != 1:
+                continue
+            values = candidates[0].split(sep)
         if not all(re.fullmatch(r"[\w.@/-]{1,90}", v) for v in values):
             continue
         if (
@@ -194,15 +210,17 @@ def _missing_fields(rules, text):
 
 def observe(task, skill, event):
     text = event.get("output") or ""
-    if not isinstance(text, str):
+    if not isinstance(text, str) or len(text) > 16384:
         text = ""
     facts = {"measures": _measurements(text, task)}
+    if event.get("individual_status_unknown"):
+        facts["individual_status_unknown"] = True
     if event.get("code") not in (None, 0, "0") or re.search(
         r"(?im)^\s*(?:traceback \(|error:|erro:|exception:|assertionerror|failed:)", text
     ):
         facts["failure"] = True
         return facts
-    if not text.strip() or len(text) > 16384:
+    if not text.strip():
         return facts
     try:
         script = event["script"]
@@ -213,6 +231,8 @@ def observe(task, skill, event):
             finding = _duplicate_total(code, rules, text)
         if finding:
             facts.update(finding=finding, script_id=_digest(script), version=version)
+            if finding["kind"] == "unique" and not facts.get("individual_status_unknown"):
+                facts.update(observed_items=finding["actual"], observed_distinct=finding["expected"])
     except (OSError, ValueError, RuntimeError, RecursionError):
         pass
     return facts

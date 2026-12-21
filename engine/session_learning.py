@@ -761,6 +761,27 @@ def _work_mentions(args: argparse.Namespace, proposal: dict) -> dict:
     return mentions
 
 
+def _observed_count(args: argparse.Namespace) -> dict:
+    """Limit optional corroboration to the current execution of the same installed skill."""
+    if not args.task or not args.skill or not task_reviews.journal().exists():
+        return {}
+    try:
+        with _state_lock(read_only=True):
+            row = task_reviews._rows().get((args.task, args.skill))
+            if (not row or not row["_store"] or (args.session and row["session"] != args.session)
+                    or row["_store"] != _test_target(args.skill)[0]):
+                return {}
+            facts = row.get("_latest_run", row["_observation"])
+            count = facts.get("observed_distinct")
+            if (type(count) is int and count >= 0 and not facts.get("individual_status_unknown")
+                    and not facts.get("failure") and outcome_review.current(args.skill, facts)):
+                return {"observed_distinct": count}
+    except (OSError, ValueError, KeyError, ledger.LedgerError):
+        # As with the optional review link, a journal problem cannot prevent saving an idea.
+        pass
+    return {}
+
+
 def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
     context = {}
     if args.context_from:
@@ -780,7 +801,9 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
                 mentions = _work_mentions(args, proposal)
             except (OSError, ValueError, RecursionError):
                 print("Project hints unavailable. Using the current task.", file=sys.stderr)
-        details = {"advice": proposal_review.advice(proposal, context, args, mentions)}
+        evidence = _observed_count(args)
+        candidate = dict(proposal, advice=evidence) if evidence else proposal
+        details = {"advice": proposal_review.advice(candidate, context, args, mentions)}
         if context:
             details["context"] = context
         return details
@@ -2103,7 +2126,12 @@ def _second_look_locked(row: dict, response: str = "", single: bool = False, *, 
         return None
     facts = row["_observation"]
     pt = language == "pt-BR"
-    if facts.get("finding"):
+    if facts.get("individual_status_unknown"):
+        reason = (
+            "Falta confirmar o resultado individual do comando. Execute o programa separadamente."
+            if pt else "The individual command result is unknown. Run the program separately to check it."
+        )
+    elif facts.get("finding"):
         if not outcome_review.current(skill, facts):
             reason = (
                 "A fonte mudou depois da execução. Confira a nova versão."
@@ -2190,7 +2218,9 @@ def _record_tools(harness: str, session: str, task: str, events: list) -> str:
         entry = _note_use(task, skill, session, harness, event["via"], execution=event)
         facts = entry.get("observation", {})
         notice = _review_notice(task, skill, harness) + _test_notice(entry)
-        if facts.get("finding"):
+        if facts.get("individual_status_unknown"):
+            notice = "Run the program separately to confirm its individual result. " + notice
+        elif facts.get("finding"):
             f = facts["finding"]
             issue = (
                 f"The script counted {f['actual']} entries, but the rule requires one per key "
@@ -2428,6 +2458,8 @@ def cmd_agy_invocation() -> int:
 
 
 def cmd_agy_tool() -> int:
+    import tool_events
+
     payload = _read_stdin_json()
     session_id = str(payload.get("conversationId") or "")
     tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
@@ -2439,7 +2471,7 @@ def cmd_agy_tool() -> int:
         task = review_hooks.current("antigravity", session_id)
         _record_tools("antigravity",session_id,task,events)
     elif (m and SAFE_SKILL_NAME_RE.fullmatch(m.group(1)) and not payload.get("error")
-          and payload.get("success") is not False and not payload.get("is_error")
+          and not tool_events.incomplete(payload, t_args, {}, read=True)
           and not any(k in payload for k in ("result", "toolResult", "toolResponse", "tool_response"))
           and tc.get("name", "") in ("", "view_file", "read_file")):
         # Preserve legacy telemetry for outside reads, never credit them to an installed namesake.
@@ -2488,6 +2520,13 @@ def cmd_cc_prompt() -> int:
 def cmd_cc_skill() -> int:
     payload = _read_stdin_json()
     harness, session_id = review_hooks.native_harness(payload), review_hooks.native_session(payload)
+    if review_hooks.is_interruption(payload):
+        attempt = review_hooks.interruption(harness, payload)
+        if attempt and task_reviews.journal().exists():
+            with _queue_lock():
+                _, lang = _test_target(attempt["skill"])
+                task_reviews.record_interruption(attempt, _now_iso(), pt=lang == "pt-BR")
+        return 0
     name = payload.get("tool_name") or payload.get("toolName")
     if name and name not in ("Skill", "skill"):
         events = review_hooks.tool_events(harness, payload)
