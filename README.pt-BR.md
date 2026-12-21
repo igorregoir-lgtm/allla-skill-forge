@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.12.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.13.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -48,7 +48,15 @@ E se a ideia fosse bloquear pedidos com itens iguais? A recomendação seria **r
 
 Se você rejeitar a proposta, a skill fica como estava.
 
-### O que mudou no Skill-Forge 2.12.0?
+### O que mudou no Skill-Forge 2.13.0?
+
+**O agente acertou a resposta depois de refazer a conta?** Imagine que uma skill conte cinco inscrições. O agente percebe que duas se repetem e informa que há três pessoas inscritas. Com a [integração ativa](docs/review-coverage.md), o Skill-Forge pode identificar a diferença e propor que a skill conte cada pessoa uma única vez, mesmo que o agente já tenha registrado que estava tudo certo.
+
+**Veja a recomendação antes de decidir.** A [janela de aprovação](docs/proposal-review.md) explica o que muda, como isso ajuda no seu trabalho e por que recomenda aprovar ou rejeitar a proposta. Você decide.
+
+**Retome uma atualização interrompida.** Se a melhoria aprovada já estiver instalada e faltar o comprovante, os comandos `--resume` e `--retry` permitem repetir as verificações e concluir o registro sem aplicar a mudança duas vezes.
+
+### Quando um serviço fica temporariamente indisponível
 
 **Uma aprovação basta, mesmo se um serviço sair do ar.** Imagine que você aprove uma melhoria e um serviço usado pelo teste pare de responder. Se o teste exceder o tempo limite ou sinalizar uma falha temporária, o Skill-Forge restaura a versão anterior e [volta a tentar em segundo plano](docs/automatic-application.md#automatic-retries). Pode fechar a conversa. Quando o teste passar, o kit conclui a atualização com a sua aprovação original.
 

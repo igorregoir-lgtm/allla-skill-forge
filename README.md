@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.12.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.13.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -48,7 +48,15 @@ What if the idea were to block orders with identical items? The recommendation w
 
 If you reject a proposal, your skill stays as it was.
 
-### What’s new in Skill-Forge 2.12.0?
+### What’s new in Skill-Forge 2.13.0?
+
+**A second look at the work behind the answer.** A skill counts five registrations. Your agent spots two duplicates and reports three people. With [activity tracking enabled](docs/review-coverage.md), Skill-Forge can catch that discrepancy and suggest counting each person once, even if the agent already marked the skill as fine.
+
+**See the recommendation before you decide.** The [review window](docs/proposal-review.md) explains what would change, how it helps your project and why it recommends approving or rejecting the proposal. You make the decision.
+
+**Pick up an interrupted update.** If the approved change is already in place but the receipt is missing, `--resume` or `--retry` can recheck the installed change and finish the record without applying it twice.
+
+### When a service is temporarily unavailable
 
 **Approve once, even if a service goes offline.** Imagine you approve an improvement and the service a test needs stops responding. If the test times out or reports a temporary outage, Skill-Forge restores the previous version and [tries again in the background](docs/automatic-application.md#automatic-retries). You can close the chat. When the test passes, the kit finishes the update using your original approval.
 
