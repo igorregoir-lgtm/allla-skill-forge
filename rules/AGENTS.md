@@ -19,6 +19,8 @@ In a new terminal call, `SF_ROOT` may be unset. Use the complete command in the 
 
    In a non-interactive session, a permission prompt can end the task. Use the existing kit path and run each permitted Python command separately. Skip shell setup, temporary files and optional review steps if their permissions are uncertain. In that case, challenge the suggestion yourself and use the direct proposal below. Always respect the agent's permissions.
 
+   **If the client denies a proposal submission, do not retry the submission with the same command or any other command, script or tool.** Check `--reviews` if permitted. Tell the user what you found and whether the proposal was saved. Leave an unconfirmed submission inconclusive. You can still finish the user's task and suggest other useful improvements.
+
 ```bash
 SF_ROOT="${SKILLFORGE_ROOT:-${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cat "${SKILLFORGE_DATA:-${PLUGIN_DATA:-$HOME/.skillforge}}/root")}}}"
 python3 "$SF_ROOT/engine/session_learning.py" --pending --json

@@ -48,6 +48,8 @@ Use the same kit, data folder and skill store in the agent and your reporting sh
 
 Upgrading an existing setup? Include `PermissionDenied` and `PostToolUseFailure`. If Grok reports one of those events for a recognizable `--propose` command tied to this task, session and installed skill, the review stays `missing`. Its `outcome` is `inconclusive` and `registration` is `blocked` or `interrupted`. When available, `observed` shows the counts from the earlier run. The journal omits the refused command, its text and the error details. The engine does not retry the command or create a replacement at turn end. A new execution can supply new evidence. A saved proposal remains linked even if a late failure arrives. Clients that omit these events cannot report a refusal this way.
 
+The kit recognizes direct, literal submissions and a few common preparation steps. An arbitrary shell sequence or a command hidden inside another script can leave the result unknown. Refresh the [project rules](../rules/AGENTS.md) when upgrading so the agent knows to report a denial and stop trying to submit that proposal. The host controls permissions. The kit cannot enforce a host's policy across other tools.
+
 The commands use `SKILLFORGE_ROOT` or the installer’s `root` file in `SKILLFORGE_DATA` (default `~/.skillforge`). If neither resolves to a kit, the commands exit quietly. To disconnect, remove only the entries you added.
 
 ## Capture use directly in Cursor

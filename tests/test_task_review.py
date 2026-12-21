@@ -150,6 +150,7 @@ class ProjectRules(KitEnvCase):
         rules = target.read_text(encoding="utf-8")
         self.assertIn("before finishing", rules.lower())
         self.assertIn("even without", rules.lower())
+        self.assertIn("do not retry the submission", rules.lower())
         self.assertNotIn("/skill-end", rules)
         script = re.search(r"```bash\n([\s\S]*?)\n```", rules)
         self.assertIsNotNone(script)
