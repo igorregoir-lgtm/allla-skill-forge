@@ -52,7 +52,11 @@ If you reject a proposal, your skill stays as it was.
 
 **See what the agent found.** Six registrations have just four different codes. If each code reserves one seat, the skill should count four. When the proposal is linked to the same task, local guidance can compare it with the [recorded run](docs/review-coverage.md). If the agent writes that there were three distinct codes, the recommendation highlights the difference and tells you what to check.
 
-**Know when to approve or hold off.** The [review](docs/proposal-review.md) understands reports in English and Portuguese, including missing required fields such as the unit in a shipment of 26 boxes. When evidence is missing, it can recommend **rejecting for now** and explain what would settle the question. If a test of the proposed edit failed, it flags the failure and suggests checking the fix. Your agent can still suggest ways to prevent problems. You decide.
+**Does the proposal change the program that counted the seats?** Suppose the agent promises to fix the count but only adds a code example to the instructions in `SKILL.md`. The program stays the same. Before you decide, the [review](docs/proposal-review.md) can recommend **rejecting for now** and explain what’s missing. The same applies if the edit changes a different program and leaves the one that counted the seats untouched.
+
+**How will you know it worked?** When Skill-Forge can identify the program used in the task, it checks whether the edit changes that program without running the proposed code. Changing the right file is the first step. After approval, an [acceptance test](docs/automatic-application.md#check-one-proposal) with those six registrations can confirm whether the program now counts four occupied seats.
+
+**You stay in control.** The review understands reports in English and Portuguese, including missing required fields such as the unit in a shipment of 26 boxes. It flags failed tests or gaps in the evidence. Your agent can still suggest ways to prevent problems. If the proposal is still an idea, you’ll see that the edit has yet to be prepared.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
@@ -310,7 +314,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 ## What happens when you approve
 
-**1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
+**1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. The review can flag an edit that leaves the original program untouched even if the agent reports that the test passed. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
 **2. Approve once.** Open the window with the full proposal ID. Enter your name and reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
 

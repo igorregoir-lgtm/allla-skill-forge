@@ -36,6 +36,19 @@ def _after_preparation(command: str) -> str:
             line = next(lines, "")
             if not line.startswith("cat "):
                 return ""
+        # Some clients assemble the JSON in one more literal Python block.
+        # Only a standalone quote closes it. Never interpret its contents.
+        if line in ("python3 -c '", "python -c '"):
+            for body in lines:
+                if body == "'":
+                    break
+                if "'" in body:
+                    return ""
+            else:
+                return ""
+            documents += 1
+            line = next(lines, "")
+            continue
         header = _DOCUMENT.fullmatch(line)
         if not header:
             break

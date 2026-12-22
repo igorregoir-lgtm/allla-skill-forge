@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_apply  # noqa: E402
 import approval_continuity  # noqa: E402
+import edit_effectiveness  # noqa: E402
 import failure_evidence  # noqa: E402
 import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
@@ -761,7 +762,7 @@ def _work_mentions(args: argparse.Namespace, proposal: dict) -> dict:
     return mentions
 
 
-def _observed_count(args: argparse.Namespace) -> dict:
+def _observed_evidence(args: argparse.Namespace, proposal: dict) -> dict:
     """Limit optional corroboration to the current execution of the same installed skill."""
     if not args.task or not args.skill or not task_reviews.journal().exists():
         return {}
@@ -773,9 +774,19 @@ def _observed_count(args: argparse.Namespace) -> dict:
                 return {}
             facts = row.get("_latest_run", row["_observation"])
             count = facts.get("observed_distinct")
-            if (type(count) is int and count >= 0 and not facts.get("individual_status_unknown")
-                    and not facts.get("failure") and outcome_review.current(args.skill, facts)):
-                return {"observed_distinct": count}
+            issue = facts.get("finding", {}).get("kind")
+            if issue not in ("unique", "fields") or facts.get("individual_status_unknown") or facts.get("failure"):
+                return {}
+            script = outcome_review.current_script(args.skill, facts)
+            if not script:
+                return {}
+            target = edit_effectiveness.linked_script(proposal, script)
+            if not target:
+                return {}
+            evidence = {"observed_script_id": auto_apply.digest(target.encode()), "observed_issue": issue}
+            if type(count) is int and count >= 0:
+                evidence["observed_distinct"] = count
+            return evidence
     except (OSError, ValueError, KeyError, ledger.LedgerError):
         # As with the optional review link, a journal problem cannot prevent saving an idea.
         pass
@@ -801,7 +812,7 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
                 mentions = _work_mentions(args, proposal)
             except (OSError, ValueError, RecursionError):
                 print("Project hints unavailable. Using the current task.", file=sys.stderr)
-        evidence = _observed_count(args)
+        evidence = _observed_evidence(args, proposal)
         candidate = dict(proposal, advice=evidence) if evidence else proposal
         details = {"advice": proposal_review.advice(candidate, context, args, mentions)}
         if context:
@@ -815,7 +826,9 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
         return packet
     review = proposal_review.read_object(args.review_from, "--review-from")
     proposal_review.validate(context, review, packet["case_id"])
-    return {"context": context, "review": review}
+    # Local corroboration stays outside the independent reviewer's sealed response.
+    evidence = _observed_evidence(args, proposal)
+    return {"context": context, "review": review, **({"advice": evidence} if evidence else {})}
 
 
 def _save_proposal_locked(proposal: dict, states: dict) -> tuple:

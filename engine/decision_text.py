@@ -6,6 +6,7 @@ import unicodedata
 from pathlib import Path
 
 import auto_apply
+import edit_effectiveness
 import outcome_review
 import paths
 import review_facts
@@ -91,6 +92,7 @@ def _fields(text: str) -> dict:
                     items.setdefault("benefit", [sentence])
                 elif not re.match(r"^(?:recomendo|recomenda[çc][ãa]o|recommendation|i recommend)\b", sentence, re.IGNORECASE):
                     items.setdefault("plain", [sentence])
+                    items.setdefault("unlabelled", []).append(sentence)
     return {k: " ".join(values) for k, values in items.items()}
 
 
@@ -162,6 +164,7 @@ def describe(proposal: dict, pt: bool, why: str = "") -> dict:
     if why and why not in fields.get("report", ""):
         fields["why"] = (fields.get("why", "") + " " + why).strip()
     facts = review_facts.assess(fields, proposal.get("advice", {}).get("observed_distinct"), pt)
+    facts["effectiveness"] = edit_effectiveness.assess(proposal, fields, pt)
     concrete = bool(facts.get("comparison"))
     if concrete and not proof:
         proof = fields.get("when", "")

@@ -52,7 +52,11 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Veja o que o agente encontrou.** A lista tem seis inscrições e só quatro códigos diferentes. Se a regra diz que cada código ocupa uma vaga, a skill precisa contar quatro. Quando a proposta está ligada à mesma tarefa, o parecer local pode comparar o relato com a [execução registrada](docs/review-coverage.md). Se o agente escrever que havia três códigos distintos, o parecer aponta a diferença e explica o que conferir antes de decidir.
 
-**Entenda por que vale aprovar ou esperar.** O [parecer](docs/proposal-review.md) reconhece relatos em português e inglês, inclusive quando falta um campo obrigatório, como a unidade em uma remessa de 26 caixas. Se faltar prova, ele pode recomendar **rejeitar por enquanto** e indicar o que verificar. Se o teste da mudança falhou, o parecer avisa e recomenda conferir a correção. O agente continua livre para sugerir melhorias preventivas. Você decide.
+**A proposta muda o programa que fez a conta?** Imagine que o agente prometa corrigir a contagem, mas só acrescente um exemplo de código ao arquivo de instruções `SKILL.md`. O programa continua igual. Antes de você decidir, o [parecer](docs/proposal-review.md) pode recomendar **rejeitar por enquanto** e explicar o que falta. O mesmo vale se a proposta alterar outro programa e deixar intacto o que contou as vagas.
+
+**Como saber se funcionou?** Quando identifica o programa usado na tarefa, o Skill-Forge confere se a proposta o modifica, sem executar o código proposto. Alterar o arquivo certo é o primeiro passo. Depois da aprovação, um [teste de aceitação](docs/automatic-application.md#check-one-proposal) com as mesmas seis inscrições pode confirmar se o programa passou a contar quatro vagas ocupadas.
+
+**Você continua no controle.** O parecer reconhece relatos em português e inglês, inclusive quando falta um campo obrigatório, como a unidade em uma remessa de 26 caixas. Ele avisa se um teste falhou ou se faltam evidências. O agente continua livre para sugerir melhorias preventivas. Se a proposta ainda é só uma ideia, você vê que falta preparar a alteração.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
@@ -310,7 +314,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 
 ## O que acontece quando você aprova
 
-**1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. A recomendação é apenas um conselho. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
+**1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. O parecer pode apontar que a edição anexada deixa o programa original intacto, mesmo que o agente tenha relatado sucesso no teste. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
 **2. Aprove uma vez.** Abra a janela com o identificador completo da proposta. Informe seu nome e o motivo. Para uma edição preparada, escolha **Aprovar e aplicar**. A fila local continua funcionando mesmo depois que a janela fecha. Para uma ideia que ainda precisa de uma edição, como uma sugestão da segunda conferência, a opção é **Aprovar**. Nesse caso, o agente ativo precisa preparar, testar e aplicar a mudança.
 

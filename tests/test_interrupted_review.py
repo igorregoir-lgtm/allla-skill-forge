@@ -230,3 +230,19 @@ class InterruptedReview(KitEnvCase):
         self.assertEqual(item["status"], "proposed")
         self.assertNotIn("registration", item)
         self.assertNotIn("outcome", item)
+
+    def test_literal_multiline_preparation_is_not_a_saved_edit(self):
+        self.use()
+        setup = ("python3 - << 'PY'\nprint('sample')\nPY\n"
+                 "python3 -c '\nfrom pathlib import Path\nprint(\"private-data\")\n'\n")
+        for eol in ("\n", "\r\n"):
+            block = setup.replace("\n", eol)
+            self.assertIsNone(self.target(block + "echo example" + eol + self.cmd))
+            self.assertIsNone(self.target(block.replace("private-data", "unknown'quote") + self.cmd))
+            self.assertIsNone(self.target("python3 -c '\n" + self.cmd + "\n'"))
+            self.assertEqual(self.target(block + self.cmd)["status"], "blocked")
+        self.call("--cc-skill", **self.event(setup + self.cmd))
+        self.call("--cc-stop", sessionId="sample", hookEventName="stop")
+        self.assertEqual(self.report()["registration"], "blocked")
+        self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
+        self.assertNotIn(b"private-data", (self.data / "state/reviews.jsonl").read_bytes())

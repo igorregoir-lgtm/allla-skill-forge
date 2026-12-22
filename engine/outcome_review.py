@@ -239,20 +239,24 @@ def observe(task, skill, event):
 
 
 def current(skill, facts):
+    return bool(current_script(skill, facts))
+
+
+def current_script(skill, facts):
     # The observation never stores file names or the user's command.
     try:
         folder = paths.store_dir() / skill
         if not auto_apply._regular(folder, directory=True) or not auto_apply._regular(
             folder / "scripts", directory=True
         ):
-            return False
+            return ""
         for path in (folder / "scripts").iterdir():
             script = "scripts/" + path.name
             if _digest(script) == facts["script_id"]:
-                return _sources(skill, script)[2] == facts["version"]
+                return script if _sources(skill, script)[2] == facts["version"] else ""
     except (OSError, ValueError, RuntimeError):
         pass
-    return False
+    return ""
 
 
 def inconsistent(row, response, single):

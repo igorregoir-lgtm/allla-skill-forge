@@ -32,6 +32,24 @@ Local guidance compares like quantities, including numbers written as words in E
 
 A failed test of the **original** can demonstrate the problem. A failed test of the **proposed change** is a reason to reject that change. A missing or inconclusive example can instead lead to **reject for now**. Look for `decision_summary.insufficient_evidence` in `--show SLUG --json`. This flag describes the reason for the advice. It never casts a vote or prevents filing a preventive suggestion. Text analysis can miss unfamiliar phrasing, so read the example before deciding.
 
+### Does the proposed edit reach the program?
+
+Suppose six rows represent four bookings. The agent tested a fix on a copy and recommends approval. If it only pastes the new code into `SKILL.md`, the installed program would still count six. The local summary can recommend **reject for now**, explain why and keep the original opinion in the details. Every suggestion remains open to a human decision, including preventive instructions and ideas without an edit.
+
+For a duplicate count or missing fields confirmed during the task, the kit compares a fingerprint of the script name with the proposed files. It saves no command or raw output for this check. Without a matching observation it can still recognize some explicit program fixes in English or Portuguese. It does not infer which program ran from the agent's claim. A documentation change can be useful on its own. If a helper or another file fixes the problem indirectly, explain the link and provide a test of the original example.
+
+For pending improvements, `--show SLUG --json` can include `decision_summary.effectiveness`. Its `status` describes the evidence available before the vote.
+
+| Status | What it means |
+|---|---|
+| `idea` | There is no attached edit. Assess the idea on its merits. |
+| `guidance` | The proposal explicitly describes a workaround that leaves the program unchanged. |
+| `target_unchanged` | The edit appears to leave the program in question unchanged. The kit can detect identical files and Python edits limited to comments or formatting. |
+| `target_changed` | The proposed code differs. `targeted_test` tells you whether the proposal includes a Python acceptance case for that file. |
+| `unconfirmed` | The target is ambiguous or a safe comparison was unavailable. Check the example. |
+
+The field can be absent, for example on a preventive instruction. These are scope checks. They never run proposed code, and a different program body cannot establish that the fix works. After approval, check the [acceptance case](automatic-application.md#check-one-proposal) and the receipt for the specific behavior tested. A content check alone only confirms the edit.
+
 ## Save a suggestion in one command
 
 Imagine an order import that deducts stock twice when a store retries a request. Run the following examples from the kit root in Bash, replacing the sample data with your own. Choose one submission method to avoid duplicates. To compare with a recorded run, add `--task TASK_ID` from `--reviews` to either example. An independent review uses its own evidence packet.
@@ -151,7 +169,7 @@ python3 engine/session_learning.py --show SLUG
 python3 engine/session_learning.py --show SLUG --json
 ```
 
-For a chat or voice interface, use `decision_summary` from the second command. It contains `what`, `why`, `benefit`, `recommendation` (`approve` or `reject`), `reason`, `source` and `language`. Present the reason even for an unfavorable recommendation. Use `--language en` or `--language pt-BR` to choose labels and built-in guidance. The author's own words stay in their original language.
+For a chat or voice interface, use `decision_summary` from the second command. It contains `what`, `why`, `benefit`, `recommendation` (`approve` or `reject`), `reason`, `source` and `language`. Present the reason even for an unfavorable recommendation. Include `effectiveness.message` when present and different from `reason`. Use `--language en` or `--language pt-BR` to choose labels and built-in guidance. The author's own words stay in their original language.
 
 **The person can disagree with any recommendation.** Run `--review SLUG` to open the decision window or add `--terminal` for an interactive terminal. Only the person reviewing the proposal should operate those controls. If recording a decision given separately, wait for an explicit choice before using `--decide SLUG` with `--decision accepted` or `--decision rejected`. Include the person's full name in `--by` and their reason in `--reason` (at least 10 characters). Proposals from 1.x can still be decided without resubmission.
 
