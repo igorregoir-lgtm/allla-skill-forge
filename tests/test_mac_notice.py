@@ -242,8 +242,9 @@ class Vote(Case):
         self.assertIn("/usr/local/bin", env["PATH"])
 
     def test_the_review_uses_a_python_that_can_draw_the_window(self):
-        found = {"python3.13": Path("/opt/other/python3.13")}
-        for own, other, expected in ((0, 0, sys.executable), (1, 0, "/opt/other/python3.13"), (1, 1, sys.executable)):
+        other_python = Path("/opt/other/python3.13")  # Its text form differs on Windows.
+        found = {"python3.13": other_python}
+        for own, other, expected in ((0, 0, sys.executable), (1, 0, str(other_python)), (1, 1, sys.executable)):
             def run(argv, **_options):
                 return mock.Mock(returncode=own if argv[0] == sys.executable else other)
             with self.subTest(expected), mock.patch.object(notice.subprocess, "run", side_effect=run), \
