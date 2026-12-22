@@ -22,21 +22,39 @@ _VALUES = _REPEATABLE | {
 }
 
 
+_DIRECTORY = re.compile(r"mkdir +-p +[\w./:-]+")
+_DOCUMENT = re.compile(r"""(?:python3? +-|cat +> +[\w./:-]+) +<< *(['"])([A-Za-z_]\w{0,31})\1 *""")
+
+
+def _after_preparation(command: str) -> str:
+    """Skip literal preparation steps without interpreting or retaining their contents."""
+    lines = iter(command.replace("\r\n", "\n").split("\n"))
+    line = next(lines)
+    documents = 0
+    while True:
+        if _DIRECTORY.fullmatch(line):
+            line = next(lines, "")
+            if not line.startswith("cat "):
+                return ""
+        header = _DOCUMENT.fullmatch(line)
+        if not header:
+            break
+        documents += 1
+        if header[2] not in lines:  # Advance to the exact terminator, ignoring command examples inside.
+            return ""
+        line = next(lines, "")
+    if not documents:
+        return command
+    if not line.startswith(("python3 ", "python ", "py ", "SKILLFORGE_STORE=")):
+        return ""
+    return "\n".join([line, *lines])
+
+
 def _proposal(command: str, cwd: Path) -> dict | None:
     if (not isinstance(command, str) or len(command) > 32768 or "--propose" not in command
             or "\0" in command):
         return None
-    # Grok may submit a Python check and a proposal in one denied tool call.
-    # Discard the entire literal here-document, even if it contains a sample command.
-    first, _, rest = command.replace("\r\n", "\n").partition("\n")
-    header = re.fullmatch(r"""python3? +- +<< *(['"])([A-Za-z_]\w{0,31})\1 *""", first)
-    if header:
-        lines = rest.split("\n")
-        if header[2] not in lines:
-            return None
-        command = "\n".join(lines[lines.index(header[2]) + 1:])
-        if not command.startswith(("python3 ", "python ", "py ", "SKILLFORGE_STORE=")):
-            return None
+    command = _after_preparation(command)
     # A client may restate its current store before the submission. Only compare
     # literal paths and the known working directory. Never expand shell input.
     if command.startswith("SKILLFORGE_STORE="):

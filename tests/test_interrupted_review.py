@@ -139,6 +139,25 @@ class InterruptedReview(KitEnvCase):
         self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
         self.assertNotIn(b"private-data", (self.data / "state/reviews.jsonl").read_bytes())
 
+    def test_preparation_files_are_data_even_when_they_contain_a_command_example(self):
+        self.use()
+        setup = ("python3 - << 'PY'\nprint('private-data')\nPY\nmkdir -p /tmp/sf-example\n"
+                 "cat > /tmp/sf-example/change.json << 'EOF'\n{}\nEOF\n"
+                 "cat > /tmp/sf-example/case.py << 'EOF'\n" + self.cmd + "\nEOF\n")
+        for eol in ("\n", "\r\n"):
+            block = setup.replace("\n", eol)
+            self.assertIsNone(self.target(block))
+            self.assertIsNone(self.target(block + "echo other" + eol + self.cmd))
+            self.assertIsNone(self.target(block.replace("mkdir -p", "cd") + self.cmd))
+            self.assertIsNone(self.target(block.replace("cat >", "cat >>") + self.cmd))
+            self.assertIsNone(self.target(block.replace("change.json", "$(variable)") + self.cmd))
+            self.assertIsNone(self.target(block + self.cmd.replace("reports", "../reports")))
+            self.assertEqual(self.target(block + self.cmd)["status"], "blocked")
+        self.call("--cc-skill", **self.event(setup + self.cmd))
+        self.call("--cc-stop", sessionId="sample", hookEventName="stop")
+        self.assertEqual(self.report()["registration"], "blocked")
+        self.assertFalse(list((self.data / "state/proposals").glob("*.json")))
+
     def test_store_assignment_must_resolve_to_the_same_store_without_running_the_shell(self):
         self.use()
         prefix = "python3 - << 'PY'\nprint('private-data')\nPY\n"
