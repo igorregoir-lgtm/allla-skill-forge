@@ -587,9 +587,9 @@ class Programs(Case):
     def test_the_deadline_also_ends_the_children(self):
         started = time.time()
         with mock.patch.object(so, "_DEADLINE_S", 1), self.assertRaises(so.Unavailable) as caught:
-            so._run(["/bin/sh", "-c", "/bin/sleep 20 & /bin/sleep 20"], "", self.home)
+            so._run(["/bin/sh", "-c", "/bin/sleep 8 & /bin/sleep 8"], "", self.home)
         self.assertEqual(caught.exception.reason, "deadline")
-        self.assertLess(time.time() - started, 10)
+        self.assertLess(time.time() - started, 6)
 
 
 class Launch(Case):
