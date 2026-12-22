@@ -4,9 +4,10 @@
     python3 tools/mutants.py            # every mutant
     python3 tools/mutants.py O1 E3      # some of them
     python3 tools/mutants.py --list
+    python3 tools/mutants.py --jobs 1   # one at a time (default: one worker per processor, up to 4)
 
-Copies the kit to a temporary folder, checks that the tests every mutant relies on pass
-there unchanged (the baseline), then plants one mutant at a time and runs its tests. A
+Each worker copies the kit to a temporary folder, checks that the tests its mutants rely on
+pass there unchanged (the baseline), then plants one mutant at a time and runs its tests. A
 mutant is killed when its tests fail. The real working tree is never modified.
 
 Each mutant is an exact text replacement that must match once. When a refactor moves the
@@ -25,8 +26,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List, NamedTuple, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
 BOT = "npm test"
@@ -1242,7 +1244,7 @@ MUTANTS: List[Mutant] = [
     Mutant("SO14", "the reviewer inherits the agent's environment", "engine/second_opinion.py",
            "env = test_author.environment()",
            "env = dict(os.environ)",
-           ["test_second_opinion.Programs"]),
+           ["test_second_opinion.Programs.test_codex_runs_isolated_and_reports_its_model"]),
     Mutant("SO15", "an opinion about another version is shown", "engine/second_opinion.py",
            'or record.get("version") != key ',
            "",
@@ -1340,10 +1342,38 @@ def _passes(kit: Path, tests: Sequence[str]) -> bool:
     return True
 
 
+def _judge(chosen: Sequence[Mutant]) -> Optional[Dict[str, str]]:
+    """One worker, with a copy of the kit nobody else touches. None when its baseline is red."""
+    verdicts = {}
+    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
+        kit = Path(tmp) / "kit"
+        _copy_kit(kit)
+        baseline = sorted({t for m in chosen for t in m.tests})
+        if not _passes(kit, baseline):
+            print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline), flush=True)
+            return None
+        print("baseline: green (%d test groups)" % len(baseline), flush=True)
+        for m in chosen:
+            target = kit / m.path
+            original = target.read_text(encoding="utf-8")
+            if original.count(m.old) != 1:
+                verdicts[m.id] = "NOT APPLIED"
+                print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)), flush=True)
+                continue
+            target.write_text(original.replace(m.old, m.new), encoding="utf-8")
+            try:
+                verdicts[m.id] = "SURVIVED" if _passes(kit, m.tests) else "killed"
+            finally:
+                target.write_text(original, encoding="utf-8")
+            print("%-12s %-3s %s" % (verdicts[m.id], m.id, m.breaks), flush=True)
+    return verdicts
+
+
 def main(argv: List[str] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("ids", nargs="*", help="run only these mutants")
     p.add_argument("--list", action="store_true")
+    p.add_argument("--jobs", type=int, help="workers side by side, each with its own copy of the kit")
     args = p.parse_args(argv)
     known = {m.id for m in MUTANTS}
     if len(known) != len(MUTANTS):
@@ -1363,31 +1393,21 @@ def main(argv: List[str] = None) -> int:
         print("mutants: bot mutants need steward-bot/node_modules: run `npm ci --ignore-scripts` there", file=sys.stderr)
         return 1
 
-    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
-        kit = Path(tmp) / "kit"
-        _copy_kit(kit)
-        baseline = sorted({t for m in chosen for t in m.tests})
-        if not _passes(kit, baseline):
-            print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline))
-            return 1
-        print("baseline: green (%d test groups)" % len(baseline))
-        killed, survived, not_applied = [], [], []
-        for m in chosen:
-            target = kit / m.path
-            original = target.read_text(encoding="utf-8")
-            if original.count(m.old) != 1:
-                not_applied.append(m.id)
-                print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)))
-                continue
-            target.write_text(original.replace(m.old, m.new), encoding="utf-8")
-            try:
-                alive = _passes(kit, m.tests)
-            finally:
-                target.write_text(original, encoding="utf-8")
-            (survived if alive else killed).append(m.id)
-            print("%-12s %-3s %s" % ("SURVIVED" if alive else "killed", m.id, m.breaks))
-        print("killed %d of %d; survived: %s; not applied: %s" % (
-            len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
+    jobs = max(1, min(args.jobs or min(4, os.cpu_count() or 1), len(chosen)))
+    with ThreadPoolExecutor(jobs) as pool:
+        verdicts: Dict[str, str] = {}
+        for judged in pool.map(_judge, [chosen[n::jobs] for n in range(jobs)]):
+            if judged is None:
+                verdicts[""] = "red"
+            else:
+                verdicts.update(judged)
+    if "" in verdicts:
+        print("baseline: RED, the run decides nothing")
+        return 1
+    killed, survived, not_applied = ([m.id for m in chosen if verdicts[m.id] == verdict]
+                                     for verdict in ("killed", "SURVIVED", "NOT APPLIED"))
+    print("killed %d of %d; survived: %s; not applied: %s" % (
+        len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
     if survived:
         return 2
     return 1 if not_applied else 0
