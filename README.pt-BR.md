@@ -192,7 +192,7 @@ Na pasta do kit, em **macOS, Windows ou Linux**, execute
 python3 engine/session_learning.py --review
 ```
 
-No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo.
+No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo. O Python que vem no macOS traz uma versão do Tk que abre uma janela vazia, e por isso o kit não a usa. Para ter a janela no Mac, instale um Python atual com Tk, como o do python.org.
 
 Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
 

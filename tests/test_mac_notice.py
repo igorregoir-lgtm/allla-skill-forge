@@ -231,13 +231,30 @@ class Show(Case):
 class Vote(Case):
     def test_the_notice_only_opens_the_review_and_leaves_the_agents_identity_behind(self):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x", "CLAUDECODE": "1"}), \
+                mock.patch.object(notice, "_python", return_value="/a/python"), \
                 mock.patch.object(notice.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(notice.review(proposal()))
         argv, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertEqual(argv[0], "/a/python")
         self.assertEqual(argv[2:], [str(KIT_ROOT / "engine" / "session_learning.py"), "--review", "a", "--language", "en"])
         self.assertFalse({"CODEX_THREAD_ID", "CLAUDECODE"} & set(env))
         self.assertEqual(env["SKILLFORGE_DATA"], self.env["SKILLFORGE_DATA"])
         self.assertIn("/usr/local/bin", env["PATH"])
+
+    def test_the_review_uses_a_python_that_can_draw_the_window(self):
+        found = {"python3.13": Path("/opt/other/python3.13")}
+        for own, other, expected in ((0, 0, sys.executable), (1, 0, "/opt/other/python3.13"), (1, 1, sys.executable)):
+            def run(argv, **_options):
+                return mock.Mock(returncode=own if argv[0] == sys.executable else other)
+            with self.subTest(expected), mock.patch.object(notice.subprocess, "run", side_effect=run), \
+                    mock.patch.object(notice.test_author, "find_program", side_effect=lambda name, extra=(): found.get(name)):
+                self.assertEqual(notice._python(), expected)
+
+    def test_a_python_that_hangs_or_fails_to_start_is_not_chosen(self):
+        for problem in (OSError("gone"), subprocess.TimeoutExpired("python", 20)):
+            with mock.patch.object(notice.subprocess, "run", side_effect=problem), \
+                    mock.patch.object(notice.test_author, "find_program", return_value=None):
+                self.assertEqual(notice._python(), sys.executable)
 
     def test_no_line_of_the_module_records_a_decision(self):
         source = Path(notice.__file__).read_text(encoding="utf-8")

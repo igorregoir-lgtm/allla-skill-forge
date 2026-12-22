@@ -34,6 +34,11 @@ def _terminal(title, card, name, pt, automatic, validate):
         name = ""
 
 
+def draws(version):
+    """The Python that comes with macOS brings Tk 8.5, which opens this window without text or buttons."""
+    return sys.platform != "darwin" or version >= 8.6
+
+
 def _bring_forward(root):
     """A window opened by a background process can start behind the others. A hidden one stays hidden."""
     if root.state() == "normal":
@@ -59,7 +64,10 @@ def ask(prop, position, total, name, language, terminal, validate):
             terminal = True
         else:
             try:
-                root = tk.Tk()
+                if draws(tk.TkVersion):
+                    root = tk.Tk()
+                else:
+                    terminal = True
             except (tk.TclError, RuntimeError, OSError):
                 terminal = True
     if terminal:

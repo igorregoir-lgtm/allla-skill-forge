@@ -192,7 +192,7 @@ From the kit folder on **macOS, Windows or Linux**, run
 python3 engine/session_learning.py --review
 ```
 
-On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
+On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable. The Python that comes with macOS has a version of Tk that opens an empty window, so the kit does not use it. For the window on a Mac, install a current Python with Tk, such as the one from python.org.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
 

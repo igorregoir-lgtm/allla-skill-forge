@@ -20,6 +20,7 @@ import paths
 import preferences
 import proposal_review
 import second_opinion
+import test_author
 
 AGENTS = ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide", "com.anysphere.sand")
 # In a terminal the notice needs one of these agents to be running.
@@ -169,7 +170,7 @@ def content(proposal: dict) -> dict:
 
 
 def _not_opened(proposal: dict) -> dict:
-    """Python on macOS may lack the window toolkit. A click that does nothing would look like a decision."""
+    """No Python here may be able to draw the window. A click that does nothing would look like a decision."""
     pt = proposal_review.language(proposal, "") == "pt-BR"
     command = 'python3 "%s" --review %s --terminal' % (_engine(), proposal["slug"])
     return _card(proposal, pt, [
@@ -204,12 +205,27 @@ def _engine() -> Path:
     return Path(__file__).resolve().with_name("session_learning.py")
 
 
+def _python() -> str:
+    """Often the Python running this is the one from macOS, which cannot draw the review window. Look for another."""
+    probe = "import sys, tkinter; sys.path.insert(0, sys.argv[1]); import review_window; sys.exit(not review_window.draws(tkinter.TkVersion))"
+    others = (test_author.find_program("python3.%d" % minor, second_opinion.extra_path()) for minor in range(15, 8, -1))
+    for program in [sys.executable, *(str(path) for path in others if path)]:
+        try:
+            done = subprocess.run([program, "-B", "-c", probe, str(_engine().parent)], timeout=20, check=False,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return program
+    return sys.executable
+
+
 def review(proposal: dict) -> bool:
     """Open the review window. The agent that caused the notice leaves no trace in the voter's environment."""
     signals = {key for keys in second_opinion.SIGNALS.values() for key in keys}
     env = {key: value for key, value in os.environ.items() if key not in signals}
     env["PATH"] = os.pathsep.join([env.get("PATH", os.defpath), *second_opinion.extra_path()])
-    done = subprocess.run([sys.executable, "-B", str(_engine()), "--review", proposal["slug"],
+    done = subprocess.run([_python(), "-B", str(_engine()), "--review", proposal["slug"],
                            "--language", proposal_review.language(proposal, "")],
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return done.returncode == 0
