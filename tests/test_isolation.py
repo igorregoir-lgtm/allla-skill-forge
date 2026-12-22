@@ -17,7 +17,7 @@ from kit_env import KIT_ROOT, KitEnvCase
 
 # What KitEnvCase sets itself; anything else with these prefixes came from the machine.
 OWNED = {"SKILLFORGE_ROOT", "SKILLFORGE_DATA", "SKILLFORGE_STORE", "SKILLFORGE_TEST_AUTHOR",
-         "PLUGIN_ROOT", "PLUGIN_DATA"}
+         "SKILLFORGE_NOTICE", "PLUGIN_ROOT", "PLUGIN_DATA"}
 ENGINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_")
 
 

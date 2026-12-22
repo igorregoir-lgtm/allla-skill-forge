@@ -34,6 +34,14 @@ def _terminal(title, card, name, pt, automatic, validate):
         name = ""
 
 
+def _bring_forward(root):
+    """A window opened by a background process can start behind the others. A hidden one stays hidden."""
+    if root.state() == "normal":
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(500, lambda: root.attributes("-topmost", False))
+
+
 def ask(prop, position, total, name, language, terminal, validate):
     pt = language == "pt-BR"
     automatic = "change" in prop or (test_preparation.requested(prop) and test_preparation.enabled())
@@ -108,6 +116,7 @@ def ask(prop, position, total, name, language, terminal, validate):
         root.protocol("WM_DELETE_WINDOW", root.quit)
         root.bind("<Escape>", lambda _event: choose(None))
         (why if name else who).focus_set()
+        _bring_forward(root)
         root.mainloop()
         return result
     finally:

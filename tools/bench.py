@@ -42,6 +42,7 @@ MEASURED_FILES = (
     "review_window.py", "work_sources.py", "functional_tests.py", "functional_cases.py",
     "test_author.py", "test_preparation.py", "proposal_acceptance.py", "approval_continuity.py", "routing_rules.py", "failure_evidence.py",
     "outcome_review.py", "decision_text.py", "review_facts.py", "edit_effectiveness.py", "tool_events.py",
+    "second_opinion.py", "mac_notice.py", "preferences.py",
 )
 
 # id: the claim; bound: seconds the slowest run must stay under; commands: what it covers;

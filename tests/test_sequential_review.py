@@ -272,6 +272,18 @@ raise SystemExit(app.main(["--review", *sys.argv[2:]]))
         self.assertTrue(engine.verify_chain()[0])
         self.assertFalse(self.log.exists())
 
+    def test_a_window_opened_from_the_notice_comes_to_the_front(self):
+        for state, raised in (("normal", True), ("withdrawn", False)):
+            root = mock.Mock()
+            root.state.return_value = state
+            review_window._bring_forward(root)
+            self.assertEqual(root.lift.called, raised)
+            self.assertEqual(mock.call("-topmost", True) in root.attributes.call_args_list, raised)
+            if raised:
+                # Only for a moment: it must not cover the other windows until the vote.
+                root.after.call_args.args[1]()
+                root.attributes.assert_called_with("-topmost", False)
+
     def test_window_actions_in_both_languages(self):
         # Exercise hidden Tk windows with synthetic text only. Never open a user's queue.
         if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):

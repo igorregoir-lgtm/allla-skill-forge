@@ -51,6 +51,8 @@ def read_json_while_replaced(path: Path, *, attempts: int = 40, pause: float = 0
 # real SKILL-LOG.md, and git exports GIT_DIR to the hooks it runs, which would send every
 # `git init` of a test to the real repository. None of them reaches a test.
 MACHINE_PREFIXES = ("SKILLFORGE_", "PLUGIN_", "CLAUDE_PLUGIN_", "GIT_", "HERMES_HOME")
+# A suite started by an agent would credit that agent with every proposal the tests write.
+MACHINE_PREFIXES += ("CLAUDECODE", "CLAUDE_CODE_", "CODEX_", "ANTIGRAVITY_", "GROK_", "CURSOR_", "HERMES_SESSION")
 
 
 class KitEnvCase(unittest.TestCase):
@@ -73,6 +75,8 @@ class KitEnvCase(unittest.TestCase):
         self.env["SKILLFORGE_DATA"] = str(self.data)
         # Disposable suites must never start a developer's authenticated test author.
         self.env["SKILLFORGE_TEST_AUTHOR"] = "off"
+        # Nor open a notice on the screen of whoever runs them.
+        self.env["SKILLFORGE_NOTICE"] = "off"
         self.env["SKILLFORGE_STORE"] = str(KIT_ROOT / "skills")
         self.env["PLUGIN_ROOT"] = str(KIT_ROOT)
         self.env["PLUGIN_DATA"] = str(self.data)

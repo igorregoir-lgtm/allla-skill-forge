@@ -8,16 +8,16 @@ without a row here, when a row is over its bound, or when a row no longer matche
 - Machine: Darwin, arm64, Python 3.13.15
 - Store: 300 synthetic skills (SKILL.md, one script, one reference each), 7 timed runs per command
 - Time: wall clock of a fresh process, interpreter startup included
-- Engine fingerprint: `20923ac529ed0019` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py, functional_tests.py, functional_cases.py, test_author.py, test_preparation.py, proposal_acceptance.py, approval_continuity.py, routing_rules.py, failure_evidence.py, outcome_review.py, decision_text.py, review_facts.py, edit_effectiveness.py, tool_events.py)
+- Engine fingerprint: `b9206e002a88a450` (auto_apply.py, exitcodes.py, ledger.py, paths.py, session_learning.py, skill_match.py, skills_doctor.py, kit_io.py, skills_link.py, stocktake.py, usage.py, task_reviews.py, review_hooks.py, proposal_review.py, review_window.py, work_sources.py, functional_tests.py, functional_cases.py, test_author.py, test_preparation.py, proposal_acceptance.py, approval_continuity.py, routing_rules.py, failure_evidence.py, outcome_review.py, decision_text.py, review_facts.py, edit_effectiveness.py, tool_events.py, second_opinion.py, mac_notice.py, preferences.py)
 
 ## Commands
 
 | Command | Median (s) | Slowest (s) |
 |---|---|---|
-| `doctor` | 0.122 | 0.124 |
-| `quick-diff` | 0.132 | 0.133 |
-| `save-results` | 0.140 | 0.152 |
-| `scan` | 0.142 | 0.146 |
+| `doctor` | 0.135 | 0.146 |
+| `quick-diff` | 0.110 | 0.123 |
+| `save-results` | 0.112 | 0.127 |
+| `scan` | 0.116 | 0.130 |
 
 ## Claims
 

@@ -410,23 +410,31 @@ def decision_summary(proposal: dict, preferred: str = "") -> dict:
             reason = _need_example(pt)
     scope = report.get("effectiveness", {})
     mismatch = scope.get("status") == "target_unchanged"
-    if source in ("local", "agent") or mismatch:
-        warning = _evidence_warning(proposal, report, review.get("why", ""), pt)
-        # Show conflicting facts above the buttons and preserve the author's opinion below.
-        # Incomplete evidence alone does not replace an agent's recommendation.
-        if warning and (source == "local" or report.get("conflict") or not warning[1] or mismatch):
-            source, verdict = "local", "reject"
-            reason, insufficient = warning
+    # Show conflicting facts above the buttons and preserve the author's opinion below.
+    # Incomplete evidence alone does not replace an agent's recommendation.
+    warning = _evidence_warning(proposal, report, review.get("why", ""), pt)
+    locked = bool(warning and (source == "local" or report.get("conflict") or not warning[1] or mismatch))
+    if locked and (source in ("local", "agent") or mismatch):
+        source, verdict = "local", "reject"
+        reason, insufficient = warning
     if proposal.get("status") == "pending" and review.get("outcome_script_id"):
         other = task_reviews.related_edit(proposal.get("slug", ""))
         if other:
-            verdict, insufficient = "reject", False
+            locked, verdict, insufficient = True, "reject", False
             reason = (f"Compare com {other}. Há uma edição para o mesmo programa. Evite aprovar duas vezes."
                       if pt else f"Compare with {other}. An edit targets the same script. Avoid approving twice.")
     if decision_text.changed(proposal):
-        source, verdict, insufficient = "local", "reject", False
+        locked, source, verdict, insufficient = True, "local", "reject", False
         reason = ("A skill mudou ou não foi possível conferir a versão original. Confira a mudança na versão atual."
                   if pt else "The skill changed or its original version could not be verified. Check the current version.")
+    second = {}
+    if proposal.get("status") == "pending":
+        # A decided proposal keeps the card the person voted on.
+        import second_opinion
+        second = second_opinion.for_card(proposal, verdict, locked, pt)
+        if second.get("decides"):
+            review, source = second, "second-opinion"
+            verdict, reason, insufficient = second["recommendation"], second["reason"], second["utility"] == "unknown"
     why = review.get("why") or report.get("why") or report.get("proof")
     benefit = review.get("benefit") or report.get("benefit")
     if mismatch:
@@ -450,6 +458,7 @@ def decision_summary(proposal: dict, preferred: str = "") -> dict:
         "language": lang, "source": source, "recommendation": verdict, "reason": decision_text.short(reason),
         "insufficient_evidence": insufficient,
         **({"effectiveness": scope} if scope else {}),
+        **({"second_opinion": second} if second else {}),
         "what": decision_text.short(report["what"]),
         "why": decision_text.short(why or ("O motivo não foi informado." if pt else "No cause was reported.")),
         "benefit": decision_text.short(benefit or ("Ainda falta explicar o ganho em uma tarefa concreta." if pt else
@@ -457,23 +466,31 @@ def decision_summary(proposal: dict, preferred: str = "") -> dict:
     }
 
 
+_SOURCES = {"independent": ("independent review", "revisão independente"),
+            "second-opinion": ("second opinion", "segunda opinião"),
+            "agent": ("working agent", "agente da tarefa"), "local": ("local guidance", "orientação local")}
+
+
+def source_label(summary: dict) -> str:
+    return _SOURCES.get(summary["source"], _SOURCES["local"])[summary["language"] == "pt-BR"]
+
+
 def headline(summary: dict) -> str:
     """Keep the opinion and plain-language explanation together on all decision surfaces."""
     pt = summary["language"] == "pt-BR"
     yes = summary["recommendation"] == "approve"
     verdict = ("APROVAR" if yes else "REJEITAR") if pt else ("APPROVE" if yes else "REJECT")
-    if summary["source"] == "independent":
-        source = "revisão independente" if pt else "independent review"
-    elif summary["source"] == "agent":
-        source = "agente da tarefa" if pt else "working agent"
-    else:
-        source = "orientação local" if pt else "local guidance"
+    source = source_label(summary)
     scope = summary.get("effectiveness", {}).get("message")
+    second = summary.get("second_opinion", {})
     return "\n".join([
         ("Recomendação" if pt else "Recommendation") + f"  {verdict} — {summary['reason']} ({source})",
         ("O que muda?" if pt else "What changes?") + "  " + summary["what"],
         *([scope] if scope and scope != summary["reason"] else []),
         ("Para que serve no seu trabalho?" if pt else "How does this help your work?") + "  " + summary["benefit"],
+        *([("Segunda opinião" if pt else "Second opinion") + "  " + second["note"]] if second else []),
+        *([("Principal objeção" if pt else "Strongest objection") + "  " + second["objection"]]
+          if second.get("objection") else []),
     ])
 
 
@@ -489,16 +506,25 @@ def details(proposal: dict, summary: dict) -> str:
     rows = []
     if not review:
         rows.append(("1.x", "Orientação local para proposta antiga." if pt else "Local guidance for a legacy proposal."))
-    if review.get("recommendation") and review["recommendation"] != summary["recommendation"]:
+    second = summary.get("second_opinion", {})
+    replaced = second.get("decides", False)
+    if review.get("recommendation") and (replaced or review["recommendation"] != summary["recommendation"]):
         old = ("aprovar" if review["recommendation"] == "approve" else "rejeitar") if pt else review["recommendation"]
         rows.append(("Parecer original" if pt else "Original opinion", old + " — " + review.get("reason", "")))
     elif review.get("reason") and review["reason"] != summary["reason"]:
         rows.append(("Motivo completo" if pt else "Full reason", review["reason"]))
-    if review.get("benefit") and review["benefit"] != summary["benefit"]:
+    if replaced:
+        # The top belongs to the reviewer now. Say which of these texts are the author's.
+        rows.extend([("Benefício no parecer original" if pt else "Benefit in the original opinion", review.get("benefit", "")),
+                     ("Objeção no parecer original" if pt else "Objection in the original opinion", review.get("objection", ""))])
+        rows.extend((label, second[key]) for key, label in (("reason", "Motivo completo" if pt else "Full reason"),
+                                                            ("benefit", "Benefício completo" if pt else "Full benefit"))
+                    if second[key] != summary[key])
+    elif review.get("benefit") and review["benefit"] != summary["benefit"]:
         rows.append(("Benefício completo" if pt else "Full benefit", review["benefit"]))
     rows.extend([
         ("Por que mudar?" if pt else "Why change?", review.get("why") or summary["why"]),
-        ("Principal objeção" if pt else "Strongest objection", review.get("objection", "")),
+        ("Principal objeção" if pt else "Strongest objection", "" if replaced else review.get("objection", "")),
         ("Texto da proposta" if pt else "Proposal text", str(proposal.get("text", ""))),
     ])
     if "change" in proposal:

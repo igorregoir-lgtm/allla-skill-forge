@@ -278,6 +278,9 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Motor Python 3.9+ | `engine/test_author.py` | Aciona o Codex CLI para escrever o teste que falta após a aprovação |
 | Motor Python 3.9+ | `engine/work_sources.py` | Consulta grafos e repositórios locais para identificar o que o projeto desenvolve |
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
+| Motor Python 3.9+ | `engine/second_opinion.py` | Pede a um modelo de outra empresa que conteste a proposta. Desligado até você ligar |
+| Motor Python 3.9+ | `engine/mac_notice.py` | Mostra a proposta pendente sobre o Codex, o Antigravity ou o Grok no macOS |
+| Motor Python 3.9+ | `engine/preferences.py` | Mostra, liga ou desliga a segunda opinião e o aviso do macOS |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
 | Motor Python 3.9+ | `engine/project_rules.py` | Inclui, atualiza ou remove as regras de avaliação no arquivo de instruções escolhido |
@@ -300,6 +303,8 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Cadastro de teste funcional preparado | Ao aprovar | Ao aprovar | Ao aprovar | Ao aprovar |
 | Criação do teste que falta quando a proposta oferece o uso do Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
+| Segunda opinião do modelo de outra empresa | Opcional. Codex | Opcional. Codex | Opcional. Só pode baixar a recomendação | Opcional. Claude para o Codex e o Grok Build. No Hermes, só pode baixar a recomendação |
+| Aviso no macOS | Sim | Texto no início da sessão | Não | Codex e Grok |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
 ## Como a proposta chega até você
@@ -311,6 +316,34 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 **Trabalha em vários repositórios?** Use `--work-context` para consultar as fontes locais. Repita `--repository CAMINHO` ou `--graph ARQUIVO` para indicar os projetos e grafos relevantes. O [guia de revisão](docs/proposal-review.md) mostra como selecionar as evidências para o parecer.
 
 **A recomendação aparece na hora de decidir, inclusive nas propostas antigas.** Na janela, ela fica acima dos detalhes. No terminal, aparece junto à pergunta de decisão. O parecer explica em palavras simples o que muda, como isso ajuda no seu trabalho e por que a recomendação é **aprovar** ou **rejeitar**. Se faltarem informações, o parecer aponta a dúvida. O histórico e as decisões anteriores ficam preservados. Em outras ferramentas, use `decision_summary` de `--show SLUG --json` para exibir o parecer e `recommendation` de `--pending --json` para consultar a recomendação.
+
+### Peça uma segunda opinião antes de decidir
+
+**Desligada até você ligar.** O agente pode não perceber um erro na própria proposta. Com esta opção, o Skill-Forge pede a um modelo de outra empresa que tente derrubá-la. As propostas escritas com o Claude vão para o Codex. As escritas com o Codex ou o Grok vão para o Claude. É preciso ter o Codex CLI ou o Claude Code instalado e conectado à sua conta.
+
+```bash
+python3 engine/preferences.py second-opinion on    # diz o que será enviado e pede a sua confirmação
+python3 engine/preferences.py second-opinion off
+```
+
+| Quem discorda | O que muda no cartão |
+|---|---|
+| Um modelo de outra empresa | A recomendação, para cima ou para baixo |
+| Um modelo da mesma empresa do autor, ou qualquer modelo quando o autor é desconhecido | Só pode baixar a recomendação para **rejeitar** |
+| Uma conferência do Skill-Forge, como um teste que falhou ou uma skill que mudou | Vence sempre. Nenhum modelo a afasta |
+
+**O voto continua sendo seu.** O cartão diz quem contestou e mostra a principal objeção. A opinião do autor continua nos detalhes. O trabalho corre em segundo plano, e o cartão avisa quando ainda não há resposta. Depois de uma falha, o kit espera cada vez mais antes de tentar de novo e para após quatro rodadas para a mesma versão da proposta. Uma falha posterior nunca apaga uma resposta já gravada. Desligar a opção interrompe novos pedidos e mantém as respostas que você já tem. Veja [o que sai do seu computador](#dados-e-provedores).
+
+### Veja a proposta onde você trabalha, no Mac
+
+**No macOS, um cartão pequeno aparece sobre o Codex, o Antigravity ou o Grok quando há uma proposta à sua espera.** Ele mostra o que mudaria, por quê, a recomendação e, com a segunda opinião, a principal objeção. Ele nunca toma o teclado. **Ler e decidir** abre a janela de revisão, o único lugar em que o voto é registrado. **Depois** esconde aquela proposta por quatro horas. No terminal, o cartão só aparece com um desses agentes em execução. O Claude Code continua com a mensagem no início da sessão.
+
+O aviso não envia nada para fora e vem ligado no macOS. Nos outros sistemas ele não abre. Para desligar ou religar, use um destes comandos.
+
+```bash
+python3 engine/preferences.py notice off
+python3 engine/preferences.py notice on
+```
 
 ## O que acontece quando você aprova
 
@@ -411,6 +444,8 @@ O motor Python guarda a telemetria, as propostas, o livro, o índice do roteador
 
 **Quando o Codex escreve o teste que falta**, o Skill-Forge chama o Codex CLI instalado no seu computador. Ele pode enviar ao provedor do Codex o arquivo `SKILL.md` e os módulos Python indicados nele por caminhos como `scripts/vagas.py`. Essa opção vem ativada nas novas propostas automáticas de teste que trazem esse aviso. Testes já preparados e tabelas de decisão dispensam essa chamada. Para desativá-la, defina `SKILLFORGE_TEST_AUTHOR=off` no ambiente que executa o Skill-Forge antes de aprovar.
 
+**Quando você liga a segunda opinião**, o Skill-Forge aciona o Codex CLI ou o Claude Code do seu computador, com as contas conectadas neles. Para cada proposta pendente, ele pode enviar à OpenAI ou à Anthropic a proposta, a evidência escrita pelo agente, a edição e o `SKILL.md` que ela mudaria. Antes do envio, ele retira chaves de formato conhecido, números longos, endereços de e-mail e o caminho da sua pasta pessoal. Ele não reconhece nomes nem outros textos privados. Cada pedido usa a cota do seu próprio plano. A opção vem desligada, e só uma confirmação em um terminal ou `SKILLFORGE_SECOND_OPINION=on` a liga. Para interromper, rode `python3 engine/preferences.py second-opinion off` ou defina `SKILLFORGE_SECOND_OPINION=off`.
+
 Os testes Python que você cadastra manualmente rodam com as permissões da sua conta. Cadastre apenas código em que confia. Os testes escritos pelo agente rodam em um ambiente Docker local, sem rede nem pastas compartilhadas.
 
 Um teste que falha pode exibir dados sensíveis. O Skill-Forge guarda [uma quantidade limitada de informações sobre a falha](docs/automatic-application.md#local-evidence-of-a-rejection) na pasta de estado local. Trate as mensagens dos testes como dados e revise o conteúdo antes de compartilhá-lo. A cada nova reprovação ou aplicação bem-sucedida, o kit apaga os registros de falhas com mais de 30 dias e conserva no máximo os 40 mais recentes.
@@ -447,6 +482,8 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Log somente acréscimo de alterações |
 | `SKILLFORGE_HIGH_IMPACT` | não definida | Nomes das skills sensíveis, separados por vírgulas, para propor um teste após uma tarefa confirmada |
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
+| `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
+| `SKILLFORGE_NOTICE` | não definida (ligado no macOS) | `off` mantém fechado o aviso do macOS. Prevalece sobre a escolha gravada |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |

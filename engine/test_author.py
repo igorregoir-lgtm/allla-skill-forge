@@ -23,9 +23,22 @@ check for a name or duplicate the implementation. If no useful outcome can be te
 ready=false with empty code and target. Do not claim to have executed anything."""
 
 
-def _command(*, windows: bool = os.name == "nt") -> list[str]:
+# Without this computer's settings, history, project rules or tools, and without web search.
+ISOLATED = ("exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+            "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
+            "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
+            "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0")
+_KEEP = {"PATH", "HOME", "USER", "USERPROFILE", "CODEX_HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
+         "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATHEXT", "USERNAME", "PROGRAMFILES"}
+
+
+def environment() -> dict:
+    return {k: v for k, v in os.environ.items() if k.upper() in _KEEP}
+
+
+def _command(*, windows: bool = os.name == "nt", extra=()) -> list[str]:
     try:
-        command = _find_codex(windows)
+        command = _find_codex(windows, extra)
     except (OSError, RuntimeError, ValueError):
         raise ValueError("Cannot locate Codex CLI. Check PATH or supply a case with --prepare-test.") from None
     if not command:
@@ -33,31 +46,31 @@ def _command(*, windows: bool = os.name == "nt") -> list[str]:
     return command
 
 
-def _find_codex(windows):
+def find_program(name, extra=()):
     # Explicit absolute PATH entries only. Windows lookup can otherwise prepend the project.
     cwd = Path.cwd().resolve()
-    dirs = [p for p in map(Path, os.get_exec_path()) if p.is_absolute()]
+    for directory in map(Path, [*os.get_exec_path(), *extra]):
+        item = directory / name
+        try:
+            if (directory.is_absolute() and item.is_file() and os.access(item, os.X_OK)
+                    and directory.resolve() != cwd and item.resolve().parent != cwd):
+                return item
+        except (OSError, RuntimeError, ValueError):
+            continue  # An unreadable or malformed entry need not hide a working installation.
+    return None
 
-    def find(name):
-        for directory in dirs:
-            item = directory / name
-            try:
-                if (item.is_file() and os.access(item, os.X_OK)
-                        and directory.resolve() != cwd and item.resolve().parent != cwd):
-                    return item
-            except (OSError, RuntimeError, ValueError):
-                continue  # An unreadable or malformed entry need not hide a working installation.
 
-    binary = find("codex.exe" if windows else "codex")
+def _find_codex(windows, extra=()):
+    binary = find_program("codex.exe" if windows else "codex", extra)
     if binary:
         return [str(binary)]
     if windows:
         # npm's global shim is a batch file. Invoke the installed JS entry point without cmd.exe.
-        shim = find("codex.cmd")
-        node = find("node.exe")
+        shim = find_program("codex.cmd", extra)
+        node = find_program("node.exe", extra)
         if shim and node:
             script = shim.parent / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
-            if script.is_file() and script.resolve().parent != cwd:
+            if script.is_file() and script.resolve().parent != Path.cwd().resolve():
                 return [str(node), str(script)]
     return []
 
@@ -68,19 +81,14 @@ def _draft(command, payload, scripts):
         "properties": {"ready": {"type": "boolean"}, "code": {"type": "string"},
                        "target": {"type": "string", "enum": ["", *scripts]}},
     }
-    keep = {"PATH", "HOME", "USER", "USERPROFILE", "CODEX_HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
-            "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATHEXT", "USERNAME", "PROGRAMFILES"}
     with tempfile.TemporaryDirectory(prefix="skill-forge-author-") as tmp:
         root = Path(tmp).resolve()
         (root / "schema.json").write_bytes(ledger.canon(schema))
         process = subprocess.run(
-            [*command, "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
-             "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec",
-             "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
-             "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0",
+            [*command, *ISOLATED,
              "--output-schema", "schema.json", "--output-last-message", "reply.json", "-"],
             cwd=root, input=ledger.canon(payload), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=180, check=False, env={k: v for k, v in os.environ.items() if k.upper() in keep})
+            timeout=180, check=False, env=environment())
         if process.returncode:
             return None
         raw = functional_tests._read(root / "reply.json")
