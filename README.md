@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.14.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.15.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,13 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.14.0?
+### What’s new in Skill-Forge 2.15.0?
 
-**Check the fix before you approve it.** The [review](docs/proposal-review.md) compares the promised result with the files the proposal would change. See whether you have an idea, an edit to the affected program or an edit with a test for that program. Preventive suggestions are still welcome.
+**Hear from a model that did not write the proposal.** Turn on the [second opinion](#get-a-second-opinion-before-you-decide) and a model from another company tries to prove each proposal wrong. The card shows who answered, the recommendation and the strongest objection. The option is off by default because it sends text to another provider.
 
-**Compare the explanation with the task.** When a proposal is linked to the same task, the engine can check distinct counts and flag missing required fields. Recognized submission refusals in Grok Build stay visible. In Hermes, your agent gets the paths to the supporting files the kit found.
+**See proposals where you work.** On macOS, a [small card](#see-the-proposal-where-you-work-on-a-mac) appears over Codex, Antigravity or Grok when a proposal awaits you. It never takes the keyboard, and it can be turned off.
 
-**Keep compatible improvements.** When two approved proposals edit independent passages of the same instruction, the kit can keep both without asking for another vote. If they conflict, it explains what needs review.
+**Turn either one on or off with one command.** `python3 engine/preferences.py` shows both choices. Only you can cast a vote.
 
 ### When a service is temporarily unavailable
 
