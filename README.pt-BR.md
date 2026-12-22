@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.15.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,9 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.15.0?
+### O que mudou no Skill-Forge 2.16.0?
+
+**Decida na mesma janela, qualquer que seja o agente.** A revisão mostra o mesmo texto e as mesmas três escolhas em todo lugar. Ela pede seu nome uma única vez, e o motivo é opcional. O macOS usa a janela do próprio sistema.
 
 **Ouça um modelo que não escreveu a proposta.** Ligue a [segunda opinião](#peça-uma-segunda-opinião-antes-de-decidir) e um modelo de outra empresa tenta derrubar cada proposta. O cartão mostra quem respondeu, a recomendação e a principal objeção. A opção vem desligada porque envia texto a outro provedor.
 
