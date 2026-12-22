@@ -45,7 +45,7 @@ class Case(KitEnvCase):
         super().setUp()
         self.skill = self.home / "store" / "orders" / "SKILL.md"
         self.skill.parent.mkdir(parents=True)
-        self.skill.write_text(BODY, encoding="utf-8")
+        self.skill.write_bytes(BODY.encode())  # Text mode would write CRLF on Windows.
         self.env.update(SKILLFORGE_STORE=str(self.skill.parent.parent), SKILLFORGE_SECOND_OPINION="on")
         patch = mock.patch.dict(os.environ, self.env, clear=True)
         patch.start()
