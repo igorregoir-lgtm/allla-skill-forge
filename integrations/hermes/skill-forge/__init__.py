@@ -24,7 +24,7 @@ def _kit_module(name):
 
 
 _paths = _kit_module("paths")
-_operands = _kit_module("tool_events").operands
+_events = _kit_module("tool_events")
 _lock = Lock()
 _turns = {}
 _SKILL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -62,8 +62,10 @@ def _folder(path):
 
 def _command(command, base):
     """Use the shared literal-command parser. Never execute client input."""
-    read, files = _operands(command, base)
+    read, files = _events.operands(command, base)
     if len(files) != 1 or not files[0]:
+        return None
+    if files[0].is_symlink() or (not read and files[0].parent.is_symlink()):
         return None
     file = files[0].resolve(strict=True)
     if read:
@@ -76,10 +78,13 @@ def _command(command, base):
 
 def _terminal(args, data, status):
     output, code = data.get("output"), data.get("exit_code")
-    if (not isinstance(output, str) or type(code) is not int or args.get("background")
-            or data.get("session_id") or data.get("timed_out") or data.get("interrupted")
+    total = data.get("total_bytes")
+    if (not isinstance(output, str) or type(code) is not int
+            or (total is not None and (type(total) is not int or total != len(output.encode("utf-8"))))
             or (status != "ok" and not (status == "error" and code > 0))):
         return None
+    # Preserve a failure in the nested result before reducing it to an engine event.
+    code = _events._status(data, data.get("metadata"))
     base = _cwd()
     if args.get("workdir"):
         base = (base / Path(args["workdir"]).expanduser()).resolve()
@@ -94,6 +99,27 @@ def _terminal(args, data, status):
                   "output": output[:8000] if code or len(output) <= 8000 else "", "exit_code": code}
 
 
+def _location(root, content):
+    """Give Hermes local paths, never read or forward the referenced files."""
+    hint = f"Resolve relative paths from the installed skill folder {root} unless instructed otherwise."
+    if not isinstance(content, str):
+        return hint
+    refs = re.findall(r"(?:\x60|\]\()([\w-][\w./-]{1,160}\.\w{1,10})(?:\x60|\))", content[:32768])
+    paths = []
+    for ref in list(dict.fromkeys(refs))[:16]:
+        if any(part.startswith(".") for part in ref.split("/")):
+            continue
+        file = root / ref
+        try:
+            if file.resolve(strict=True) == file and file.is_file():
+                paths.append(str(file))
+        except (OSError, RuntimeError):
+            continue
+    if paths:
+        hint += " Available files include " + ", ".join(paths) + "."
+    return hint
+
+
 def _transform(tool_name, args, result, *, status="", session_id="", turn_id="", **kwargs):
     """Track reported skill uses and actual executions. Hermes keeps the original result on None."""
     if (tool_name not in ("skill_view", "read_file", "terminal") or not isinstance(args, dict)
@@ -101,7 +127,7 @@ def _transform(tool_name, args, result, *, status="", session_id="", turn_id="",
         return None
     try:
         data = json.loads(result)
-        if not isinstance(data, dict) or data.get("error") or data.get("success") is False:
+        if not isinstance(data, dict) or _events.incomplete({}, args, data, read=tool_name != "terminal"):
             return None
         if tool_name == "terminal":
             found = _terminal(args, data, status)
@@ -125,7 +151,10 @@ def _transform(tool_name, args, result, *, status="", session_id="", turn_id="",
             if not isinstance(path, str) or not data.get("content") or data.get("is_binary"):
                 return None
             match = _SKILL_FILE.search(path.replace("\\", "/"))
-            doc = (_cwd() / Path(path).expanduser()).resolve()
+            doc = _cwd() / Path(path).expanduser()
+            if doc.is_symlink():
+                return None
+            doc = doc.resolve()
             root = _folder(doc.parent) if doc.name.casefold() == "skill.md" else None
             skill = root.name if root else match.group(1) if match else ""
             if not _SKILL.fullmatch(skill):
@@ -146,6 +175,9 @@ def _transform(tool_name, args, result, *, status="", session_id="", turn_id="",
         record = _send("--hermes-tool", dict(fields, session_id=session_id, turn_id=turn_id))
         notice = record.get("additional_context") if record else None
         if isinstance(notice, str) and notice:
+            if root and "skill" in fields:
+                content = data.get("output") if tool_name == "terminal" else data.get("content")
+                notice = _location(root, content) + " " + notice
             data["skill_forge"] = notice
             return json.dumps(data, ensure_ascii=False)
     except (OSError, RuntimeError, ValueError, TypeError):
@@ -225,6 +257,7 @@ def _guard(tool_name, args, *, task_id="", session_id="", turn_id="", **kwargs):
 def _reminder(**kwargs):
     return {"context": (
         "Skill-Forge project workflow. If you use a skill, check it against the project and actual results. "
+        "Run each script separately when possible so its output and exit status can be checked. "
         "Assess EACH skill after checking the actual result. Revisit an earlier conclusion after "
         "a new execution. If you corrected or supplemented the result, look for a reusable change. "
         "Before answering, use the terminal to record the assessment for EACH skill. "

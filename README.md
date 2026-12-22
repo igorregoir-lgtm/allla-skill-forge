@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.13.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.14.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -48,13 +48,25 @@ What if the idea were to block orders with identical items? The recommendation w
 
 If you reject a proposal, your skill stays as it was.
 
-### What’s new in Skill-Forge 2.13.0?
+### How do you know a suggestion is worth taking?
 
-**A second look at the work behind the answer.** A skill counts five registrations. Your agent spots two duplicates and reports three people. With [activity tracking enabled](docs/review-coverage.md), Skill-Forge can catch that discrepancy and suggest counting each person once, even if the agent already marked the skill as fine.
+**See what the agent found.** Six registrations have just four different codes. If each code reserves one seat, the skill should count four. When the proposal is linked to the same task, local guidance can compare it with the [recorded run](docs/review-coverage.md). If the agent writes that there were three distinct codes, the recommendation highlights the difference and tells you what to check.
 
-**See the recommendation before you decide.** The [review window](docs/proposal-review.md) explains what would change, how it helps your project and why it recommends approving or rejecting the proposal. You make the decision.
+**Does the proposal change the program that counted the seats?** Suppose the agent promises to fix the count but only adds a code example to the instructions in `SKILL.md`. The program stays the same. Before you decide, the [review](docs/proposal-review.md) can recommend **rejecting for now** and explain what’s missing. The same applies if the edit changes a different program and leaves the one that counted the seats untouched.
 
-**Pick up an interrupted update.** If the approved change is already in place but the receipt is missing, `--resume` or `--retry` can recheck the installed change and finish the record without applying it twice.
+**How will you know it worked?** When Skill-Forge can identify the program used in the task, it checks whether the edit changes that program without running the proposed code. Changing the right file is the first step. After approval, an [acceptance test](docs/automatic-application.md#check-one-proposal) with those six registrations can confirm whether the program now counts four occupied seats.
+
+**You stay in control.** The review understands reports in English and Portuguese, including missing required fields such as the unit in a shipment of 26 boxes. It flags failed tests or gaps in the evidence. Your agent can still suggest ways to prevent problems. If the proposal is still an idea, you’ll see that the edit has yet to be prepared.
+
+**Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
+
+### What’s new in Skill-Forge 2.14.0?
+
+**Check the fix before you approve it.** The [review](docs/proposal-review.md) compares the promised result with the files the proposal would change. See whether you have an idea, an edit to the affected program or an edit with a test for that program. Preventive suggestions are still welcome.
+
+**Compare the explanation with the task.** When a proposal is linked to the same task, the engine can check distinct counts and flag missing required fields. Recognized submission refusals in Grok Build stay visible. In Hermes, your agent gets the paths to the supporting files the kit found.
+
+**Keep compatible improvements.** When two approved proposals edit independent passages of the same instruction, the kit can keep both without asking for another vote. If they conflict, it explains what needs review.
 
 ### When a service is temporarily unavailable
 
@@ -128,7 +140,7 @@ You can also run the following command from the installed kit folder. For a mark
 
 **Enable automatic reviews in your project.** Add the contents of [`rules/AGENTS.md`](rules/AGENTS.md) to the instructions your agent loads, such as `AGENTS.md` or `CLAUDE.md`. Once the rules are active, your agent reviews skills during each task without a separate command. The `--project-rules` option adds the rules for you.
 
-**To enable the automatic second check**, follow the [integration guide](docs/review-coverage.md). For Grok Build, merge the events from [hooks.json](integrations/grok/hooks.json) into `~/.claude/settings.json`. Keep your existing settings and avoid duplicate hooks. On Windows, use Git Bash with Python on PATH. For Hermes, enable the [plugin](integrations/hermes/skill-forge) in your active profile. Cursor has a separate integration for tracking use.
+**To enable the automatic second check**, follow the [integration guide](docs/review-coverage.md). For Grok Build, merge the events from [hooks.json](integrations/grok/hooks.json) into `~/.claude/settings.json`. Keep your existing settings and avoid duplicate hooks. Already using Grok Build? Add `PermissionDenied` and `PostToolUseFailure` too, then restart the client. On Windows, use Git Bash with Python on PATH. For Hermes, enable the [plugin](integrations/hermes/skill-forge) in your active profile. Cursor has a separate integration for tracking use.
 
 **Did the agent suggest the wrong skill?** It can propose a [routing rule](docs/automatic-application.md#change-a-routing-rule) with examples of what should change and what should stay the same. After approval, the kit replays the requests and checks which skill it actually suggests first.
 
@@ -302,7 +314,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 
 ## What happens when you approve
 
-**1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. Its recommendation is advice. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
+**1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. The review can flag an edit that leaves the original program untouched even if the agent reports that the test passed. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
 **2. Approve once.** Open the window with the full proposal ID. Enter your name and reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
 

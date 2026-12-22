@@ -104,7 +104,10 @@ def _rows(*, store: str = "") -> dict:
                      or (previous["_observation"] and "observation" not in event))
                 and event.get("observed_by_hook")
             ):
-                # An incidental reread must not erase the script result or sever a linked proposal.
+                # Keep the original evidence for the linked proposal. A later proposal
+                # must use its own run, even when it uses the same skill and script.
+                if previous["status"] == "proposed" and "observation" in event and event["via"] != "read":
+                    previous["_latest_run"] = event["observation"]
                 rows[key] = previous
                 continue
             row = {
@@ -130,6 +133,11 @@ def _rows(*, store: str = "") -> dict:
                 reason=event["reason"],
                 proposal=event.get("proposal", ""),
             )
+            for field in ("registration", "outcome", "observed"):
+                if field in event:
+                    rows[key][field] = event[field]
+                else:
+                    rows[key].pop(field, None)
             if event.get("reviewer"):
                 rows[key]["reviewer"] = event["reviewer"]
             else:
@@ -189,6 +197,9 @@ def assess(
         )
     if row["status"] == "proposed" and not proposal:
         raise ValueError("A proposal already records the assessment for this use.")
+    if row.get("registration") and not proposal:
+        # An agent's later all-clear cannot stand in for the missing proposal.
+        return {k: v for k, v in row.items() if not k.startswith("_")}
     entry = {
         "event": "review",
         "ts": ts,
@@ -218,6 +229,30 @@ def related_edit(slug: str) -> str:
                      if event.get("related_idea") == slug), "")
     except (ledger.LedgerError, OSError, ValueError, KeyError):
         return ""
+
+
+def record_interruption(attempt: dict, ts: str, *, pt: bool = False) -> None:
+    """Preserve a reported write failure for this use, without replaying the command."""
+    row = _rows().get((attempt["task"], attempt["skill"]))
+    status = attempt["status"]
+    if (not row or row["status"] == "proposed" or not attempt["store"]
+            or row["_store"] != attempt["store"] or row["session"] != attempt["session"]
+            or row["harness"] != attempt["harness"] or status not in ("blocked", "interrupted")
+            or row.get("registration") in (status, "blocked")):
+        return
+    if status == "blocked":
+        reason = ("O Grok bloqueou o registro da proposta. A avaliação ficou inconclusiva."
+                  if pt else "Grok blocked the proposal. The review is inconclusive.")
+    else:
+        reason = ("O registro da proposta foi interrompido. A avaliação ficou inconclusiva."
+                  if pt else "Proposal registration was interrupted. The review is inconclusive.")
+    event = dict(event="review", ts=ts, task=row["task"], skill=row["skill"], reviewer="local",
+                 status="missing", registration=status, outcome="inconclusive", reason=reason, proposal="")
+    facts = row["_observation"]
+    finding = facts.get("finding")
+    if finding and not facts.get("individual_status_unknown"):
+        event["observed"] = {key: finding[key] for key in ("kind", "actual", "expected")}
+    ledger.append(_checked_journal(), event)
 
 
 def record_check(row: dict, ts: str, reason: str, proposal: str = "") -> dict:

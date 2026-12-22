@@ -111,24 +111,141 @@ def operands(cmd: str, cwd: Path) -> tuple[bool, list[Path | None]]:
         return False, []
 
 
-def _output(result: object) -> tuple[str, int | None]:
+def _status(*sources):
+    """A reported failure takes precedence over a conflicting success."""
+    code = None
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in ("exit_code", "exitCode", "returncode"):
+            value = source.get(key)
+            if value is None:
+                continue
+            if isinstance(value, str) and re.fullmatch(r"-?\d{1,9}", value):
+                value = int(value)
+            if type(value) is not int:
+                raise ValueError("Malformed exit status")
+            code = code or value
+    return code
+
+
+def incomplete(payload, args, result, *, read=False, hermes=False):
+    """Reject interrupted and partial results before any host-specific fallback."""
+    details = result if isinstance(result, dict) else {}
+    metadata = details.get("metadata")
+    envelope = payload.get("metadata")
+    sources = (payload, envelope if isinstance(envelope, dict) else {},
+               details, metadata if isinstance(metadata, dict) else {})
+    if (args.get("run_in_background") or args.get("background")
+            or (not hermes and details.get("session_id"))):
+        return True
+    flags = ("tool_input_truncated", "tool_result_truncated", "output_truncated",
+             "toolInputTruncated", "toolResultTruncated", "truncated", "outputTruncated",
+             "isBackgrounded", "isBackground", "interrupted", "timed_out", "background",
+             "is_error", "isError", "error", "signal")
+    for source in sources:
+        if (source.get("success") is False or any(source.get(k) for k in flags)
+                or source.get("status") in ("pending", "running", "background", "cancelled", "canceled")
+                or (source.get("status") in ("failed", "error") and source.get("exit_code") in (None, 0, "0"))):
+            return True
+    if read:
+        try:
+            return bool(_status(*sources))
+        except ValueError:
+            return True
+    return False
+
+
+def _output(result: object, harness: str) -> tuple[str, int | None]:
+    """Strip only documented client framing. Never hunt for JSON in arbitrary text."""
     if isinstance(result, str):
-        match = re.match(r"Command exited with code (-?\d{1,5})\.\s*", result)
-        if match:
-            return result[match.end():], int(match[1])
-        return result, None
-    code = result.get("exit_code", result.get("exitCode", result.get("returncode")))
-    text = result.get("stdout") or result.get("output_for_prompt") or result.get("output") or result.get("stderr")
+        result = {"stdout": result}
+    code = _status(result, result.get("metadata"))
+    text = result.get("stdout")
+    if text is None:
+        text = result.get("output")
+    summary = result.get("output_for_prompt")
+    if harness == "grok" and isinstance(summary, str):
+        header = re.match(r"^exit: (-?\d{1,9})\r?\n", summary)
+        if header:
+            code = code or int(header[1])
+            summary = summary[header.end():]
+    # Even empty or malformed program output overrides the model-facing summary.
+    if text is None:
+        text = summary
     if isinstance(text, list):
-        limit = 4 * _MAX_OUTPUT + 1
-        if not all(type(n) is int and 0 <= n < 256 for n in text[:limit]):
-            raise ValueError("Malformed byte output")
-        text = bytes(text[:limit]).decode("utf-8", "replace")
-    if isinstance(code, str) and re.fullmatch(r"-?\d{1,9}", code):
-        code = int(code)
-    if code is not None and type(code) is not int:
-        raise ValueError("Malformed exit status")
-    return text if isinstance(text, str) else "", code
+        if len(text) > 4 * _MAX_OUTPUT or not all(type(n) is int and 0 <= n < 256 for n in text):
+            return "", code
+        try:
+            text = bytes(text).decode("utf-8")
+        except UnicodeDecodeError:
+            return "", code
+    total = result.get("total_bytes")
+    if total is not None and (type(total) is not int or not isinstance(text, str)
+                              or len(text) > _MAX_OUTPUT or len(text.encode("utf-8")) != total):
+        return "", code
+    if not text and code:
+        text = result.get("stderr")
+    if not isinstance(text, str):
+        return "", code
+    if harness == "antigravity":
+        header = re.match(r"^Command exited with code (-?\d{1,9})\.\s*", text)
+        if header:
+            code = code or int(header[1])
+            text = re.sub(r"^Command output:[ \t]*\r?\n", "", text[header.end():], count=1)
+    return text, code
+
+
+# Only these two literal sequences have attributable output. Do not parse shell code.
+_LITERAL = r'(?:[\w./\\][\w./\\:-]*|"[\w./\\ :\-]+")'
+_PYTHON = r"(?:python3?(?:\.exe)?|py(?:\.exe)?(?: -3)?)"
+_CHECK = re.compile(
+    rf'echo "(---[\w .:-]{{1,70}})"; (?:cat {_LITERAL}|{_PYTHON} -c "[^"\x00$\x60\\]+")(?=; |$)'
+)
+
+
+def _compound(command, output, cwd, store):
+    if not isinstance(command, str) or len(command) > 16384 or len(output) > _MAX_OUTPUT:
+        return None
+    command = command.strip()
+    listing = re.fullmatch(rf"ls -la ({_LITERAL}) && (cat ({_LITERAL}))", command)
+    if listing:
+        directory = _path(cwd, listing[1].strip('"'))
+        doc = _path(cwd, listing[3].strip('"'))
+        if not doc or doc.parent != directory or not _installed(store, doc, True):
+            return None
+        if doc.stat().st_size > _MAX_OUTPUT:
+            return None
+        original = doc.read_text(encoding="utf-8").rstrip("\n")
+        if original and output.replace("\r\n", "\n").rstrip("\n").endswith("\n" + original):
+            return listing[2], output
+        return None
+
+    start = re.match(rf"((?:cd {_LITERAL} && )?{_PYTHON} {_LITERAL}); ", command)
+    if not start or not start[1].rstrip('"').endswith(".py"):
+        return None
+    # Every later check must have its own unique marker, in command order.
+    lines = output.splitlines()
+    marks = []
+    pos = start.end()
+    while pos < len(command) and len(marks) < 8:
+        block = _CHECK.match(command, pos)
+        if not block or lines.count(block[1]) != 1:
+            return None
+        index = lines.index(block[1])
+        if marks and index <= marks[-1]:
+            return None
+        marks.append(index)
+        pos = block.end()
+        if pos == len(command):
+            break
+        pos += 2
+    if not marks or pos != len(command):
+        return None
+    first = "\n".join(lines[:marks[0]])
+    if not first.strip() or re.search(r"(?i)\b(?:error|erro|exception|traceback|failed|falhou)\b", first):
+        return None
+    return start[1], first
 
 
 def _extract(harness: str, payload: dict) -> list[dict]:
@@ -142,16 +259,13 @@ def _extract(harness: str, payload: dict) -> list[dict]:
         args = payload.get("tool_input") or payload.get("toolInput") or call.get("args")
         result = payload.get("tool_response", payload.get("toolResult", payload.get("toolResponse", payload.get("result"))))
     if (not isinstance(args, dict) or not isinstance(result, (dict, str)) or not result
-            or tool not in _SHELL | _READ or payload.get("toolInputTruncated") or payload.get("toolResultTruncated")):
+            or tool not in _SHELL | _READ
+            or incomplete(payload, args, result, read=tool in _READ, hermes=harness == "hermes")):
         return []
-    details = result if isinstance(result, dict) else {}
-    if (any(payload.get(k) or details.get(k) for k in ("isBackgrounded", "interrupted", "timed_out", "background"))
-            or args.get("run_in_background") or (harness != "hermes" and details.get("session_id"))):
-        return []
-    if any(d.get("is_error") or d.get("isError") or d.get("error") or d.get("success") is False
-           for d in (details, payload)):
-        return []
-    output, code = _output(result)
+    output, code = _output(result, harness)
+    external_code = _status(payload, payload.get("metadata"))
+    if external_code or code is None:
+        code = external_code
     if tool in _SHELL and (not output.strip() and code is None
                            or output.startswith("Process running with session ID ")):
         return []
@@ -165,16 +279,25 @@ def _extract(harness: str, payload: dict) -> list[dict]:
         cwd = _path(cwd, override)
     if not cwd:
         return []
+    import paths
+    store = paths.store_dir()
+    compound = False
     if tool in _READ:
         read = True
         target = next((args[k] for k in ("file_path", "target_file", "path", "Path", "AbsolutePath") if args.get(k)), None)
         files = [_path(cwd, target)]
     else:
-        read, files = operands(args.get("command") or args.get("cmd") or args.get("CommandLine"), cwd)
+        command = args.get("command") or args.get("cmd") or args.get("CommandLine")
+        read, files = operands(command, cwd)
+        if not files and not code and not (isinstance(result, dict) and result.get("stderr")):
+            part = _compound(command, output, cwd, store)
+            if part:
+                command, output = part
+                # The last process's exit status says nothing about the first one.
+                code, compound = None, True
+                read, files = operands(command, cwd)
     if not files or (read and (code or (tool in _SHELL and not output.strip()))):
         return []
-    import paths
-    store = paths.store_dir()
     events = []
     for file in files:
         entry = _installed(store, file, read)
@@ -182,6 +305,8 @@ def _extract(harness: str, payload: dict) -> list[dict]:
             if not read:
                 # A clipped prefix could still be valid JSON. Do not treat it as a complete result.
                 entry.update(output=output if len(output) <= _MAX_OUTPUT else "", code=code)
+                if compound:
+                    entry["individual_status_unknown"] = True
             events.append(entry)
     return events
 

@@ -6,29 +6,38 @@ import unicodedata
 from pathlib import Path
 
 import auto_apply
+import edit_effectiveness
 import outcome_review
 import paths
+import review_facts
 
 _LABELS = {
     "when": ("trigger", "when", "gatilho", "quando"),
-    "what": ("change", "proposed change", "what changes", "mudança", "mudança proposta", "mudança sugerida",
-             "alteração sugerida", "o que muda"),
-    "why": ("issue", "problem", "why change", "problema", "por que mudar"),
+    "what": ("change", "proposal", "suggestion", "proposta", "alteração", "sugestão", "proposed change",
+             "what changes", "mudança", "mudança proposta", "mudança sugerida", "alteração sugerida", "o que muda"),
+    "why": ("issue", "problem", "gap", "lacuna", "why", "reason", "motivo", "why change", "problema", "por que mudar"),
     "benefit": ("benefit", "purpose", "impact", "how it helps", "benefício", "utilidade", "como ajuda", "impacto"),
     "proof": ("evidence", "proof", "observed result", "test result", "prova", "evidência", "prova concreta",
-              "evidência e verificação", "prova na sessão", "prova nesta sessão", "resultado"),
+              "evidência e verificação", "resultado", "resultado observado", "evidência concreta",
+              "problema observado", "concrete evidence", "observed problem"),
+    "test": ("verification", "how to test", "como testar", "conferência", "verificação"),
     "ignore": ("recommendation", "recomendação", "risk", "risco", "objection", "objeção"),
 }
 _KEYS = {k: field for field, aliases in _LABELS.items() for k in aliases}
+for _base in ("prova", "prova concreta", "evidência", "evidência concreta", "resultado", "problema observado"):
+    for _suffix in ("desta sessão", "da sessão", "nesta sessão", "na sessão"):
+        _KEYS[_base + " " + _suffix] = "proof"
+for _base in ("evidence", "concrete evidence", "proof", "observed result", "observed problem"):
+    for _suffix in ("in this session", "from this session", "this session"):
+        _KEYS[_base + " " + _suffix] = "proof"
 _KEYS.update({unicodedata.normalize("NFD", k).encode("ascii", "ignore").decode(): v for k, v in _KEYS.items()})
 _NAMES = "|".join(map(re.escape, sorted(_KEYS, key=len, reverse=True)))
-_LABEL = re.compile(r"^(?:#{1,6}\s+|[-*]\s+)?(?:\*\*)?(" + _NAMES +
-                    r")(?:\*\*)?(?:[:?]|\.(?!\w)|\s+[–—-]\s+|$)(?:\*\*)?\s*(.*)$", re.IGNORECASE)
-_BREAK = re.compile(r"(?<=[.;!?])\s+(?=(?:\*\*)?(?:" + _NAMES + r")(?:\*\*)?[:?])", re.IGNORECASE)
+_MARK = r"(?:\*\*)?(?:[:?]|\.(?!\w)|\s+[–—-]\s+|$)(?:\*\*)?\s*"
+_LABEL = re.compile(r"^(?:#{1,6}\s+|[-*]\s+)?(?:\*\*)?(" + _NAMES + ")" + _MARK + r"(.*)$", re.I)
+_BREAK = re.compile(r"(?<=[.;!?])\s+(?=(?:\*\*)?(?:" + _NAMES + ")" + _MARK + ")", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
-_COMPARE = re.compile(r"\b(?:instead of|rather than|expected|should have|should be|versus|"
-                      r"em vez (?:de|d[oa]s?)|deveria|esperad[oa]s?|enquanto o correto|"
-                      r"o rec[áa]lculo|quando (?:h[áa]|o correto)|pelo regulamento|pela regra)\b", re.IGNORECASE)
+_ACTION = re.compile(r"^(?:a mudan[çc]a|a proposta|a melhoria|a corre[çc][ãa]o|proponho|"
+                     r"the change|the proposal|the fix|i propose)\s+(.+)", re.I)
 # Agents often put the remedy in the title and use the body to describe the incident.
 _INCIDENT = re.compile(
     r"^(?:(?:o|a|the) (?:script|programa|comando|agente|relatório|resultado|skill|saída|"
@@ -36,8 +45,6 @@ _INCIDENT = re.compile(
     r"before the change)\b", re.I)
 _INSTRUCTION = re.compile(
     r"\b(?:deve(?:m|rá|rão)?|precisa(?:m)?|passa(?:m)? a|vai|irá|should|must|will|shall|needs? to)\b", re.I)
-_QUANTITY = re.compile(r"\b(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|"
-                       r"um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez)\b", re.IGNORECASE)
 
 
 def _fields(text: str) -> dict:
@@ -61,24 +68,31 @@ def _fields(text: str) -> dict:
             elif part.startswith("#"):
                 field = ""
                 continue
+            if field == "ignore" or not part:
+                continue
+            if field not in ("benefit", "what"):
+                items.setdefault("report", []).append(part)
             if field:
-                if part and field != "ignore":
-                    items.setdefault(field, []).append(part)
+                if field in ("when", "why", "proof"):
+                    for sentence in _SENTENCE.split(part):
+                        if change := _ACTION.match(sentence):
+                            items.setdefault("what", [change[1]])
+                            part = part.replace(sentence, "")
+                items.setdefault(field, []).append(part)
                 continue
             for sentence in _SENTENCE.split(part):
                 if re.match(r"^(?:ao |quando |o gatilho |when |during |on )", sentence, re.IGNORECASE):
                     items.setdefault("when", [sentence])
-                elif change := re.match(
-                        r"^(?:a mudan[çc]a|a proposta|a melhoria|a corre[çc][ãa]o|proponho|"
-                        r"the change|the proposal|the fix|i propose)\s+(.+)", sentence, re.IGNORECASE):
+                elif change := _ACTION.match(sentence):
                     items.setdefault("what", [change[1]])
-                elif re.match(r"^(?:no teste|o teste|na execu[çc][ãa]o|o ensaio|na pr[áa]tica|"
-                              r"in the test|the test|in this run|the report)\b", sentence, re.IGNORECASE):
+                elif re.match(r"^(?:nesta sess[ãa]o|na rodada|in this session|no teste|o teste|"
+                              r"na execu[çc][ãa]o|o ensaio|na pr[áa]tica|in the test|the test|in this run|the report)\b", sentence, re.IGNORECASE):
                     items.setdefault("proof", []).append(sentence)
                 elif re.match(r"^(?:isso |com isso\b|assim\b|evita |ajuda |this |it |to avoid )", sentence, re.IGNORECASE):
                     items.setdefault("benefit", [sentence])
                 elif not re.match(r"^(?:recomendo|recomenda[çc][ãa]o|recommendation|i recommend)\b", sentence, re.IGNORECASE):
                     items.setdefault("plain", [sentence])
+                    items.setdefault("unlabelled", []).append(sentence)
     return {k: " ".join(values) for k, values in items.items()}
 
 
@@ -98,27 +112,17 @@ def _plain(value: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-_FAILED_TEST = re.compile(
-    r"\b(?:(?:tests?|checks?|validation|testes?|valida[cç][aã]o|ensaio)\s+(?:(?:was|is|has|foi|ficou)\s+)?"
-    r"(?:failed|inconclusive|unsuccessful|falhou|reprovad[oa]|n[aã]o passou|inconclusiv[oa])|"
-    r"(?:failed|inconclusive) (?:test|check)|falha no teste)\b", re.I)
-
-
-_PASSED_TEST = re.compile(
-    r"\b(?:(?:test|check|validation) (?:has )?(?:passed|succeeded)|"
-    r"(?:teste|ensaio|valida[cç][aã]o) (?:passou|foi aprovad[oa]))\b", re.I)
+def proof_result(proposal: dict, why: str = "") -> str:
+    report = _fields(str(proposal.get("text", ""))).get("report", "")
+    tested = proposal.get("change", {}).get("tested", "")
+    return review_facts.test_result(". ".join((why, report, tested)))
 
 
 def failed_proof(proposal: dict, why: str = "") -> bool:
-    evidence = _fields(str(proposal.get("text", ""))).get("proof", "")
-    tested = proposal.get("change", {}).get("tested", "")
-    # In a before/after report the original may fail while the proposed edit passes.
-    report = " ".join((why, evidence, tested))
-    failed = list(_FAILED_TEST.finditer(report))
-    return bool(failed and not _PASSED_TEST.search(report, failed[-1].end()))
+    return proof_result(proposal, why) in ("failed", "inconclusive")
 
 
-def describe(proposal: dict, pt: bool) -> dict:
+def describe(proposal: dict, pt: bool, why: str = "") -> dict:
     """Extract a change and its effect even when there is no saved review."""
     plan = proposal.get("change", {})
     case = plan.get("acceptance", {})
@@ -155,15 +159,24 @@ def describe(proposal: dict, pt: bool) -> dict:
                 len(choice) > 165 and 3 <= len(title.split()) and len(title) <= 100):
             choice = title
     proof = fields.get("proof") or plan.get("tested", "")
-    concrete = (len(fields.get("when", "")) >= 10 and len(fields.get("what", "")) >= 10
-                and _COMPARE.search(proof) and len(set(_QUANTITY.findall(proof.casefold()))) >= 2)
+    if not fields.get("proof") and proof:
+        fields["proof"] = proof
+    if why and why not in fields.get("report", ""):
+        fields["why"] = (fields.get("why", "") + " " + why).strip()
+    facts = review_facts.assess(fields, proposal.get("advice", {}).get("observed_distinct"), pt)
+    facts["effectiveness"] = edit_effectiveness.assess(proposal, fields, pt)
+    concrete = bool(facts.get("comparison"))
+    if concrete and not proof:
+        proof = fields.get("when", "")
+    if facts.get("why"):
+        fields["why"] = facts["why"]
     benefit = fields.get("benefit", "")
     if not benefit and fields.get("why"):
         benefit = ("Ajuda a evitar este problema. " if pt else "Helps prevent this problem. ") + fields["why"]
     if not benefit and concrete:
         benefit = ("Veja o efeito no caso relatado. " if pt else "The reported example shows the effect. ") + proof
     return {"what": _plain(choice) or fallback, "proof": short(proof), "why": short(fields.get("why", "")),
-            "benefit": _plain(benefit), "comparison": bool(concrete)}
+            "benefit": _plain(benefit), "comparison": concrete, **facts}
 
 
 def changed(proposal: dict) -> bool:
