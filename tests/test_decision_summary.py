@@ -204,6 +204,8 @@ class BeforeDeciding(KitEnvCase):
             from tkinter import ttk
         except ImportError:
             self.skipTest("Optional Tk unavailable")
+        if not review_window.draws(tk.TkVersion):
+            self.skipTest("This Python cannot draw the window")
         root = tk.Tk()
         root.withdraw()
         prop = {"slug": "test", "title": "Check bookings", "text": "Count bookings once. " + "detail " * 700}

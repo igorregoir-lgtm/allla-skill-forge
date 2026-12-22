@@ -20,6 +20,7 @@ The card identifies who supplied the recommendation.
 |---|---|
 | Working agent (`agent`) | The agent doing the task supplied an explicit recommendation. |
 | Independent review (`independent`) | A separate review passed the checks for this proposal and its evidence. |
+| Second opinion (`second-opinion`) | A model from another company, or a stricter one from the same company, took over the recommendation. See [below](#ask-a-model-from-another-company). |
 | Local guidance (`local`) | The offline engine used the available text, test case or execution evidence. This includes older proposals saved without an opinion. |
 
 The window keeps the recommendation and its reason visible while you scroll through the evidence and any prepared edit. The terminal puts them just above the decision prompt. The same summary is available for functional tests, routing changes and free-form suggestions. If the benefit is unclear, the card says so. A recommendation to reject leaves the proposal open for your decision.
@@ -160,6 +161,36 @@ python3 "$engine" --propose "${change[@]}" --review-from "$review_dir/review.jso
 
 The engine checks the case identifier and distinct agent IDs such as `writer-17` and `judge-42`. Codex task paths such as `/root/reviewer` also work. Your environment controls the agents and must ensure they run independently. If the review cannot be verified or no second agent is available, submit the working agent’s own assessment using the one-command method above. An unavailable optional context file triggers a warning and leaves the direct submission available.
 
+## Ask a model from another company
+
+The review above depends on the working agent finding a second one. Skill-Forge can also do it alone, after the person [turns the option on](../README.md#get-a-second-opinion-before-you-decide). It is off by default because it sends text to another provider. Only a person can turn it on: `engine/preferences.py second-opinion on` refuses to run without a terminal. An agent must never do it for them.
+
+**When it runs.** Saving a proposal, recording a use or a review, starting a session and finishing an answer each start a separate process. It challenges the pending proposals that still need it, one at a time. To run it in the foreground, use `python3 engine/session_learning.py --follow-up`. The proposal must match the ledger. A proposal whose skill already changed is not sent, because the engine rejects it anyway.
+
+**Who reviews.** The proposal records the agent that wrote it, taken from the variables the agent sets in its own shell. Two agents at once, or none, count as unknown. Antigravity runs models from two companies and does not say which, so only Codex counts as another company there. Older proposals have no recorded author.
+
+| `relation` | Meaning | Can raise | Can lower |
+|---|---|---|---|
+| `other-vendor` | The reviewer’s company did not write the proposal. | Yes | Yes |
+| `same-vendor` | The fallback when the other company did not answer. | No | Yes |
+| `unknown-author` | Nothing proves that another model wrote the proposal. | No | Yes |
+
+**What the reviewer receives.** The same case as `--review-packet`, the installed `SKILL.md` and the text of the edit, without fingerprints or store identifiers. The author’s recommendation, reason, benefit and objection stay out. Long material is cut, and the reviewer is told. The programs run without tools, project files or your settings.
+
+**What comes back.** The reply follows the review contract described above, checked by the same code. An approval without necessity, suitability and utility is refused. The answer stays in `state/second-opinions/`, bound to the exact text of the proposal, and the proposal file and the ledger never change. If the proposal changes, the old answer no longer applies.
+
+**When there is no answer.** The card says why, such as a used-up plan or a program that did not respond. The next attempts wait one, six and thirty-six hours, or until the plan’s quota returns if that is later. There are at most four rounds for each version of a proposal.
+
+`--show SLUG --json` includes `decision_summary.second_opinion` for pending proposals.
+
+| Field | Meaning |
+|---|---|
+| `state` | `absent`, `running`, `done` or `failed` |
+| `decides` | `true` when it took over the recommendation |
+| `reviewer`, `relation`, `model` | Who answered |
+| `note` | One sentence to show or say, in the language of the card |
+| `recommendation`, `reason`, `why`, `benefit`, `objection`, `utility` | The answer, when `state` is `done` |
+
 ## Let the person decide
 
 Run `--pending` for the cards. The compact `--pending --json` list includes `recommendation` for pending items and omits their explanations. To read one proposal, replace `SLUG` with its full identifier.
@@ -169,7 +200,7 @@ python3 engine/session_learning.py --show SLUG
 python3 engine/session_learning.py --show SLUG --json
 ```
 
-For a chat or voice interface, use `decision_summary` from the second command. It contains `what`, `why`, `benefit`, `recommendation` (`approve` or `reject`), `reason`, `source` and `language`. Present the reason even for an unfavorable recommendation. Include `effectiveness.message` when present and different from `reason`. Use `--language en` or `--language pt-BR` to choose labels and built-in guidance. The author's own words stay in their original language.
+For a chat or voice interface, use `decision_summary` from the second command. It contains `what`, `why`, `benefit`, `recommendation` (`approve` or `reject`), `reason`, `source` and `language`. Present the reason even for an unfavorable recommendation. Include `effectiveness.message` when present and different from `reason`. Include `second_opinion.note` and its `objection` when present. Use `--language en` or `--language pt-BR` to choose labels and built-in guidance. The author's own words stay in their original language.
 
 **The person can disagree with any recommendation.** Run `--review SLUG` to open the decision window or add `--terminal` for an interactive terminal. Only the person reviewing the proposal should operate those controls. If recording a decision given separately, wait for an explicit choice before using `--decide SLUG` with `--decision accepted` or `--decision rejected`. Include the person's full name in `--by` and their reason in `--reason` (at least 10 characters). Proposals from 1.x can still be decided without resubmission.
 

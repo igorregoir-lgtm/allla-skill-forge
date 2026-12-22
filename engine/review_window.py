@@ -34,6 +34,19 @@ def _terminal(title, card, name, pt, automatic, validate):
         name = ""
 
 
+def draws(version):
+    """The Python that comes with macOS brings Tk 8.5, which opens this window without text or buttons."""
+    return sys.platform != "darwin" or version >= 8.6
+
+
+def _bring_forward(root):
+    """A window opened by a background process can start behind the others. A hidden one stays hidden."""
+    if root.state() == "normal":
+        root.lift()
+        root.attributes("-topmost", True)
+        root.after(500, lambda: root.attributes("-topmost", False))
+
+
 def ask(prop, position, total, name, language, terminal, validate):
     pt = language == "pt-BR"
     automatic = "change" in prop or (test_preparation.requested(prop) and test_preparation.enabled())
@@ -51,7 +64,10 @@ def ask(prop, position, total, name, language, terminal, validate):
             terminal = True
         else:
             try:
-                root = tk.Tk()
+                if draws(tk.TkVersion):
+                    root = tk.Tk()
+                else:
+                    terminal = True
             except (tk.TclError, RuntimeError, OSError):
                 terminal = True
     if terminal:
@@ -108,6 +124,7 @@ def ask(prop, position, total, name, language, terminal, validate):
         root.protocol("WM_DELETE_WINDOW", root.quit)
         root.bind("<Escape>", lambda _event: choose(None))
         (why if name else who).focus_set()
+        _bring_forward(root)
         root.mainloop()
         return result
     finally:

@@ -4,9 +4,10 @@
     python3 tools/mutants.py            # every mutant
     python3 tools/mutants.py O1 E3      # some of them
     python3 tools/mutants.py --list
+    python3 tools/mutants.py --jobs 1   # one at a time (default: one worker per processor, up to 4)
 
-Copies the kit to a temporary folder, checks that the tests every mutant relies on pass
-there unchanged (the baseline), then plants one mutant at a time and runs its tests. A
+Each worker copies the kit to a temporary folder, checks that the tests its mutants rely on
+pass there unchanged (the baseline), then plants one mutant at a time and runs its tests. A
 mutant is killed when its tests fail. The real working tree is never modified.
 
 Each mutant is an exact text replacement that must match once. When a refactor moves the
@@ -25,8 +26,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import List, NamedTuple, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
 BOT = "npm test"
@@ -1186,6 +1188,133 @@ MUTANTS: List[Mutant] = [
            '            return "--resume and then " + retry if "retry" in progress else "--resume"',
            '            return "--resume"',
            ["test_receipt_repair.RetryFinishesWhatItFindsInPlace.test_an_automatic_retry_that_stopped_is_finished_by_resume_and_then_retry"]),
+    # The second opinion and the macOS notice. SO20 needs POSIX process groups.
+    Mutant("SO1", "another vendor cannot raise a recommendation", "engine/second_opinion.py",
+           "decides = relation == OTHER and not locked",
+           "decides = False",
+           ["test_second_opinion.Card.test_another_vendor_can_also_raise_a_recommendation"]),
+    Mutant("SO2", "the author's own vendor can raise a recommendation", "engine/second_opinion.py",
+           "decides = relation == OTHER and not locked",
+           "decides = not locked",
+           ["test_second_opinion.Card.test_the_same_vendor_can_only_lower_a_recommendation"]),
+    Mutant("SO3", "an unknown author counts as another vendor", "engine/second_opinion.py",
+           "if not possible or own < possible:",
+           "if own < possible:",
+           ["test_second_opinion.Choice.test_the_fallback_and_an_unknown_author_are_never_called_independent", "test_second_opinion.Card.test_an_unknown_author_gets_the_same_limit"]),
+    Mutant("SO4", "a model lifts a check made by the engine", "engine/second_opinion.py",
+           "decides = relation == OTHER and not locked",
+           "decides = relation == OTHER",
+           ["test_second_opinion.Card.test_an_engine_check_beats_an_approval_from_any_vendor"]),
+    Mutant("SO5", "a changed skill stops locking the recommendation", "engine/proposal_review.py",
+           "locked, source, verdict, insufficient = True, ",
+           "source, verdict, insufficient = ",
+           ["test_second_opinion.Card.test_an_engine_check_beats_an_approval_from_any_vendor"]),
+    Mutant("SO6", "a second edit to one program stops locking the recommendation", "engine/proposal_review.py",
+           "locked, verdict, insufficient = True, ",
+           "verdict, insufficient = ",
+           ["test_second_opinion.Card.test_a_later_edit_to_the_same_program_beats_an_approval_too"]),
+    Mutant("SO7", "a later failure erases a finished opinion", "engine/second_opinion.py",
+           'record = dict(ready, rounds=rounds) if ready else dict(record, state="failed")',
+           'record = dict(record, state="failed")',
+           ["test_second_opinion.Record.test_a_later_failure_never_erases_a_finished_opinion"]),
+    Mutant("SO8", "a lasting failure is retried forever", "engine/second_opinion.py",
+           'if record["state"] == "running" or rounds >= _ROUNDS:',
+           'if record["state"] == "running":',
+           ["test_second_opinion.Record.test_a_lasting_failure_waits_longer_each_time_and_stops_after_four_rounds"]),
+    Mutant("SO9", "text is sent without anybody turning it on", "engine/second_opinion.py",
+           'os.environ.get("SKILLFORGE_SECOND_OPINION")) == "on"',
+           'os.environ.get("SKILLFORGE_SECOND_OPINION")) != "off"',
+           ["test_second_opinion.Permission.test_nothing_is_sent_until_the_installer_turns_it_on"]),
+    Mutant("SO10", "an agent without a terminal turns sending on", "engine/preferences.py",
+           "if sys.stdin is None or not sys.stdin.isatty():",
+           "if False:",
+           ["test_preferences.Preferences.test_an_agent_without_a_terminal_cannot_turn_it_on"]),
+    Mutant("SO11", "sending is turned on without a yes", "engine/preferences.py",
+           'if answer.strip().lower() in ("yes", "sim"):',
+           "if True:",
+           ["test_preferences.Preferences.test_any_other_answer_changes_nothing"]),
+    Mutant("SO12", "secrets leave the computer", "engine/second_opinion.py",
+           '_SECRET.sub("[secret removed]", text)',
+           "text",
+           ["test_second_opinion.Request.test_secrets_identifiers_and_the_home_folder_stay_on_the_computer"]),
+    Mutant("SO13", "the reviewer sees the author's verdict", "engine/second_opinion.py",
+           '"evidence": evidence, "work": []}',
+           '"evidence": evidence + " " + (proposal.get("advice") or {}).get("reason", ""), "work": []}',
+           ["test_second_opinion.Request.test_the_authors_verdict_is_never_shown_to_the_reviewer"]),
+    Mutant("SO14", "the reviewer inherits the agent's environment", "engine/second_opinion.py",
+           "env = test_author.environment()",
+           "env = dict(os.environ)",
+           ["test_second_opinion.Programs.test_codex_runs_isolated_and_reports_its_model"]),
+    Mutant("SO15", "an opinion about another version is shown", "engine/second_opinion.py",
+           'or record.get("version") != key ',
+           "",
+           ["test_second_opinion.Record.test_a_tampered_or_foreign_record_counts_as_absent"]),
+    Mutant("SO16", "a proposal that differs from the ledger is sent", "engine/session_learning.py",
+           "        if problems or unreadable or _queue_problems(items, unreadable, states):\n            return []\n    return [p for",
+           "        if False:\n            return []\n    return [p for",
+           ["test_second_opinion.Launch.test_a_queue_that_differs_from_the_ledger_is_never_sent"]),
+    Mutant("SO17", "an opinion that arrives after the vote rewrites the card", "engine/proposal_review.py",
+           '    if proposal.get("status") == "pending":\n        # A decided',
+           "    if True:\n        # A decided",
+           ["test_second_opinion.Card.test_a_decided_proposal_keeps_the_card_the_person_voted_on"]),
+    Mutant("SO18", "an interrupted review looks busy forever", "engine/second_opinion.py",
+           'time.time() - record["started"] > 3 * _DEADLINE_S',
+           "False",
+           ["test_second_opinion.Record.test_an_interrupted_run_does_not_look_busy_forever"]),
+    Mutant("SO19", "the author is not recorded with the proposal", "engine/session_learning.py",
+           "        return _with_author(details)\n",
+           "        return details\n",
+           ["test_second_opinion.Choice.test_the_author_is_saved_with_the_proposal_and_sealed_in_the_ledger"]),
+    Mutant("SO20", "the deadline leaves the children running", "engine/second_opinion.py",
+           "os.killpg(process.pid, signal.SIGKILL)",
+           "process.kill()",
+           ["test_second_opinion.Programs.test_the_deadline_also_ends_the_children"]),
+    Mutant("MN1", "the notice takes the keyboard", "engine/mac_notice.py",
+           "app.setActivationPolicy($.NSApplicationActivationPolicyProhibited)",
+           "app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)",
+           ["test_mac_notice.Text.test_the_notice_can_never_become_the_active_app"]),
+    Mutant("MN2", "the notice tries to open outside macOS", "engine/mac_notice.py",
+           'return sys.platform == "darwin" and ',
+           "return ",
+           ["test_mac_notice.Show.test_outside_macos_there_is_no_window_and_no_error"]),
+    Mutant("MN3", "the notice ignores its switch", "engine/mac_notice.py",
+           'os.environ.get("SKILLFORGE_NOTICE")) != "off"',
+           'os.environ.get("SKILLFORGE_NOTICE")) != "never"',
+           ["test_mac_notice.Show.test_it_is_on_by_default_on_macos_and_off_when_asked"]),
+    Mutant("MN4", "proposal text enters the code of the window", "engine/mac_notice.py",
+           '"-e", _WINDOW]',
+           '"-e", _WINDOW + json.dumps(card)]',
+           ["test_mac_notice.Text.test_proposal_text_never_enters_the_code_of_the_window"]),
+    Mutant("MN5", "the notice records the vote by itself", "engine/mac_notice.py",
+           '"--review", proposal["slug"],',
+           '"--decide", proposal["slug"],',
+           ["test_mac_notice.Vote"]),
+    Mutant("MN6", "the voter inherits the agent's identity", "engine/mac_notice.py",
+           "if key not in signals}",
+           "}",
+           ["test_mac_notice.Vote.test_the_notice_only_opens_the_review_and_leaves_the_agents_identity_behind"]),
+    Mutant("MN7", "two notices open at once", "engine/mac_notice.py",
+           "            if mine:\n",
+           "            if True:\n",
+           ["test_mac_notice.Show.test_only_one_notice_at_a_time"]),
+    Mutant("MN8", "the notice shows a recommendation still being challenged", "engine/mac_notice.py",
+           ' and not (record and record["state"] == "running")',
+           "",
+           ["test_mac_notice.Cycle.test_a_proposal_still_being_challenged_waits"]),
+    Mutant("MN9", "a review window that did not open says nothing", "engine/mac_notice.py",
+           'if answer == "decide" and not decide(proposal) and version in versions():',
+           'if answer == "decide" and not decide(proposal) and False:',
+           ["test_mac_notice.Cycle.test_a_review_window_that_did_not_open_is_explained"]),
+    Mutant("MN11", "the review opens as an empty window on macOS", "engine/review_window.py",
+           'return sys.platform != "darwin" or version >= 8.6', "return True",
+           ["test_sequential_review.Sequence.test_the_old_macos_toolkit_that_draws_an_empty_window_is_never_used"]),
+    Mutant("MN12", "the notice opens the review with a Python that cannot draw it", "engine/mac_notice.py",
+           "        if done.returncode == 0:\n            return program", "        return program",
+           ["test_mac_notice.Vote.test_the_review_uses_a_python_that_can_draw_the_window"]),
+    Mutant("MN10", "a snoozed notice comes back at once", "engine/mac_notice.py",
+           "version: clock() + SNOOZE_S",
+           "version: clock()",
+           ["test_mac_notice.Cycle.test_later_returns_after_the_wait", "test_mac_notice.Cycle.test_each_proposal_is_shown_once"]),
 ]
 
 
@@ -1213,10 +1342,38 @@ def _passes(kit: Path, tests: Sequence[str]) -> bool:
     return True
 
 
+def _judge(chosen: Sequence[Mutant]) -> Optional[Dict[str, str]]:
+    """One worker, with a copy of the kit nobody else touches. None when its baseline is red."""
+    verdicts = {}
+    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
+        kit = Path(tmp) / "kit"
+        _copy_kit(kit)
+        baseline = sorted({t for m in chosen for t in m.tests})
+        if not _passes(kit, baseline):
+            print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline), flush=True)
+            return None
+        print("baseline: green (%d test groups)" % len(baseline), flush=True)
+        for m in chosen:
+            target = kit / m.path
+            original = target.read_text(encoding="utf-8")
+            if original.count(m.old) != 1:
+                verdicts[m.id] = "NOT APPLIED"
+                print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)), flush=True)
+                continue
+            target.write_text(original.replace(m.old, m.new), encoding="utf-8")
+            try:
+                verdicts[m.id] = "SURVIVED" if _passes(kit, m.tests) else "killed"
+            finally:
+                target.write_text(original, encoding="utf-8")
+            print("%-12s %-3s %s" % (verdicts[m.id], m.id, m.breaks), flush=True)
+    return verdicts
+
+
 def main(argv: List[str] = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("ids", nargs="*", help="run only these mutants")
     p.add_argument("--list", action="store_true")
+    p.add_argument("--jobs", type=int, help="workers side by side, each with its own copy of the kit")
     args = p.parse_args(argv)
     known = {m.id for m in MUTANTS}
     if len(known) != len(MUTANTS):
@@ -1236,31 +1393,21 @@ def main(argv: List[str] = None) -> int:
         print("mutants: bot mutants need steward-bot/node_modules: run `npm ci --ignore-scripts` there", file=sys.stderr)
         return 1
 
-    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
-        kit = Path(tmp) / "kit"
-        _copy_kit(kit)
-        baseline = sorted({t for m in chosen for t in m.tests})
-        if not _passes(kit, baseline):
-            print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline))
-            return 1
-        print("baseline: green (%d test groups)" % len(baseline))
-        killed, survived, not_applied = [], [], []
-        for m in chosen:
-            target = kit / m.path
-            original = target.read_text(encoding="utf-8")
-            if original.count(m.old) != 1:
-                not_applied.append(m.id)
-                print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)))
-                continue
-            target.write_text(original.replace(m.old, m.new), encoding="utf-8")
-            try:
-                alive = _passes(kit, m.tests)
-            finally:
-                target.write_text(original, encoding="utf-8")
-            (survived if alive else killed).append(m.id)
-            print("%-12s %-3s %s" % ("SURVIVED" if alive else "killed", m.id, m.breaks))
-        print("killed %d of %d; survived: %s; not applied: %s" % (
-            len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
+    jobs = max(1, min(args.jobs or min(4, os.cpu_count() or 1), len(chosen)))
+    with ThreadPoolExecutor(jobs) as pool:
+        verdicts: Dict[str, str] = {}
+        for judged in pool.map(_judge, [chosen[n::jobs] for n in range(jobs)]):
+            if judged is None:
+                verdicts[""] = "red"
+            else:
+                verdicts.update(judged)
+    if "" in verdicts:
+        print("baseline: RED, the run decides nothing")
+        return 1
+    killed, survived, not_applied = ([m.id for m in chosen if verdicts[m.id] == verdict]
+                                     for verdict in ("killed", "SURVIVED", "NOT APPLIED"))
+    print("killed %d of %d; survived: %s; not applied: %s" % (
+        len(killed), len(chosen), ", ".join(survived) or "none", ", ".join(not_applied) or "none"))
     if survived:
         return 2
     return 1 if not_applied else 0

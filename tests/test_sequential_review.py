@@ -272,6 +272,33 @@ raise SystemExit(app.main(["--review", *sys.argv[2:]]))
         self.assertTrue(engine.verify_chain()[0])
         self.assertFalse(self.log.exists())
 
+    def test_the_old_macos_toolkit_that_draws_an_empty_window_is_never_used(self):
+        # Seen on 2026-12-22: Python 3.9 from macOS (Tk 8.5) opened the review with no text and no buttons.
+        for platform, version, draws in (("darwin", 8.5, False), ("darwin", 8.6, True), ("darwin", 9.0, True),
+                                         ("linux", 8.5, True), ("win32", 8.6, True)):
+            with mock.patch.object(review_window.sys, "platform", platform):
+                self.assertIs(review_window.draws(version), draws, (platform, version))
+        prop = self.read(self.propose())
+        toolkit = mock.Mock(TkVersion=8.5)
+        with mock.patch.dict(sys.modules, {"tkinter": toolkit, "tkinter.ttk": mock.Mock(), "tkinter.scrolledtext": mock.Mock()}), \
+                mock.patch.object(review_window.sys, "platform", "darwin"), \
+                mock.patch.object(review_window, "_terminal", return_value="quit") as terminal:
+            self.assertEqual(review_window.ask(prop, 1, 1, PERSON, "en", False, engine._decision_problems), "quit")
+        terminal.assert_called_once()
+        toolkit.Tk.assert_not_called()
+
+    def test_a_window_opened_from_the_notice_comes_to_the_front(self):
+        for state, raised in (("normal", True), ("withdrawn", False)):
+            root = mock.Mock()
+            root.state.return_value = state
+            review_window._bring_forward(root)
+            self.assertEqual(root.lift.called, raised)
+            self.assertEqual(mock.call("-topmost", True) in root.attributes.call_args_list, raised)
+            if raised:
+                # Only for a moment: it must not cover the other windows until the vote.
+                root.after.call_args.args[1]()
+                root.attributes.assert_called_with("-topmost", False)
+
     def test_window_actions_in_both_languages(self):
         # Exercise hidden Tk windows with synthetic text only. Never open a user's queue.
         if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
@@ -283,6 +310,8 @@ raise SystemExit(app.main(["--review", *sys.argv[2:]]))
             if os.environ.get("CI"):
                 raise
             self.skipTest("Optional Tk unavailable")
+        if not review_window.draws(tk.TkVersion):
+            self.skipTest("This Python cannot draw the window")
         prop = self.read(self.propose())
         for language, label, expected in (("pt-BR", "Adiar", None), ("en", "Reject", ("rejected", PERSON, REASON)),
                                           ("pt-BR", "Aprovar e aplicar", ("accepted", PERSON, REASON))):

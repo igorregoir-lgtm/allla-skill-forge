@@ -80,6 +80,21 @@ def exclusive_lock(lock_path: Path, *, read_only: bool = False) -> Iterator[None
             yield
 
 
+@contextlib.contextmanager
+def try_lock(lock_path: Path) -> Iterator[bool]:
+    """Like exclusive_lock, but it never waits: False when another process already holds the lock.
+    Only POSIX is covered, which is where its one caller runs."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as fh:
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+        else:
+            yield True  # Closing the file releases the lock.
+
+
 def read_link(link: Path) -> str:
     r"""The target a symlink names, as a plain path. Windows hands it back as an extended path
     (\\?\C:\..., or \\?\UNC\server\... for a share), a form no other path the engine builds

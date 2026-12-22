@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.14.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.15.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,13 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.14.0?
+### What’s new in Skill-Forge 2.15.0?
 
-**Check the fix before you approve it.** The [review](docs/proposal-review.md) compares the promised result with the files the proposal would change. See whether you have an idea, an edit to the affected program or an edit with a test for that program. Preventive suggestions are still welcome.
+**Hear from a model that did not write the proposal.** Turn on the [second opinion](#get-a-second-opinion-before-you-decide) and a model from another company tries to prove each proposal wrong. The card shows who answered, the recommendation and the strongest objection. The option is off by default because it sends text to another provider.
 
-**Compare the explanation with the task.** When a proposal is linked to the same task, the engine can check distinct counts and flag missing required fields. Recognized submission refusals in Grok Build stay visible. In Hermes, your agent gets the paths to the supporting files the kit found.
+**See proposals where you work.** On macOS, a [small card](#see-the-proposal-where-you-work-on-a-mac) appears over Codex, Antigravity or Grok when a proposal awaits you. It never takes the keyboard, and it can be turned off.
 
-**Keep compatible improvements.** When two approved proposals edit independent passages of the same instruction, the kit can keep both without asking for another vote. If they conflict, it explains what needs review.
+**Turn either one on or off with one command.** `python3 engine/preferences.py` shows both choices. Only you can cast a vote.
 
 ### When a service is temporarily unavailable
 
@@ -192,7 +192,7 @@ From the kit folder on **macOS, Windows or Linux**, run
 python3 engine/session_learning.py --review
 ```
 
-On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable.
+On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable. The Python that comes with macOS has a version of Tk that opens an empty window, so the kit does not use it. For the window on a Mac, install a current Python with Tk, such as the one from python.org.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
 
@@ -278,6 +278,9 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Python 3.9+ engine | `engine/test_author.py` | Asks Codex CLI to write a missing test after approval |
 | Python 3.9+ engine | `engine/work_sources.py` | Reads local graphs and repositories for evidence of what the project does |
 | Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
+| Python 3.9+ engine | `engine/second_opinion.py` | Asks a model from another company to challenge a proposal. Off until you turn it on |
+| Python 3.9+ engine | `engine/mac_notice.py` | Shows a pending proposal over Codex, Antigravity or Grok on macOS |
+| Python 3.9+ engine | `engine/preferences.py` | Shows, turns on or turns off the second opinion and the macOS notice |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
 | Python 3.9+ engine | `engine/project_rules.py` | Adds, updates or removes review rules in the instruction file you choose |
@@ -300,6 +303,8 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Register a prepared functional test | On approval | On approval | On approval | On approval |
 | Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
+| Second opinion from another company’s model | Optional. Codex | Optional. Codex | Optional. Can only lower a recommendation | Optional. Claude for Codex and Grok Build. For Hermes it can only lower a recommendation |
+| Notice on macOS | Yes | Text at the start of the session | No | Codex and Grok |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
 ## How a proposal reaches you
@@ -311,6 +316,34 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 **Working across repositories?** Use `--work-context` to inspect local sources. Repeat `--repository PATH` or `--graph FILE` to include the relevant projects and graphs. The [review guide](docs/proposal-review.md) shows how to select evidence for the reviewer.
 
 **See the recommendation when you decide, even on older proposals.** It stays above the details in the window and next to the decision prompt in the terminal. The summary explains in plain language what changes, how it helps your work and why the recommendation is to **approve** or **reject**. If information is missing, the summary flags the gap. Your history and past decisions stay intact. Other tools can display `decision_summary` from `--show SLUG --json` or read `recommendation` from `--pending --json`.
+
+### Get a second opinion before you decide
+
+**Off until you turn it on.** An agent can miss a mistake in its own proposal. With this option, Skill-Forge asks a model from another company to try to prove the proposal wrong. Proposals written with Claude go to Codex. Proposals written with Codex or Grok go to Claude. You need Codex CLI or Claude Code installed and signed in.
+
+```bash
+python3 engine/preferences.py second-opinion on    # says what is sent and asks you to confirm
+python3 engine/preferences.py second-opinion off
+```
+
+| Who disagrees | What changes on the card |
+|---|---|
+| A model from another company | The recommendation, in either direction |
+| A model from the author’s own company, or any model when the author is unknown | It can only lower the recommendation to **reject** |
+| A check made by Skill-Forge, such as a failed test or a skill that changed | It always wins. No model can lift it |
+
+**You still cast the vote.** The card names the reviewer and shows the strongest objection. The author’s opinion stays in the details. The work runs in the background, and a card without an answer says so. After a failure the kit waits longer before each new attempt and stops after four rounds for the same version of a proposal. A later failure never erases an answer already saved. Turning the option off stops new requests and keeps the answers you already have. See [what leaves your computer](#data-and-providers).
+
+### See the proposal where you work on a Mac
+
+**On macOS, a small card appears over Codex, Antigravity or Grok when a proposal awaits you.** It shows what would change, why, the recommendation and, with a second opinion, the strongest objection. It never takes the keyboard. **Read and decide** opens the review window, the only place where the vote is recorded. **Later** hides that proposal for four hours. In a terminal, the card needs one of those agents to be running. Claude Code keeps its message at the start of the session.
+
+The notice sends nothing out and is on by default on macOS. No other system opens it. To turn it off or back on, run one of these.
+
+```bash
+python3 engine/preferences.py notice off
+python3 engine/preferences.py notice on
+```
 
 ## What happens when you approve
 
@@ -411,6 +444,8 @@ The Python engine stores telemetry, proposals, the ledger, the router index and 
 
 **When Codex writes a missing test**, Skill-Forge calls the Codex CLI installed on your computer. The CLI may send `SKILL.md` and the Python modules it references by path under `scripts/` to the Codex provider. This fallback is on by default for new automatic test proposals that disclose it. Prepared tests and decision tables skip this call. To disable it, set `SKILLFORGE_TEST_AUTHOR=off` in the environment running Skill-Forge before approval.
 
+**When you turn on the second opinion**, Skill-Forge calls Codex CLI or Claude Code on your computer, with the accounts signed in there. For each pending proposal it can send OpenAI or Anthropic the proposal, the evidence your agent wrote, the edit and the `SKILL.md` it would change. It first removes known key formats, long numbers, e-mail addresses and the path to your home folder. It can’t recognize names or other private text. Each request uses quota from your own plan. The option is off by default, and only a confirmation in a terminal or `SKILLFORGE_SECOND_OPINION=on` turns it on. To stop, run `python3 engine/preferences.py second-opinion off` or set `SKILLFORGE_SECOND_OPINION=off`.
+
 Manually registered Python tests run with your account’s permissions. Only register code you trust. Agent-written tests run in a separate local Docker container with no network access or shared folders.
 
 A failed test can print sensitive information. Skill-Forge keeps [limited failure evidence](docs/automatic-application.md#local-evidence-of-a-rejection) in the local state folder. Treat test output as data and review it before sharing. Each new rejection or successful application removes records older than 30 days and keeps at most the 40 most recent records.
@@ -447,6 +482,8 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_LOG` | `$SKILLFORGE_DATA/SKILL-LOG.md` | Append-only skill audit log |
 | `SKILLFORGE_HIGH_IMPACT` | unset | Comma-separated names of skills to consider for a test after one confirmed task |
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
+| `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
+| `SKILLFORGE_NOTICE` | unset (on for macOS) | `off` keeps the macOS notice closed. It wins over the saved choice |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |

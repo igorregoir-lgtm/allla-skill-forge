@@ -32,11 +32,13 @@ import functional_cases  # noqa: E402
 import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
+import mac_notice  # noqa: E402
 import outcome_review  # noqa: E402
 import paths  # noqa: E402
 import proposal_acceptance  # noqa: E402
 import proposal_review  # noqa: E402
 import review_hooks  # noqa: E402
+import second_opinion  # noqa: E402
 import skill_match  # noqa: E402
 import skills_link  # noqa: E402
 import task_reviews  # noqa: E402
@@ -817,7 +819,7 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
         details = {"advice": proposal_review.advice(candidate, context, args, mentions)}
         if context:
             details["context"] = context
-        return details
+        return _with_author(details)
     if not context:
         context = {"author": "working-agent", "language": proposal_review.language(proposal, args.language),
                    "evidence": args.why or proposal_review.NO_OBSERVATION, "work": []}
@@ -828,7 +830,13 @@ def _proposal_details(args: argparse.Namespace, proposal: dict) -> dict:
     proposal_review.validate(context, review, packet["case_id"])
     # Local corroboration stays outside the independent reviewer's sealed response.
     evidence = _observed_evidence(args, proposal)
-    return {"context": context, "review": review, **({"advice": evidence} if evidence else {})}
+    return _with_author({"context": context, "review": review, **({"advice": evidence} if evidence else {})})
+
+
+def _with_author(details: dict) -> dict:
+    """Name the agent that wrote the proposal, inside the part the ledger seals. An unknown one stays unnamed."""
+    author = second_opinion.author()
+    return dict(details, advice=dict(details.get("advice", {}), written_with=author)) if author else details
 
 
 def _save_proposal_locked(proposal: dict, states: dict) -> tuple:
@@ -917,6 +925,7 @@ def cmd_propose(args: argparse.Namespace) -> int:
             _attach_review(args, obj)
     print("proposal saved: %s (%s)" % (obj["slug"], target))
     print(proposal_review.card(obj))
+    _follow_pending()
     return 0
 
 
@@ -1301,6 +1310,10 @@ def _at_destination(app):
 
 
 def _launch_worker():
+    _detach("--resume")
+
+
+def _detach(flag):
     # A transient project checkout can close as soon as the reviewer votes.
     # Pin the caller's resolved paths before changing the child's working directory.
     env = dict(os.environ, SKILLFORGE_ROOT=str(paths.kit_root()), SKILLFORGE_DATA=str(paths.data_dir()),
@@ -1315,7 +1328,7 @@ def _launch_worker():
             env[key] = str(Path(env[key]).resolve())
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
                if os.name == "nt" else {"start_new_session": True})
-    subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "--resume"],
+    subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), flag],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      cwd=Path(__file__).resolve().parent.parent, env=env, close_fds=True, **options)
 
@@ -1457,6 +1470,38 @@ def _drain_once(only, wakeups):
             code = _apply_accepted(path, prop, background=True, previous=previous, wakeups=wakeups)
             result = code or result
     return result
+
+
+def _follow_pending() -> bool:
+    """Start the second opinion and the macOS notice in a process of their own. The caller never waits or fails."""
+    try:
+        if not (second_opinion.enabled() or mac_notice.enabled()):
+            return False
+        if not any(p["status"] == "pending" for p in _load_proposals()):
+            return False
+        _detach("--follow-up")
+        return True
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
+def _pending_intact() -> List[Dict[str, Any]]:
+    """Pending proposals that match the ledger. Nothing else goes to a model or to the notice."""
+    if not paths.state_dir().exists():
+        return []
+    with _state_lock(read_only=True):
+        items, unreadable = _scan_proposals()
+        states, _, problems = _ledger_view(start=False)
+        if problems or unreadable or _queue_problems(items, unreadable, states):
+            return []
+    return [p for p in items if p["status"] == "pending"]
+
+
+def cmd_follow_up() -> int:
+    for record in second_opinion.ask_due(_pending_intact()):
+        print("%s  %s  %s" % (record["slug"], record["reviewer"], record["state"]))
+    mac_notice.show(_pending_intact)
+    return 0
 
 
 def cmd_review(args):
@@ -2120,6 +2165,8 @@ def cmd_reviews(args: argparse.Namespace) -> int:
                   + _test_notice(entry))
             if entry.get("reviewer")=="local":
                 print(entry["reason"],entry.get("proposal",""))
+        if not args.reviews:
+            _follow_pending()
         return 0
     except ValueError as exc:
         print(f"Review refused. {exc}", file=sys.stderr)
@@ -2260,6 +2307,7 @@ def cmd_hermes_stop() -> int:
     session, task = _hermes_turn(payload)
     _finish_reviews("hermes", session, task, payload.get("response", ""))
     print("{}")
+    _follow_pending()
     return 0
 
 
@@ -2467,6 +2515,8 @@ def cmd_agy_invocation() -> int:
             )
     steps = [{"systemMessage": {"systemMessage": msg}} for msg in notices]
     print(json.dumps({"injectSteps": steps, "terminationBehavior": ""}, ensure_ascii=False))
+    if inv_num == 0:
+        _follow_pending()
     return 0
 
 
@@ -2505,6 +2555,7 @@ def cmd_agy_stop() -> int:
         "reason": str(payload.get("terminationReason") or ""),
     })
     print(json.dumps({"decision": "allow"}))
+    _follow_pending()
     return 0
 
 
@@ -2514,6 +2565,7 @@ def cmd_cc_start() -> int:
     pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
     if pending_n:
         print(f"[skill-forge] {pending_n} pending skill proposal(s). Run `session_learning.py --pending`.")
+    _follow_pending()
     return 0
 
 
@@ -2573,6 +2625,7 @@ def _native_finish(payload, harness):
 def cmd_cc_stop() -> int:
     payload = _read_stdin_json()
     _native_finish(payload, review_hooks.native_harness(payload))
+    _follow_pending()
     return 0
 
 
@@ -2624,6 +2677,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--test-timeout", type=int, help="Time limit in seconds for --register-test (default: 30)")
     sub.add_argument("--review", nargs="*", metavar="SLUG", help="Decide in sequence, apply prepared edits in the background")
     sub.add_argument("--resume", action="store_true", help="Drain queued and interrupted background applications")
+    sub.add_argument("--follow-up", action="store_true",
+                     help="Ask for the second opinions that are due, if turned on, then show the macOS notice")
     sub.add_argument("--applied", metavar="SLUG")
     sub.add_argument("--retry", metavar="SLUG", help="Retry the original, already accepted change")
     sub.add_argument("--pending", action="store_true")
@@ -2733,6 +2788,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_review(args)
     if args.resume:
         return cmd_resume()
+    if args.follow_up:
+        return cmd_follow_up()
     if args.use or args.reviewed or args.reviews:
         return cmd_reviews(args)
     if args.retry is not None:
