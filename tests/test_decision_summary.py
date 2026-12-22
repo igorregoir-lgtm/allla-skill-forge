@@ -204,8 +204,6 @@ class BeforeDeciding(KitEnvCase):
             from tkinter import ttk
         except ImportError:
             self.skipTest("Optional Tk unavailable")
-        if not review_window.draws(tk.TkVersion):
-            self.skipTest("This Python cannot draw the window")
         root = tk.Tk()
         root.withdraw()
         prop = {"slug": "test", "title": "Check bookings", "text": "Count bookings once. " + "detail " * 700}
@@ -218,7 +216,7 @@ class BeforeDeciding(KitEnvCase):
 
         root.after(10, inspect)
         root.after(3000, root.quit)
-        with mock.patch.object(tk, "Tk", return_value=root):
+        with mock.patch.object(tk, "Tk", return_value=root), mock.patch.object(review_window.sys, "platform", "linux"):
             review_window.ask(prop, 1, 1, "", "en", False, mock.Mock())
         pinned = " ".join(labels)
         for phrase in ("Recommendation", "REJECT", "What changes?", "How does this help your work?"):

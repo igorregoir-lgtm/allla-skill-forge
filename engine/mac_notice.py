@@ -1,6 +1,6 @@
-"""A small macOS notice, over Codex, Antigravity or Grok, that a skill improvement awaits a decision.
+"""A small macOS notice, the same over every agent, that a skill improvement awaits a decision.
 
-None of the three lets an extension draw this kind of card. The notice belongs to macOS: it follows the
+Most agents do not let an extension draw this kind of card. The notice belongs to macOS: it follows the
 window of the agent in use, hides when another app comes to the front and never takes the keyboard. On
 any other system nothing opens.
 
@@ -20,12 +20,13 @@ import paths
 import preferences
 import proposal_review
 import second_opinion
-import test_author
 
-AGENTS = ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide", "com.anysphere.sand")
+# Codex, Antigravity, Claude Code, Cursor and Grok. Hermes has no window or program name of its own to follow.
+AGENTS = ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide", "com.anthropic.claudefordesktop",
+          "com.todesktop.230313mzl4w4u92", "com.anysphere.sand")
 # In a terminal the notice needs one of these agents to be running.
 TERMINALS = ("com.apple.Terminal", "com.mitchellh.ghostty", "com.googlecode.iterm2", "dev.warp.Warp-Stable")
-PROGRAMS = ("codex", "agy", "grok")
+PROGRAMS = ("codex", "agy", "claude", "cursor-agent", "grok")
 SNOOZE_S = 4 * 3600
 LIFE_S = 2 * 3600  # Then the process ends, and the next event of an agent opens the notice again.
 
@@ -166,11 +167,11 @@ def content(proposal: dict) -> dict:
         [("Recomendação: " if pt else "Recommendation: ") + verdict, summary["reason"]],
         ["Segunda opinião" if pt else "Second opinion", second.get("note", "")],
         ["Principal objeção" if pt else "Strongest objection", second.get("objection", "")],
-    ], "Depois" if pt else "Later", "Ler e decidir" if pt else "Read and decide")
+    ], "Adiar" if pt else "Later", "Ler e decidir" if pt else "Read and decide")
 
 
 def _not_opened(proposal: dict) -> dict:
-    """No Python here may be able to draw the window. A click that does nothing would look like a decision."""
+    """A click that does nothing would look like a decision."""
     pt = proposal_review.language(proposal, "") == "pt-BR"
     command = 'python3 "%s" --review %s --terminal' % (_engine(), proposal["slug"])
     return _card(proposal, pt, [
@@ -205,27 +206,12 @@ def _engine() -> Path:
     return Path(__file__).resolve().with_name("session_learning.py")
 
 
-def _python() -> str:
-    """Often the Python running this is the one from macOS, which cannot draw the review window. Look for another."""
-    probe = "import sys, tkinter; sys.path.insert(0, sys.argv[1]); import review_window; sys.exit(not review_window.draws(tkinter.TkVersion))"
-    others = (test_author.find_program("python3.%d" % minor, second_opinion.extra_path()) for minor in range(15, 8, -1))
-    for program in [sys.executable, *(str(path) for path in others if path)]:
-        try:
-            done = subprocess.run([program, "-B", "-c", probe, str(_engine().parent)], timeout=20, check=False,
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if done.returncode == 0:
-            return program
-    return sys.executable
-
-
 def review(proposal: dict) -> bool:
     """Open the review window. The agent that caused the notice leaves no trace in the voter's environment."""
     signals = {key for keys in second_opinion.SIGNALS.values() for key in keys}
     env = {key: value for key, value in os.environ.items() if key not in signals}
     env["PATH"] = os.pathsep.join([env.get("PATH", os.defpath), *second_opinion.extra_path()])
-    done = subprocess.run([_python(), "-B", str(_engine()), "--review", proposal["slug"],
+    done = subprocess.run([sys.executable, "-B", str(_engine()), "--review", proposal["slug"],
                            "--language", proposal_review.language(proposal, "")],
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     return done.returncode == 0

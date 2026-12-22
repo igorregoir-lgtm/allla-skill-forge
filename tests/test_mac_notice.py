@@ -62,7 +62,7 @@ class Text(Case):
         prop["advice"]["language"] = "pt-BR"
         shown = notice.content(prop)
         self.assertEqual((shown["title"], shown["later"], shown["decide"]),
-                         ("Melhoria de skill: orders", "Depois", "Ler e decidir"))
+                         ("Melhoria de skill: orders", "Adiar", "Ler e decidir"))
         self.assertEqual(shown["blocks"][2][0], "Recomendação: aprovar")
 
     def test_the_notice_can_never_become_the_active_app(self):
@@ -79,10 +79,18 @@ class Text(Case):
         self.assertNotIn("danger", " ".join(popen.call_args.args[0]))
         self.assertIn("danger", popen.return_value.communicate.call_args.kwargs["input"])
 
-    def test_it_follows_the_three_agents_in_their_apps_and_in_a_terminal(self):
-        for app in ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide"):
+    def test_every_agent_with_a_window_or_a_program_of_its_own_gets_the_same_card(self):
+        for app in ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide",
+                    "com.anthropic.claudefordesktop", "com.todesktop.230313mzl4w4u92"):
             self.assertIn(app, notice.AGENTS)
-        self.assertEqual(set(notice.PROGRAMS), {"codex", "agy", "grok"})
+        self.assertEqual(set(notice.PROGRAMS), {"codex", "agy", "grok", "claude", "cursor-agent"})
+
+    def test_the_card_and_the_review_use_the_same_word_for_postponing(self):
+        import review_window
+        for language in ("en", "pt-BR"):
+            prop = proposal()
+            prop["advice"]["language"] = language
+            self.assertEqual(notice.content(prop)["later"], review_window._screen(prop, 1, 1, "", language)["later"])
 
 
 class Window(Case):
@@ -231,31 +239,13 @@ class Show(Case):
 class Vote(Case):
     def test_the_notice_only_opens_the_review_and_leaves_the_agents_identity_behind(self):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x", "CLAUDECODE": "1"}), \
-                mock.patch.object(notice, "_python", return_value="/a/python"), \
                 mock.patch.object(notice.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(notice.review(proposal()))
         argv, env = run.call_args.args[0], run.call_args.kwargs["env"]
-        self.assertEqual(argv[0], "/a/python")
         self.assertEqual(argv[2:], [str(KIT_ROOT / "engine" / "session_learning.py"), "--review", "a", "--language", "en"])
         self.assertFalse({"CODEX_THREAD_ID", "CLAUDECODE"} & set(env))
         self.assertEqual(env["SKILLFORGE_DATA"], self.env["SKILLFORGE_DATA"])
         self.assertIn("/usr/local/bin", env["PATH"])
-
-    def test_the_review_uses_a_python_that_can_draw_the_window(self):
-        other_python = Path("/opt/other/python3.13")  # Its text form differs on Windows.
-        found = {"python3.13": other_python}
-        for own, other, expected in ((0, 0, sys.executable), (1, 0, str(other_python)), (1, 1, sys.executable)):
-            def run(argv, **_options):
-                return mock.Mock(returncode=own if argv[0] == sys.executable else other)
-            with self.subTest(expected), mock.patch.object(notice.subprocess, "run", side_effect=run), \
-                    mock.patch.object(notice.test_author, "find_program", side_effect=lambda name, extra=(): found.get(name)):
-                self.assertEqual(notice._python(), expected)
-
-    def test_a_python_that_hangs_or_fails_to_start_is_not_chosen(self):
-        for problem in (OSError("gone"), subprocess.TimeoutExpired("python", 20)):
-            with mock.patch.object(notice.subprocess, "run", side_effect=problem), \
-                    mock.patch.object(notice.test_author, "find_program", return_value=None):
-                self.assertEqual(notice._python(), sys.executable)
 
     def test_no_line_of_the_module_records_a_decision(self):
         source = Path(notice.__file__).read_text(encoding="utf-8")

@@ -1,6 +1,6 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.15.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.16.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 When the skill is free, the single-decision command `--decide` waits for the first round of checks and returns a receipt. When an earlier approval for the same skill in the same store is running or waiting for a retry, it returns a queued receipt. Check `--receipt SLUG` for the outcome. Other skills can proceed. Interactive `--review` runs the checks in the background. If the first round schedules an [automatic retry](#automatic-retries), an independent worker takes over and the approval command can exit. A recommendation or a request to see the queue leaves the skill unchanged.
 
@@ -14,7 +14,7 @@ For an older installation that recorded only agent names, run the updated instal
 
 Run `python3 engine/session_learning.py --review` on macOS or Linux, or `py -3 engine/session_learning.py --review` on Windows. Without IDs the review shows all proposals pending at the start. To pick the order, pass full IDs after `--review`. Repeated, nonpending or unknown IDs stop the review before it starts. Use `--language en` or `--language pt-BR` for labels. The proposed text stays in its original language.
 
-Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
+Each card shows the recommendation, edit and any reported test. The first vote on a computer asks for a full name, and later reviews remember it. A reason is optional, and the record says when nobody wrote one. Escape defers one card. On Windows and Linux, closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
 
 The local process starts on approval. It can finish after the review closes. Each skill in each store has its own approval order, shared by direct decisions, interactive reviews, background workers and retries. While an earlier change waits for its scheduled retry, later changes to that skill wait too. Other skills can proceed. The installer still serializes writes to the shared log and index.
 
@@ -36,7 +36,7 @@ Suppose two proposals start from the same skill. One changes how to check an ord
 | A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
 | History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
 
-Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs Python with Tk and a desktop. On machines without either, use an interactive terminal.
+Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs a desktop and, on Windows and Linux, Python with Tk. On machines without them, use an interactive terminal.
 
 ## Automatic retries
 

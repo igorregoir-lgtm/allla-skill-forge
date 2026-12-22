@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.15.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,11 +60,13 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.15.0?
+### O que mudou no Skill-Forge 2.16.0?
+
+**Decida na mesma janela, qualquer que seja o agente.** A revisão mostra o mesmo texto e as mesmas três escolhas em todo lugar. Ela pede seu nome uma única vez, e o motivo é opcional. O macOS usa a janela do próprio sistema.
 
 **Ouça um modelo que não escreveu a proposta.** Ligue a [segunda opinião](#peça-uma-segunda-opinião-antes-de-decidir) e um modelo de outra empresa tenta derrubar cada proposta. O cartão mostra quem respondeu, a recomendação e a principal objeção. A opção vem desligada porque envia texto a outro provedor.
 
-**Veja as propostas onde você trabalha.** No macOS, um [cartão pequeno](#veja-a-proposta-onde-você-trabalha-no-mac) aparece sobre o Codex, o Antigravity ou o Grok quando há uma proposta à sua espera. Ele nunca toma o teclado e pode ser desligado.
+**Veja as propostas onde você trabalha.** No macOS, um [cartão pequeno](#veja-a-proposta-onde-você-trabalha-no-mac) aparece sobre o Codex, o Antigravity, o Claude Code, o Cursor ou o Grok quando há uma proposta à sua espera. Ele nunca toma o teclado e pode ser desligado.
 
 **Ligue ou desligue cada um com um comando.** `python3 engine/preferences.py` mostra as duas escolhas. Só você vota.
 
@@ -192,7 +194,7 @@ Na pasta do kit, em **macOS, Windows ou Linux**, execute
 python3 engine/session_learning.py --review
 ```
 
-No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. Informe seu nome uma vez e o motivo de cada decisão. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Se fechar a janela, a proposta atual e as seguintes continuam pendentes. Para decidir pelo terminal, acrescente `--terminal`. A janela usa a interface gráfica opcional Tk do Python. Na falta dela, a revisão passa para o terminal interativo. O Python que vem no macOS traz uma versão do Tk que abre uma janela vazia, e por isso o kit não a usa. Para ter a janela no Mac, instale um Python atual com Tk, como o do python.org.
+No Windows, substitua `python3` por `py -3`. Para ver os botões em português, acrescente `--language pt-BR`. A revisão é a mesma, qualquer que seja o agente que fez a proposta. Escolha **Aprovar e aplicar**, **Rejeitar** ou **Adiar**. Ela pede seu nome na primeira vez e o guarda neste computador. Para que peça de novo, rode `engine/preferences.py` com `reviewer off`. O motivo é opcional. Em branco, o histórico registra que ninguém escreveu um. Para decidir pelo terminal, acrescente `--terminal`. O macOS mostra a janela do próprio sistema, uma proposta por vez. No Windows e no Linux, a janela usa a interface gráfica opcional Tk do Python, e fechá-la deixa pendentes a proposta atual e as seguintes. Sem janela, a revisão passa para o terminal interativo.
 
 Consulte `--pending` para saber o que falta decidir ou aplicar. Se uma verificação falhar, seu aceite fica registrado e a próxima melhoria segue normalmente. Use `--resume` para retomar uma fila interrompida. Veja [como acompanhar a aplicação](docs/automatic-application.md#review-in-sequence).
 
@@ -279,7 +281,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Motor Python 3.9+ | `engine/work_sources.py` | Consulta grafos e repositórios locais para identificar o que o projeto desenvolve |
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/second_opinion.py` | Pede a um modelo de outra empresa que conteste a proposta. Desligado até você ligar |
-| Motor Python 3.9+ | `engine/mac_notice.py` | Mostra a proposta pendente sobre o Codex, o Antigravity ou o Grok no macOS |
+| Motor Python 3.9+ | `engine/mac_notice.py` | Mostra a proposta pendente sobre o agente em uso no macOS |
 | Motor Python 3.9+ | `engine/preferences.py` | Mostra, liga ou desliga a segunda opinião e o aviso do macOS |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
@@ -304,7 +306,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Criação do teste que falta quando a proposta oferece o uso do Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | Segunda opinião do modelo de outra empresa | Opcional. Codex | Opcional. Codex | Opcional. Só pode baixar a recomendação | Opcional. Claude para o Codex e o Grok Build. No Hermes, só pode baixar a recomendação |
-| Aviso no macOS | Sim | Texto no início da sessão | Não | Codex e Grok |
+| Aviso no macOS | Sim | Sim | Sim | Codex e Grok |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
 ## Como a proposta chega até você
@@ -336,7 +338,7 @@ python3 engine/preferences.py second-opinion off
 
 ### Veja a proposta onde você trabalha, no Mac
 
-**No macOS, um cartão pequeno aparece sobre o Codex, o Antigravity ou o Grok quando há uma proposta à sua espera.** Ele mostra o que mudaria, por quê, a recomendação e, com a segunda opinião, a principal objeção. Ele nunca toma o teclado. **Ler e decidir** abre a janela de revisão, o único lugar em que o voto é registrado. **Depois** esconde aquela proposta por quatro horas. No terminal, o cartão só aparece com um desses agentes em execução. O Claude Code continua com a mensagem no início da sessão.
+**No macOS, o mesmo cartão pequeno aparece sobre o Codex, o Antigravity, o Claude Code, o Cursor ou o Grok quando há uma proposta à sua espera.** Ele mostra o que mudaria, por quê, a recomendação e, com a segunda opinião, a principal objeção. Ele nunca toma o teclado. **Ler e decidir** abre a janela de revisão, o único lugar em que o voto é registrado. **Adiar** esconde aquela proposta por quatro horas. No terminal, o cartão só aparece com um desses agentes em execução. O Hermes não tem janela própria para acompanhar. Nele, o cartão aparece quando você abre um dos outros.
 
 O aviso não envia nada para fora e vem ligado no macOS. Nos outros sistemas ele não abre. Para desligar ou religar, use um destes comandos.
 
@@ -349,7 +351,7 @@ python3 engine/preferences.py notice on
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. O parecer pode apontar que a edição anexada deixa o programa original intacto, mesmo que o agente tenha relatado sucesso no teste. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
 
-**2. Aprove uma vez.** Abra a janela com o identificador completo da proposta. Informe seu nome e o motivo. Para uma edição preparada, escolha **Aprovar e aplicar**. A fila local continua funcionando mesmo depois que a janela fecha. Para uma ideia que ainda precisa de uma edição, como uma sugestão da segunda conferência, a opção é **Aprovar**. Nesse caso, o agente ativo precisa preparar, testar e aplicar a mudança.
+**2. Aprove uma vez.** Abra a janela com o identificador completo da proposta. Informe seu nome na primeira vez e, se quiser, um motivo. Para uma edição preparada, escolha **Aprovar e aplicar**. A fila local continua funcionando mesmo depois que a janela fecha. Para uma ideia que ainda precisa de uma edição, como uma sugestão da segunda conferência, a opção é **Aprovar**. Nesse caso, o agente ativo precisa preparar, testar e aplicar a mudança.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"

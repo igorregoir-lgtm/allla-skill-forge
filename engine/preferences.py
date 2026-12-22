@@ -4,6 +4,7 @@
     python3 engine/preferences.py                       # show the current choices
     python3 engine/preferences.py second-opinion on     # asks for confirmation in a terminal
     python3 engine/preferences.py notice off
+    python3 engine/preferences.py reviewer off          # forget the saved name, the next review asks again
 
 An app that starts the hooks may not pass the variables of your shell along, so the choice is also kept
 in the data folder. An environment variable wins over the saved choice.
@@ -61,7 +62,10 @@ def _saved() -> dict:
         return {}
     if not isinstance(saved, dict):
         return {}
-    return {name: saved[name] for name in NAMES if saved.get(name) in ("on", "off")}
+    known = {name: saved[name] for name in NAMES if saved.get(name) in ("on", "off")}
+    if isinstance(saved.get("reviewer"), str) and saved["reviewer"].strip():
+        known["reviewer"] = saved["reviewer"].strip()
+    return known
 
 
 def choice(name: str, variable: Optional[str]) -> str:
@@ -71,7 +75,17 @@ def choice(name: str, variable: Optional[str]) -> str:
 
 
 def save(name: str, value: str) -> None:
-    kit_io.atomic_write_text(_file(), json.dumps({**_saved(), name: value}, sort_keys=True) + "\n", mode=0o600)
+    kept = {key: kept_value for key, kept_value in {**_saved(), name: value}.items() if kept_value}
+    kit_io.atomic_write_text(_file(), json.dumps(kept, sort_keys=True, ensure_ascii=False) + "\n", mode=0o600)
+
+
+def reviewer() -> str:
+    """The person who decides on this computer, typed by them in a review."""
+    return _saved().get("reviewer", "")
+
+
+def save_reviewer(name: str) -> None:
+    save("reviewer", name)
 
 
 def _consents(language: str) -> bool:
@@ -91,17 +105,19 @@ def _consents(language: str) -> bool:
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Show or save the choices for this installation.")
-    p.add_argument("name", nargs="?", choices=NAMES)
+    p.add_argument("name", nargs="?", choices=(*NAMES, "reviewer"))
     p.add_argument("value", nargs="?", choices=("on", "off"))
     p.add_argument("--language", choices=("en", "pt-BR"), default="en")
     args = p.parse_args(argv)
     if args.name and not args.value:
         p.error("choose on or off")
+    if (args.name, args.value) == ("reviewer", "on"):
+        p.error("the review asks for the name. Use off to forget it")
     if args.name:
         if (args.name, args.value) == ("second-opinion", "on") and not _consents(args.language):
             return EXIT_REFUSED
         try:
-            save(args.name, args.value)
+            save(args.name, "" if args.name == "reviewer" else args.value)
         except OSError as exc:
             print("Choice NOT saved (%s)" % type(exc).__name__, file=sys.stderr)
             return EXIT_ERROR
@@ -110,6 +126,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print("second-opinion  " + ("on" if second_opinion.enabled() else "off"))
     print("notice  " + ("on" if mac_notice.enabled() else "off"))
+    print("reviewer  " + (reviewer() or "asked in the next review"))
     for name, variable in (("SKILLFORGE_SECOND_OPINION", os.environ.get("SKILLFORGE_SECOND_OPINION")),
                            ("SKILLFORGE_NOTICE", os.environ.get("SKILLFORGE_NOTICE"))):
         if variable:

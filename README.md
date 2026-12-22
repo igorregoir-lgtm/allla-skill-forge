@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.15.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.16.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,11 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.15.0?
+### What’s new in Skill-Forge 2.16.0?
+
+**Decide in the same window, whichever agent you use.** The review shows the same text and the same three choices everywhere. It asks your name once and makes the reason optional. macOS uses its own dialog.
 
 **Hear from a model that did not write the proposal.** Turn on the [second opinion](#get-a-second-opinion-before-you-decide) and a model from another company tries to prove each proposal wrong. The card shows who answered, the recommendation and the strongest objection. The option is off by default because it sends text to another provider.
 
-**See proposals where you work.** On macOS, a [small card](#see-the-proposal-where-you-work-on-a-mac) appears over Codex, Antigravity or Grok when a proposal awaits you. It never takes the keyboard, and it can be turned off.
+**See proposals where you work.** On macOS, a [small card](#see-the-proposal-where-you-work-on-a-mac) appears over Codex, Antigravity, Claude Code, Cursor or Grok when a proposal awaits you. It never takes the keyboard, and it can be turned off.
 
 **Turn either one on or off with one command.** `python3 engine/preferences.py` shows both choices. Only you can cast a vote.
 
@@ -192,7 +194,7 @@ From the kit folder on **macOS, Windows or Linux**, run
 python3 engine/session_learning.py --review
 ```
 
-On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. Enter your name once and a reason for each decision. Choose **Approve and apply**, **Reject** or **Later**. Closing the window leaves the current and remaining proposals pending. For a terminal review, add `--terminal`. The window uses Python’s optional Tk interface and falls back to an interactive terminal when unavailable. The Python that comes with macOS has a version of Tk that opens an empty window, so the kit does not use it. For the window on a Mac, install a current Python with Tk, such as the one from python.org.
+On Windows, use `py -3` in place of `python3`. Add `--language en` for English labels. The review is the same whichever agent made the proposal. Choose **Approve and apply**, **Reject** or **Later**. It asks your name the first time and remembers it on this computer. To be asked again, run `engine/preferences.py` with `reviewer off`. The reason is optional. If you leave it blank, the history says that nobody wrote one. For a terminal review, add `--terminal`. macOS shows its own dialog, one proposal at a time. On Windows and Linux the window uses Python’s optional Tk interface, and closing it leaves the current and remaining proposals pending. Without a window, the review moves to an interactive terminal.
 
 Use `--pending` to see what still needs a decision or an application. A failed check keeps your approval and lets the next edit proceed. Use `--resume` to continue an interrupted queue. See [background checks and recovery](docs/automatic-application.md#review-in-sequence) for details.
 
@@ -279,7 +281,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Python 3.9+ engine | `engine/work_sources.py` | Reads local graphs and repositories for evidence of what the project does |
 | Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
 | Python 3.9+ engine | `engine/second_opinion.py` | Asks a model from another company to challenge a proposal. Off until you turn it on |
-| Python 3.9+ engine | `engine/mac_notice.py` | Shows a pending proposal over Codex, Antigravity or Grok on macOS |
+| Python 3.9+ engine | `engine/mac_notice.py` | Shows a pending proposal over the agent in use on macOS |
 | Python 3.9+ engine | `engine/preferences.py` | Shows, turns on or turns off the second opinion and the macOS notice |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
@@ -304,7 +306,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | Second opinion from another company’s model | Optional. Codex | Optional. Codex | Optional. Can only lower a recommendation | Optional. Claude for Codex and Grok Build. For Hermes it can only lower a recommendation |
-| Notice on macOS | Yes | Text at the start of the session | No | Codex and Grok |
+| Notice on macOS | Yes | Yes | Yes | Codex and Grok |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
 ## How a proposal reaches you
@@ -336,7 +338,7 @@ python3 engine/preferences.py second-opinion off
 
 ### See the proposal where you work on a Mac
 
-**On macOS, a small card appears over Codex, Antigravity or Grok when a proposal awaits you.** It shows what would change, why, the recommendation and, with a second opinion, the strongest objection. It never takes the keyboard. **Read and decide** opens the review window, the only place where the vote is recorded. **Later** hides that proposal for four hours. In a terminal, the card needs one of those agents to be running. Claude Code keeps its message at the start of the session.
+**On macOS, the same small card appears over Codex, Antigravity, Claude Code, Cursor or Grok when a proposal awaits you.** It shows what would change, why, the recommendation and, with a second opinion, the strongest objection. It never takes the keyboard. **Read and decide** opens the review window, the only place where the vote is recorded. **Later** hides that proposal for four hours. In a terminal, the card needs one of those agents to be running. Hermes has no window of its own to follow, so there the card appears when you open one of the others.
 
 The notice sends nothing out and is on by default on macOS. No other system opens it. To turn it off or back on, run one of these.
 
@@ -349,7 +351,7 @@ python3 engine/preferences.py notice on
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. The review can flag an edit that leaves the original program untouched even if the agent reports that the test passed. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
 
-**2. Approve once.** Open the window with the full proposal ID. Enter your name and reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
+**2. Approve once.** Open the window with the full proposal ID. Enter your name the first time and, if you like, a reason. For a prepared edit, choose **Approve and apply**. The local queue keeps working after the window closes. For an idea that still needs an edit, such as a suggestion from the second check, choose **Approve**. In that case the active agent needs to prepare, test and apply the change.
 
 ```bash
 python3 engine/session_learning.py --show "<slug>"
