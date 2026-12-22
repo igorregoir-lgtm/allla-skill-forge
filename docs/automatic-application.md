@@ -14,7 +14,7 @@ For an older installation that recorded only agent names, run the updated instal
 
 Run `python3 engine/session_learning.py --review` on macOS or Linux, or `py -3 engine/session_learning.py --review` on Windows. Without IDs the review shows all proposals pending at the start. To pick the order, pass full IDs after `--review`. Repeated, nonpending or unknown IDs stop the review before it starts. Use `--language en` or `--language pt-BR` for labels. The proposed text stays in its original language.
 
-Each card shows the recommendation, edit and any reported test. Enter a full name and a reason of at least ten characters for each approval or rejection. The next card remembers your name. Escape defers one card. Closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
+Each card shows the recommendation, edit and any reported test. The first vote on a computer asks for a full name, and later reviews remember it. A reason is optional, and the record says when nobody wrote one. Escape defers one card. On Windows and Linux, closing the window stops the review. With `--terminal`, use **a** to approve, **r** to reject, **Enter** to defer or **q** to stop. Piped input cannot vote. Ordinary ideas without an attached edit still need the working agent. A test proposal can [offer to have Codex write the missing case](#when-the-agent-could-not-prepare-the-test).
 
 The local process starts on approval. It can finish after the review closes. Each skill in each store has its own approval order, shared by direct decisions, interactive reviews, background workers and retries. While an earlier change waits for its scheduled retry, later changes to that skill wait too. Other skills can proceed. The installer still serializes writes to the shared log and index.
 
@@ -36,7 +36,7 @@ Suppose two proposals start from the same skill. One changes how to check an ord
 | A failed edit | Resolve the cause before `--retry SLUG`. Other edits can continue. A different edit needs a new proposal. |
 | History | `--verify-chain` checks recorded decisions, application events and matching rows in `SKILL-LOG.md`. |
 
-Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs Python with Tk and a desktop. On machines without either, use an interactive terminal.
+Queued work survives a restart. A process killed during writes can require recovery from backups, as described below. Keep the kit available until the queue is clear. The review window needs a desktop and, on Windows and Linux, Python with Tk. On machines without them, use an interactive terminal.
 
 ## Automatic retries
 

@@ -35,6 +35,7 @@ import ledger  # noqa: E402
 import mac_notice  # noqa: E402
 import outcome_review  # noqa: E402
 import paths  # noqa: E402
+import preferences  # noqa: E402
 import proposal_acceptance  # noqa: E402
 import proposal_review  # noqa: E402
 import review_hooks  # noqa: E402
@@ -1520,7 +1521,10 @@ def cmd_review(args):
     if not ids:
         print("Nenhuma proposta pendente." if args.language == "pt-BR" else "No pending proposals.")
         return 0
-    batch, name, result = uuid.uuid4().hex, args.by, 0
+    # Asked once on each computer. A saved name goes through the same check as a typed one.
+    known = args.by or preferences.reviewer()
+    name = "" if _decision_problems(known, "x" * MIN_REASON_CHARS) else known
+    batch, result = uuid.uuid4().hex, 0
     for number, slug in enumerate(ids, 1):
         prop = pending[slug]
         language = proposal_review.language(prop, args.language)
@@ -1536,6 +1540,10 @@ def cmd_review(args):
         if reply is None:
             continue
         decision, name, reason = reply
+        if name != known and not _decision_problems(name, reason):
+            known = name
+            with contextlib.suppress(OSError):
+                preferences.save_reviewer(name)
         vote = argparse.Namespace(slug=slug, decision=decision, by=name, reason=reason)
         result = cmd_decide(vote, batch=batch, shown=prop) or result
     print("Revisão encerrada. Confira o andamento em --pending." if args.language == "pt-BR" else
