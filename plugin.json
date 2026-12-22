@@ -2,7 +2,7 @@
   "name": "allla-skill-forge",
   "displayName": "allla Skill-Forge",
   "description": "Your agent reviews its skills and proposes improvements automatically. Approve a prepared edit once. Skill-Forge applies it in the background and shows whether the same case failed before and passed after the change. Works with Antigravity, Claude Code, Codex, Cursor, Grok Build, and Hermes.",
-  "version": "2.13.0",
+  "version": "2.14.0",
   "logo": "assets/allla-skill-forge-light.png",
   "author": "allla.ai",
   "homepage": "https://github.com/igorregoir-lgtm/allla-skill-forge",

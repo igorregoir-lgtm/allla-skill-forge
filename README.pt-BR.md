@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.13.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.14.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,13 +60,13 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.13.0?
+### O que mudou no Skill-Forge 2.14.0?
 
-**O agente acertou a resposta depois de refazer a conta?** Imagine que uma skill conte cinco inscrições. O agente percebe que duas se repetem e informa que há três pessoas inscritas. Com a [integração ativa](docs/review-coverage.md), o Skill-Forge pode identificar a diferença e propor que a skill conte cada pessoa uma única vez, mesmo que o agente já tenha registrado que estava tudo certo.
+**Confira a correção antes de aprovar.** O [parecer](docs/proposal-review.md) compara o que o agente prometeu com os arquivos que a proposta vai alterar. Você vê se há apenas uma ideia, se o programa que apresentou o problema vai mudar e se há um teste específico para ele. Sugestões preventivas continuam bem-vindas.
 
-**Veja a recomendação antes de decidir.** A [janela de aprovação](docs/proposal-review.md) explica o que muda, como isso ajuda no seu trabalho e por que recomenda aprovar ou rejeitar a proposta. Você decide.
+**Compare o relato com o que aconteceu.** Quando a proposta está ligada à mesma tarefa, o motor pode conferir a contagem de códigos distintos e identificar campos obrigatórios ausentes. No Grok Build, uma recusa de envio reconhecida fica visível. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit encontrou.
 
-**Retome uma atualização interrompida.** Se a melhoria aprovada já estiver instalada e faltar o comprovante, os comandos `--resume` e `--retry` permitem repetir as verificações e concluir o registro sem aplicar a mudança duas vezes.
+**Mantenha melhorias compatíveis.** Se duas propostas aprovadas alteram trechos independentes da mesma instrução, o kit pode preservar as duas sem pedir novo voto. Quando há conflito, ele explica o que precisa de revisão.
 
 ### Quando um serviço fica temporariamente indisponível
 

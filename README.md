@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.13.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.14.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,13 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.13.0?
+### What’s new in Skill-Forge 2.14.0?
 
-**A second look at the work behind the answer.** A skill counts five registrations. Your agent spots two duplicates and reports three people. With [activity tracking enabled](docs/review-coverage.md), Skill-Forge can catch that discrepancy and suggest counting each person once, even if the agent already marked the skill as fine.
+**Check the fix before you approve it.** The [review](docs/proposal-review.md) compares the promised result with the files the proposal would change. See whether you have an idea, an edit to the affected program or an edit with a test for that program. Preventive suggestions are still welcome.
 
-**See the recommendation before you decide.** The [review window](docs/proposal-review.md) explains what would change, how it helps your project and why it recommends approving or rejecting the proposal. You make the decision.
+**Compare the explanation with the task.** When a proposal is linked to the same task, the engine can check distinct counts and flag missing required fields. Recognized submission refusals in Grok Build stay visible. In Hermes, your agent gets the paths to the supporting files the kit found.
 
-**Pick up an interrupted update.** If the approved change is already in place but the receipt is missing, `--resume` or `--retry` can recheck the installed change and finish the record without applying it twice.
+**Keep compatible improvements.** When two approved proposals edit independent passages of the same instruction, the kit can keep both without asking for another vote. If they conflict, it explains what needs review.
 
 ### When a service is temporarily unavailable
 
