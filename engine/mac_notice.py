@@ -16,18 +16,19 @@ import time
 from pathlib import Path
 
 import kit_io
+import notice_state
 import paths
 import preferences
 import proposal_review
 import second_opinion
 
-# Codex, Antigravity, Claude Code, Cursor and Grok. Hermes has no window or program name of its own to follow.
+# Codex, Antigravity, Claude Code, Cursor and Grok. Hermes runs in a terminal.
 AGENTS = ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide", "com.anthropic.claudefordesktop",
           "com.todesktop.230313mzl4w4u92", "com.anysphere.sand")
 # In a terminal the notice needs one of these agents to be running.
 TERMINALS = ("com.apple.Terminal", "com.mitchellh.ghostty", "com.googlecode.iterm2", "dev.warp.Warp-Stable")
-PROGRAMS = ("codex", "agy", "claude", "cursor-agent", "grok")
-SNOOZE_S = 4 * 3600
+PROGRAMS = ("codex", "agy", "claude", "cursor-agent", "grok", "hermes")
+SNOOZE_S = notice_state.SNOOZE_S
 LIFE_S = 2 * 3600  # Then the process ends, and the next event of an agent opens the notice again.
 
 _WINDOW = r"""
@@ -97,8 +98,15 @@ function run() {
         const id = ObjC.unwrap(front.bundleIdentifier) || ''
         if (d.terminals.includes(id)) {
             if (Date.now() - running.at > 5000) {
-                const list = system.doShellScript('/bin/ps -axo tty=,comm=')
-                running.names = list.split(/[\r\n]+/).filter(l => !l.startsWith('?')).map(l => l.trim().split('/').pop().split(/\s+/).pop())
+                const list = system.doShellScript('/bin/ps -axo pid=,tty=,comm=')
+                running.names = []
+                for (const line of list.split(/[\r\n]+/)) {
+                    const parts = line.trim().split(/\s+/)
+                    if (parts.length < 3 || parts[1].startsWith('?')) continue
+                    running.names.push(parts.slice(2).join(' ').split('/').pop())
+                    // The Hermes launcher can run as Python. Match its specific process only.
+                    if (d.hermesPid && Number(parts[0]) === d.hermesPid) running.names.push('hermes')
+                }
                 running.at = Date.now()
             }
             if (!d.programs.some(p => running.names.includes(p))) return null
@@ -151,7 +159,10 @@ def enabled() -> bool:
 
 
 def _card(proposal: dict, pt: bool, blocks: list, later: str, decide: str) -> dict:
-    return {"slug": proposal["slug"], "title": ("Melhoria de skill: " if pt else "Skill improvement: ") + str(proposal.get("skill", "")),
+    pid = os.environ.get("SKILLFORGE_HERMES_PID", "")
+    hermes = int(pid) if pid.isascii() and pid.isdigit() and len(pid) <= 10 else 0
+    return {"slug": proposal["slug"], "hermesPid": hermes,
+            "title": ("Melhoria de skill: " if pt else "Skill improvement: ") + str(proposal.get("skill", "")),
             "blocks": [block for block in blocks if block[1]], "later": later, "decide": decide,
             "agents": list(AGENTS), "terminals": list(TERMINALS), "programs": list(PROGRAMS), "life": LIFE_S}
 
@@ -210,6 +221,7 @@ def review(proposal: dict) -> bool:
     """Open the review window. The agent that caused the notice leaves no trace in the voter's environment."""
     signals = {key for keys in second_opinion.SIGNALS.values() for key in keys}
     env = {key: value for key, value in os.environ.items() if key not in signals}
+    env.pop("SKILLFORGE_HERMES_PID", None)
     env["PATH"] = os.pathsep.join([env.get("PATH", os.defpath), *second_opinion.extra_path()])
     done = subprocess.run([sys.executable, "-B", str(_engine()), "--review", proposal["slug"],
                            "--language", proposal_review.language(proposal, "")],
@@ -218,32 +230,30 @@ def review(proposal: dict) -> bool:
 
 
 def _snoozed_file() -> Path:
-    return paths.state_dir() / "notice.json"
+    return notice_state.snoozed_file()
 
 
 def _lock_file() -> Path:
     return paths.state_dir() / ".notice.lock"
 
 
-def _snoozed() -> dict:
-    try:
-        saved = json.loads(_snoozed_file().read_text(encoding="utf-8"))
-        return {key: value for key, value in saved.items() if isinstance(value, (int, float))}
-    except (OSError, ValueError, AttributeError):
-        return {}
-
-
 def _cycle(queue, decide=review, clock=time.time) -> None:
-    """One proposal at a time. The queue is read again at each step: one may have come or gone meanwhile."""
+    """One proposal at a time. Another agent may have decided or postponed it."""
+    def waiting():
+        items = queue()
+        try:
+            return notice_state.available(items, clock=clock)
+        except OSError:
+            return []  # Unable to check whether the user postponed this card.
+
     def versions():
-        return {second_opinion.version(proposal) for proposal in queue()}
+        return {second_opinion.version(proposal) for proposal in waiting()}
 
     while True:
-        waiting, snoozed = queue(), _snoozed()
-        for proposal in waiting:
+        for proposal in waiting():
             version = second_opinion.version(proposal)
             record = second_opinion.read(proposal)
-            if snoozed.get(version, 0) <= clock() and not (record and record["state"] == "running"):
+            if not (record and record["state"] == "running"):
                 break
         else:
             return
@@ -253,10 +263,12 @@ def _cycle(queue, decide=review, clock=time.time) -> None:
         # A nonzero exit after a vote is about applying it, and --pending reports that.
         if answer == "decide" and not decide(proposal) and version in versions():
             ask(_not_opened(proposal), lambda: version in versions())
-        if answer != "superseded":
-            current = versions()
-            kept = {key: until for key, until in _snoozed().items() if key in current}
-            kit_io.atomic_write_text(_snoozed_file(), json.dumps({**kept, version: clock() + SNOOZE_S}))
+            return  # Leave the proposal available without reopening it in this loop.
+        if answer != "superseded" and version in versions():
+            try:
+                notice_state.snooze(proposal, clock=clock)
+            except OSError:
+                return  # Do not ask again in a loop if the deadline could not be stored.
 
 
 def show(queue) -> bool:

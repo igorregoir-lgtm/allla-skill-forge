@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.16.2 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.17.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.16.2?
+### What’s new in Skill-Forge 2.17.0?
+
+**Pick up where you left off.** With the [integrations enabled](docs/review-coverage.md), Grok Build, Claude Code, Antigravity and the Hermes terminal check for proposals when you start a conversation. Choose **Later** and that version stays quiet for four hours across agents sharing the queue. Other proposals can still reach you.
+
+**Try the kit without getting approval requests for practice runs.** Skill-Forge keeps assessing skills and saving improvements during a [rehearsal](#try-the-kit-without-interrupting-your-work). You can review them whenever you like. Only your everyday queue sends automatic reminders.
+
+### In Skill-Forge 2.16.2
 
 **Try the kit without interrupting your work.** Proposals in temporary folders stay available for manual review. They no longer trigger the floating card on macOS or request a second opinion on macOS, Windows or Linux. For a [rehearsal outside a temporary folder](#try-the-kit-without-interrupting-your-work), use a separate queue and set `SKILLFORGE_REHEARSAL=1`.
 
@@ -316,7 +322,8 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | Second opinion from another company’s model | Optional. Codex | Optional. Codex | Optional. Can only lower a recommendation | Optional. Claude for Codex and Grok Build. For Hermes it can only lower a recommendation |
-| Notice on macOS | Yes | Yes | Yes | Codex and Grok |
+| Opening reminders | Yes | Yes, with a count | — | Grok Build and Hermes with integrations |
+| Notice on macOS | Yes | Yes | Yes | Codex, Grok Build and Hermes in a supported terminal |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
 ## How a proposal reaches you
@@ -348,7 +355,7 @@ python3 engine/preferences.py second-opinion off
 
 ### See the proposal where you work on a Mac
 
-**On macOS, the same small card appears over Codex, Antigravity, Claude Code, Cursor or Grok when a proposal awaits you.** It shows what would change, why, the recommendation and, with a second opinion, the strongest objection. It never takes the keyboard. **Read and decide** opens the review window, the only place where the vote is recorded. **Later** hides that proposal for four hours. In a terminal, the card needs one of those agents to be running. Hermes has no window of its own to follow, so there the card appears when you open one of the others.
+**A small card on macOS lets you keep working.** It can appear over Codex, Antigravity, Claude Code, Cursor or a supported terminal running an agent, including Grok Build and Hermes. It shows what would change, why, the recommendation and the strongest objection when available. **Read and decide** opens the review window. **Later** postpones that version for four hours.
 
 The notice sends nothing out and is on by default on macOS. No other system opens it. To turn it off or back on, run one of these.
 
@@ -359,7 +366,11 @@ python3 engine/preferences.py notice on
 
 ### Try the kit without interrupting your work
 
-**Test proposals stay in the test queue.** On macOS, Windows and Linux, Skill-Forge skips the second opinion when the data folder or the proposal queue is in the system’s temporary directory. On a Mac, it also keeps the floating card closed. You can still inspect the proposals with `--pending` and open a review yourself with `--review`.
+**Your agent keeps learning during a rehearsal.** On macOS, Windows and Linux, a queue in a system temporary folder stays out of opening reminders, the Claude Code count and automatic second opinions. The floating Mac card stays closed. You can still use `--pending` to see the full list and `--review` to open a review.
+
+**See what needs your decision.** With [the integrations enabled](docs/review-coverage.md), Grok Build, Claude Code and Antigravity receive the count and up to three proposal IDs at opening. Grok Build shows an opening notification. Claude Code receives a message to display and passes the reminder to the agent. In a local Hermes terminal session, the first prompt triggers one check. Hermes uses the IDs supplied by Skill-Forge and is instructed to ignore names it remembers from other conversations.
+
+**Later** silences reminders for that version across agents sharing the queue for four hours. Other proposals can still reach you. To check the difference, run `python3 engine/session_learning.py --pending --json` (on Windows, use `py -3`). `pending` counts everything awaiting a vote. `notice_count` counts what can appear now. A real proposal to add a functional test follows the same rules as any other improvement.
 
 For a [practice project](docs/automatic-review.md) outside the temporary directory, use a separate data folder and set `SKILLFORGE_REHEARSAL=1` in that session. Keep your everyday queue in a persistent folder so you continue to get your usual notices and second opinions.
 
@@ -504,7 +515,9 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
 | `SKILLFORGE_NOTICE` | unset (on for macOS) | `off` keeps the macOS notice closed. It wins over the saved choice |
-| `SKILLFORGE_REHEARSAL` | unset | `1` pauses the macOS notice and second opinions for this session. Use a separate test queue. |
+| `GROK_HOOK_EVENT` | set by Grok Build | Identifies the current event, including session startup. No user configuration needed. |
+| `SKILLFORGE_HERMES_PID` | internal | The Hermes plugin passes its process ID to the Mac card for this session. No configuration needed. |
+| `SKILLFORGE_REHEARSAL` | unset | `1` pauses automatic reminders, counts, the Mac card and second opinions in this session. Use a separate queue. |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |
