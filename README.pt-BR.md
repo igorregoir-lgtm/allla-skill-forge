@@ -362,7 +362,7 @@ python3 engine/preferences.py notice on
 
 **O agente continua aprendendo durante o ensaio.** No macOS, no Windows e no Linux, as propostas de uma fila temporária ficam fora dos lembretes de abertura, da contagem do Claude Code e da segunda opinião automática. No Mac, o cartão flutuante também fica fechado. Use `--pending` para consultar a lista completa e `--review` para abrir a revisão.
 
-**Veja o que precisa da sua decisão.** Com as [integrações ativas](docs/review-coverage.md), o Grok Build, o Claude Code e o Antigravity recebem na abertura a quantidade e até três identificadores de propostas. O Claude Code também recebe um aviso para exibir quando houver algo a decidir. No terminal local do Hermes, o primeiro pedido da conversa dispara uma única consulta. O Hermes recebe a orientação de usar só os identificadores informados pelo Skill-Forge e ignorar nomes de outras conversas.
+**Veja o que precisa da sua decisão.** Com as [integrações ativas](docs/review-coverage.md), o Grok Build, o Claude Code e o Antigravity recebem na abertura a quantidade e até três identificadores de propostas. O Grok Build exibe uma notificação na abertura. O Claude Code recebe um aviso para exibir e passa o lembrete ao agente. No terminal local do Hermes, o primeiro pedido da conversa dispara uma única consulta. O Hermes recebe a orientação de usar só os identificadores informados pelo Skill-Forge e ignorar nomes de outras conversas.
 
 Ao escolher **Adiar**, você silencia aquela versão por quatro horas em todos os agentes que compartilham a fila. As demais propostas continuam chegando. Para conferir, rode `python3 engine/session_learning.py --pending --json` (no Windows, use `py -3`). O campo `pending` conta tudo o que aguarda decisão. O campo `notice_count` conta o que pode aparecer agora. Uma proposta real de criação de teste funcional segue as mesmas regras de qualquer outra melhoria.
 
@@ -509,6 +509,8 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
 | `SKILLFORGE_NOTICE` | não definida (ligado no macOS) | `off` mantém fechado o aviso do macOS. Prevalece sobre a escolha gravada |
+| `GROK_HOOK_EVENT` | definida pelo Grok Build | Identifica o evento atual, como a abertura da conversa. Você não precisa configurá-la. |
+| `SKILLFORGE_HERMES_PID` | uso interno | A integração do Hermes identifica seu processo para o cartão do Mac nesta sessão. Você não precisa configurar nada. |
 | `SKILLFORGE_REHEARSAL` | não definida | `1` pausa os lembretes, a contagem automática, o cartão do Mac e as segundas opiniões nesta sessão. Use uma fila separada. |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |

@@ -64,6 +64,15 @@ class AgentReminders(KitEnvCase):
                     self.assertNotIn("systemMessage", json.loads(text))
                 self.assertIn("--reviewed", text)
 
+    def test_grok_reads_only_a_top_level_system_message_even_with_both_event_spellings(self):
+        fields = dict(sessionId="s", session_id="s", hookEventName="SessionStart", hook_event_name="SessionStart")
+        self.assertNotIn("systemMessage", json.loads(self.call("--cc-start", **fields)))
+        with self.persistent():
+            message = json.loads(self.call("--cc-start", **fields))["systemMessage"]
+            self.assertIn("invoice-import", message)
+            self.assertNotIn("Free title", message)
+            self.assertNotIn("Free body", message)
+
     def test_manual_count_and_rehearsal_count_are_separate(self):
         manual = json.loads(self.call("--pending", "--json"))
         self.assertEqual(manual["pending"], 1)
@@ -146,10 +155,22 @@ class AgentReminders(KitEnvCase):
         self.assertNotIn("awaiting a human decision", notice)
         row = json.loads(self.call("--use", "--skill", "orders", "--json"))
         self.assertTrue(row["test_suggestion"])
+        self.assertEqual(json.loads(notice)["test_suggestion"], row["test_suggestion"])
         self.assertIs(row["automatic_notices"], False)
         self.assertEqual(json.loads(self.call("--pending", "--json"))["pending"], 2)
         with self.persistent():
             self.assertIn("Show its ID", self.call("--hermes-tool", **dict(event, turn_id="other")))
+
+    def test_manual_result_retains_the_id_without_asking_for_a_vote_or_another_case(self):
+        entry = {"test_suggestion": "prepared-case", "automatic_notices": False}
+        automatic = engine._test_notice(entry)
+        manual = engine._test_notice(entry, manual=True)
+        self.assertNotIn("prepared-case", automatic)
+        self.assertIn("prepared-case", manual)
+        for result in (automatic, manual):
+            self.assertIn("automatic_notices=false", result)
+            self.assertNotIn("Show its ID", result)
+            self.assertNotIn("Prepare the case", result)
 
     def test_following_a_temporary_proposals_link_does_not_make_a_real_queue(self):
         root = paths.state_dir()

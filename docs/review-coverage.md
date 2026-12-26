@@ -60,7 +60,7 @@ The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read
 
 ## Opening reminders
 
-With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. The message is separate from the review instruction. It does not require a persistent status bar extension.
+With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. Grok Build reads the top-level `systemMessage` as a user notification. Its model may not see that notification. Claude Code also receives the reminder in the session context. The message is separate from the review instruction. It does not require a persistent status bar extension.
 
 The Hermes plugin runs `--agent-reminder --agent hermes` on the first turn of a local CLI session. This check receives no user prompt. It has a two-second timeout. Missing or invalid results never imply a pending decision. An unavailable check leaves the rest of the workflow running. The plugin records only the process ID and delivery status in its opening log entry. Reopen the client after updating the plugin.
 

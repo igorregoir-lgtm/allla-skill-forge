@@ -2161,11 +2161,13 @@ def _suggest_test_locked(entry: dict, store: str, language: str) -> dict:
         return entry
 
 
-def _test_notice(entry: dict) -> str:
+def _test_notice(entry: dict, *, manual: bool = False) -> str:
     if "test_suggestion" not in entry:
         return ""
     if entry.get("automatic_notices") is False:
-        return (" automatic_notices=false. Prepare the case silently. " + entry.get("next_action", "")).rstrip()
+        reference = f" Functional test record {entry['test_suggestion']}." if manual else ""
+        return (reference + " automatic_notices=false. Keep the record for manual review. "
+                + entry.get("next_action", "")).rstrip()
     return (f" Skill-Forge suggested a functional test ({entry['test_suggestion']}). "
             "This test proposal is awaiting a human decision even if the skill needs no edits. "
             "Show its ID and recommendation separately in your answer. Do not approve it. "
@@ -2278,7 +2280,7 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         if args.reviews:
             entry = _review_report(args)
             if not args.as_json:
-                print(task_reviews.render(entry, args.language) + _test_notice(entry))
+                print(task_reviews.render(entry, args.language) + _test_notice(entry, manual=True))
                 return 0
         elif args.use:
             if args.task:
@@ -2296,10 +2298,10 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         if args.as_json:
             print(json.dumps(entry, ensure_ascii=False, indent=2))
         elif args.use:
-            print(_review_notice(entry["task"], entry["skill"]) + _test_notice(entry))
+            print(_review_notice(entry["task"], entry["skill"]) + _test_notice(entry, manual=True))
         else:
             print(f"Review recorded for {entry['skill']} ({entry['status']}) in task {entry['task']}."
-                  + _test_notice(entry))
+                  + _test_notice(entry, manual=True))
             if entry.get("reviewer")=="local":
                 print(entry["reason"], entry.get("proposal", ""))
                 if entry.get("automatic_notices") is False:
@@ -2472,6 +2474,9 @@ def _external_tool(harness: str) -> int:
         notice["additional_context"] = _review_notice(task, skill) + _test_notice(entry)
         if harness == "hermes":
             notice["automatic_notices"] = entry.get("automatic_notices", paths.follow_up_allowed())
+            if "test_suggestion" in entry:
+                # Workflow metadata stays available even when there is no case left to prepare.
+                notice["test_suggestion"] = entry["test_suggestion"]
     print(json.dumps(notice))
     return 0
 
@@ -2705,8 +2710,10 @@ def cmd_cc_start() -> int:
     context = "[skill-forge] " + TASK_REVIEW
     if reminder:
         context += "\n" + reminder
-    if payload.get("hook_event_name") == "SessionStart" and review_hooks.native_harness(payload) == "claude-code":
-        # Claude can show the count directly. Omit the field entirely for quiet queues.
+    if (payload.get("hook_event_name") == "SessionStart" or payload.get("hookEventName") == "SessionStart"
+            or os.environ.get("GROK_HOOK_EVENT") == "session_start"):
+        # Grok reads only the top-level systemMessage on SessionStart. Claude also accepts
+        # additionalContext. Keep the review instructions out of the user-facing message.
         result = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
         if reminder:
             result["systemMessage"] = reminder
