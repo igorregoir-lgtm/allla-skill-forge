@@ -44,13 +44,14 @@ def _temporary_roots():
 
 
 def follow_up_allowed() -> bool:
-    """Only persistent queues may interrupt the desktop or ask for a second opinion."""
+    """Only persistent queues may send automatic notices or ask for a second opinion."""
     if os.environ.get("SKILLFORGE_REHEARSAL", "").strip().lower() in ("1", "on", "yes", "true"):
         return False
     try:
         # STATE can point elsewhere even when DATA contains the user's saved preferences.
         # A plugin or custom installation need not have an installer record.
-        folders = (data_dir(), state_dir().resolve())
+        state = state_dir().resolve()
+        folders = (data_dir(), state, (state / "proposals").resolve())
         return not any(folder.is_relative_to(root) for root in _temporary_roots() for folder in folders)
     except (OSError, RuntimeError, ValueError):
         return False

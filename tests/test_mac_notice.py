@@ -82,7 +82,15 @@ class Text(Case):
         for app in ("com.openai.codex", "com.google.antigravity", "com.google.antigravity-ide",
                     "com.anthropic.claudefordesktop", "com.todesktop.230313mzl4w4u92"):
             self.assertIn(app, notice.AGENTS)
-        self.assertEqual(set(notice.PROGRAMS), {"codex", "agy", "grok", "claude", "cursor-agent"})
+        self.assertEqual(set(notice.PROGRAMS), {"codex", "agy", "grok", "claude", "cursor-agent", "hermes"})
+
+    def test_a_python_hermes_launcher_needs_a_specific_pid(self):
+        self.assertNotIn("python", notice.PROGRAMS)
+        for raw, expected in (("", 0), ("234", 234), ("12x", 0), ("-7", 0), ("2" * 5000, 0)):
+            with mock.patch.dict(os.environ, SKILLFORGE_HERMES_PID=raw):
+                self.assertEqual(notice.content(proposal())["hermesPid"], expected)
+        self.assertIn("Number(parts[0]) === d.hermesPid", notice._WINDOW)
+        self.assertIn("parts[1].startsWith('?')", notice._WINDOW)
 
     def test_the_card_and_the_review_use_the_same_word_for_postponing(self):
         import review_window
@@ -195,6 +203,28 @@ class Cycle(Case):
         with mock.patch.object(second_opinion, "read", read):
             self.assertEqual(self.run_cycle(["later"]), ["b"])
 
+    def test_postponing_elsewhere_closes_an_open_notice(self):
+        self.queue = self.queue[:1]
+
+        def ask(_payload, valid):
+            self.assertTrue(valid())
+            target = notice._snoozed_file()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps({second_opinion.version(self.queue[0]): 2000}), encoding="utf-8")
+            self.assertFalse(valid())
+            return "superseded"
+
+        with mock.patch.object(notice, "ask", ask):
+            notice._cycle(lambda: list(self.queue), self.decide, lambda: 1000)
+        self.assertEqual(self.decided, [])
+
+    def test_a_storage_failure_does_not_loop_or_ignore_a_possible_postponement(self):
+        with mock.patch.object(notice.notice_state, "available", side_effect=PermissionError):
+            self.assertEqual(self.run_cycle([]), [])
+        with mock.patch.object(notice.notice_state, "snooze", side_effect=PermissionError):
+            self.assertEqual(self.run_cycle(["later"]), ["a"])
+        self.assertEqual(self.decided, [])
+
     def test_a_damaged_state_file_does_not_stop_the_notice(self):
         target = notice._snoozed_file()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -239,12 +269,12 @@ class Show(Case):
 
 class Vote(Case):
     def test_the_notice_only_opens_the_review_and_leaves_the_agents_identity_behind(self):
-        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x", "CLAUDECODE": "1"}), \
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x", "CLAUDECODE": "1", "SKILLFORGE_HERMES_PID": "10"}), \
                 mock.patch.object(notice.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(notice.review(proposal()))
         argv, env = run.call_args.args[0], run.call_args.kwargs["env"]
         self.assertEqual(argv[2:], [str(KIT_ROOT / "engine" / "session_learning.py"), "--review", "a", "--language", "en"])
-        self.assertFalse({"CODEX_THREAD_ID", "CLAUDECODE"} & set(env))
+        self.assertFalse({"CODEX_THREAD_ID", "CLAUDECODE", "SKILLFORGE_HERMES_PID"} & set(env))
         self.assertEqual(env["SKILLFORGE_DATA"], self.env["SKILLFORGE_DATA"])
         self.assertIn("/usr/local/bin", env["PATH"])
 

@@ -2,6 +2,7 @@
 # ruff: noqa: N999 -- Hermes loads plugins by their manifest's directory name.
 import importlib.util
 import json
+import logging
 import os
 import re
 import shlex
@@ -27,14 +28,16 @@ _paths = _kit_module("paths")
 _events = _kit_module("tool_events")
 _lock = Lock()
 _turns = {}
+_openings = {}
 _SKILL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
-def _send(flag, event):
+def _send(flag, event, *args, timeout=5, cwd=None):
     try:
         response = subprocess.run(
-            [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), flag],
-            input=json.dumps(event), capture_output=True, encoding="utf-8", timeout=5, check=False,
+            [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), flag, *args],
+            input=json.dumps(event) if event is not None else "", capture_output=True, encoding="utf-8",
+            timeout=timeout, cwd=cwd, check=False,
         )
         if response.returncode == 0:
             record = json.loads(response.stdout or "{}")
@@ -175,6 +178,9 @@ def _transform(tool_name, args, result, *, status="", session_id="", turn_id="",
         record = _send("--hermes-tool", dict(fields, session_id=session_id, turn_id=turn_id))
         notice = record.get("additional_context") if record else None
         if isinstance(notice, str) and notice:
+            if record.get("automatic_notices") is False:
+                notice += (" automatic_notices=false. Continue the assessment and preparation. "
+                           "Do not announce the proposal or ask for a decision.")
             if root and "skill" in fields:
                 content = data.get("output") if tool_name == "terminal" else data.get("content")
                 notice = _location(root, content) + " " + notice
@@ -254,15 +260,43 @@ def _guard(tool_name, args, *, task_id="", session_id="", turn_id="", **kwargs):
     return None
 
 
-def _reminder(**kwargs):
-    return {"context": (
+def _opening(session_id, turn_id, event):
+    """Check once on a local CLI session's first turn, without forwarding the conversation."""
+    if (event.get("platform") != "cli" or event.get("is_first_turn") is not True
+            or event.get("parent_session_id")
+            or not all(isinstance(v, str) and v.strip() for v in (session_id, turn_id))):
+        return ""
+    # Reserve the session before contacting the engine. Other hooks never wait for its reply.
+    with _lock:
+        if session_id in _openings:
+            return ""
+        _openings[session_id] = None
+        if len(_openings) > 128:
+            del _openings[next(iter(_openings))]
+    try:
+        cwd = _cwd()
+    except (OSError, RuntimeError, ValueError):
+        return ""
+    record = _send("--agent-reminder", None, "--agent", "hermes", timeout=2, cwd=cwd) or {}
+    enabled, count, text = record.get("automatic_notices"), record.get("count"), record.get("reminder")
+    valid = type(enabled) is bool and type(count) is int and count >= 0 and isinstance(text, str)
+    reminder = text.strip() if valid and enabled and count else ""
+    # Keep the outcome observable without recording the session, proposal, skill or user message.
+    outcome = "delivered" if reminder else "silent" if valid else "unavailable"
+    logging.getLogger(__name__).info("Skill-Forge opening pid=%d result=%s", os.getpid(), outcome)
+    return reminder
+
+
+def _reminder(session_id="", turn_id="", **kwargs):
+    context = (
         "Skill-Forge project workflow. If you use a skill, check it against the project and actual results. "
         "Run each script separately when possible so its output and exit status can be checked. "
         "Assess EACH skill after checking the actual result. Revisit an earlier conclusion after "
         "a new execution. If you corrected or supplemented the result, look for a reusable change. "
         "Before answering, use the terminal to record the assessment for EACH skill. "
         "Read the response: an existing proposal ID from the engine supersedes an earlier assessment. "
-        "Show that ID, the everyday change, benefit and recommendation. Do not duplicate a proposal. "
+        "When automatic_notices is false, continue reviewing and preparing improvements silently. "
+        "Otherwise show that ID, the everyday change, benefit and recommendation. Do not duplicate a proposal. "
         "The skill_forge field in the tool result gives the task ID and exact command. "
         "Use that complete command, including its root lookup, for every step. Each terminal can start "
         "without SF_ROOT. If the path resolves to /engine/session_learning.py, retry using the full "
@@ -280,7 +314,7 @@ def _reminder(**kwargs):
         "only for a bundled Python module. Use the existing filename relative to the skill, starting "
         "at scripts/ with no directory prefix. On a path error correct the argument and retry now "
         "without renaming files. After acceptance the engine runs it in local Docker. "
-        "Verify the receipt without asking again. Show any pending test separately in your final "
+        "Verify the receipt without asking again. When notices are enabled, show any pending test in your final "
         "reply with the full proposal ID, what it checks, why it helps and the recommendation. "
         "A no_change review leaves the test proposal pending until the person decides. "
         "If the instructions are sufficient, use --reviewed with a concrete reason. "
@@ -297,7 +331,13 @@ def _reminder(**kwargs):
         "For older kits run --show and --verify-chain separately. "
         "For an accepted suggestion without an attached edit, follow "
         "skill-creator in the same task. If recording fails, say so."
-    )}
+    )
+    reminder = _opening(session_id, turn_id, kwargs)
+    return {"context": context + "\n\n" + (reminder or (
+        "No opening reminder was supplied in this call. If asked about the opening, use only the IDs "
+        "Skill-Forge supplied at session start. If none were supplied, say you received no reminder. "
+        "Never infer pending proposals from memory, the skill catalog or examples. The queue may still have items."
+    ))}
 
 
 def register(ctx):

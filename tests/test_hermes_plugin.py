@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from unittest import mock
 
@@ -38,6 +40,99 @@ class HermesPlugin(KitEnvCase):
             self.assertNotIn("--decide", text)
             self.assertNotIn("private phrase", text)
             run.assert_not_called()
+
+    def opening(self, **kwargs):
+        event = dict(self.ids, platform="cli", is_first_turn=True, parent_session_id="",
+                     user_message="private request", conversation_history=["private history"])
+        return self.reminder(**dict(event, **kwargs))["context"]
+
+    @staticmethod
+    def response(**overrides):
+        fields = {"automatic_notices": True, "count": 1, "reminder": "A1B2C3D4 · sample", "title": "private title"}
+        return subprocess.CompletedProcess([], 0, json.dumps(dict(fields, **overrides)))
+
+    def test_only_the_engine_can_supply_an_opening_reminder(self):
+        self.install_sample()
+        with mock.patch("subprocess.run", return_value=self.response()) as run, \
+                self.assertLogs(self.plugin.__name__, level="INFO") as logs:
+            first = self.opening()
+            self.assertIn("A1B2C3D4 · sample", first)
+            self.assertNotIn("private", first)
+            self.assertIn("--reviewed", first)
+            cmd, opts = run.call_args.args[0], run.call_args.kwargs
+            self.assertEqual(cmd, [sys.executable, "-I", "-X", "utf8", str(KIT_ROOT / "engine/session_learning.py"),
+                                   "--agent-reminder", "--agent", "hermes"])
+            self.assertLessEqual(opts["timeout"], 3)
+            self.assertEqual(opts["cwd"], self.home.resolve())
+            self.assertEqual(opts["input"], "")
+            for secret in ("private request", "private history", "session1:task:abc123"):
+                self.assertNotIn(secret, repr(run.call_args))
+            self.assertNotIn("A1B2C3D4", self.opening())
+            self.assertNotIn("A1B2C3D4", self.opening(is_first_turn=False, turn_id="next"))
+            self.assertIn("A1B2C3D4", self.opening(session_id="another session"))
+            self.assertEqual(run.call_count, 2)
+            self.hooks["on_session_finalize"](session_id="another session")
+            self.assertEqual(run.call_count, 2)
+        for word in ("sample", "private", "session1", "A1B2C3D4"):
+            self.assertNotIn(word, str(logs.output))
+
+    def test_skip_subagents_nonlocal_clients_resumes_and_incomplete_events(self):
+        self.install_sample()
+        with mock.patch("subprocess.run", return_value=self.response()) as run:
+            for kwargs in ({"platform": "telegram"}, {"platform": ""}, {"parent_session_id": "parent"},
+                           {"turn_id": ""}, {"session_id": []}, {"is_first_turn": "false"}, {"is_first_turn": False}):
+                self.assertIn("--propose", self.opening(**kwargs))
+            run.assert_not_called()
+            self.assertIn("A1B2C3D4", self.opening())
+
+    def test_simultaneous_first_calls_share_one_lookup(self):
+        self.install_sample()
+        started, release = Event(), Event()
+
+        def lookup(*args, **kwargs):
+            started.set()
+            release.wait(5)
+            return self.response()
+
+        with mock.patch("subprocess.run", side_effect=lookup) as run, ThreadPoolExecutor(2) as pool:
+            first = pool.submit(self.opening)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertNotIn("A1B2C3D4", pool.submit(self.opening).result(timeout=2))
+            finally:
+                release.set()
+            self.assertIn("A1B2C3D4", first.result(timeout=2))
+            run.assert_called_once()
+
+    def test_empty_suppressed_or_unavailable_reminder_cannot_be_filled_from_memory(self):
+        self.install_sample()
+        for i, outcome in enumerate((
+            self.response(count=0, reminder=""), self.response(automatic_notices=False),
+            self.response(automatic_notices="false"), self.response(count=0), self.response(count=True),
+            self.response(reminder=["A1B2C3D4"]), self.response(reminder=" "),
+            subprocess.CompletedProcess([], 0, "bad json"), subprocess.CompletedProcess([], 0, "{}"),
+            subprocess.TimeoutExpired("engine", 2), OSError("unavailable"),
+        )):
+            with self.subTest(case=i), mock.patch("subprocess.run", side_effect=[outcome]) as run:
+                for _ in range(2):
+                    context = self.opening(session_id=str(i))
+                    self.assertNotIn("A1B2C3D4", context)
+                    self.assertIn("memory", context)
+                    self.assertIn("catalog", context)
+                    self.assertIn("--propose", context)
+                    self.assertIn("--prepare-test", context)
+                run.assert_called_once()
+
+    def test_silent_use_preserves_review_and_test_preparation(self):
+        self.install_sample()
+        record = {"automatic_notices": False, "additional_context": "Review this result and prepare a test."}
+        with mock.patch.object(self.plugin, "_send", return_value=record):
+            result = self.call({"success": True, "name": "count", "skill_dir": str(self.skill)})
+            context = json.loads(result)["skill_forge"]
+            self.assertIn(record["additional_context"], context)
+            self.assertIn("automatic_notices", context)
+            self.assertIn("automatic_notices", self.reminder()["context"])
+            self.assertIn("--reviewed", self.reminder()["context"])
 
     def call(self, result, tool="skill_view", args=None, status="ok"):
         return self.transform(tool_name=tool, args=args or {}, result=json.dumps(result), status=status,

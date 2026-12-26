@@ -33,6 +33,7 @@ import functional_tests  # noqa: E402
 import kit_io  # noqa: E402
 import ledger  # noqa: E402
 import mac_notice  # noqa: E402
+import notice_state  # noqa: E402
 import outcome_review  # noqa: E402
 import paths  # noqa: E402
 import preferences  # noqa: E402
@@ -89,7 +90,9 @@ TASK_REVIEW = (
     "Include its reproducible acceptance case via --acceptance-from (decision, steps, routing) or "
     "--acceptance-python with a failing example and an unchanged control. Check effect_verified separately. "
     "Use --propose with --benefit, --recommendation approve or reject and --reason for human approval. "
-    "If sources or a second agent are unavailable, use the current task and still present the suggestion. "
+    "If sources or a second agent are unavailable, use the current task and still save the suggestion. "
+    "When automatic_notices is false, continue assessing skills and preparing changes silently. "
+    "Do not announce proposals from this queue unless asked. "
     "Omit private details. Never approve or edit skills during review. Use --suggestion-only for ideas "
     "without an edit. After acceptance read --receipt SLUG --json. Only functional_verified=true proves a functional test passed on installation. Never repeat a completed edit."
 )
@@ -926,6 +929,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
             _attach_review(args, obj)
     print("proposal saved: %s (%s)" % (obj["slug"], target))
     print(proposal_review.card(obj))
+    if not paths.follow_up_allowed():
+        print("automatic_notices=false. Keep this record for manual review. Do not request a vote.")
     _follow_pending()
     return 0
 
@@ -1314,11 +1319,14 @@ def _launch_worker():
     _detach("--resume")
 
 
-def _detach(flag):
+def _detach(flag, *, hermes_pid=None):
     # A transient project checkout can close as soon as the reviewer votes.
     # Pin the caller's resolved paths before changing the child's working directory.
     env = dict(os.environ, SKILLFORGE_ROOT=str(paths.kit_root()), SKILLFORGE_DATA=str(paths.data_dir()),
                SKILLFORGE_STATE=str(paths.state_dir()), SKILLFORGE_STORE=str(paths.store_dir()))
+    env.pop("SKILLFORGE_HERMES_PID", None)
+    if hermes_pid:
+        env["SKILLFORGE_HERMES_PID"] = str(hermes_pid)
     # The default log follows DATA. Preserve an override's last component so
     # auto_apply can still reject a symlink instead of writing through it.
     if env.get("SKILLFORGE_LOG"):
@@ -1473,7 +1481,7 @@ def _drain_once(only, wakeups):
     return result
 
 
-def _follow_pending() -> bool:
+def _follow_pending(*, hermes=False) -> bool:
     """Start the second opinion and the macOS notice in a process of their own. The caller never waits or fails."""
     try:
         if not paths.follow_up_allowed():
@@ -1482,7 +1490,10 @@ def _follow_pending() -> bool:
             return False
         if not any(p["status"] == "pending" for p in _load_proposals()):
             return False
-        _detach("--follow-up")
+        if hermes:
+            _detach("--follow-up", hermes_pid=os.getppid())
+        else:
+            _detach("--follow-up")
         return True
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return False
@@ -1498,6 +1509,47 @@ def _pending_intact() -> List[Dict[str, Any]]:
         if problems or unreadable or _queue_problems(items, unreadable, states):
             return []
     return [p for p in items if p["status"] == "pending"]
+
+
+def _notice_candidates(pending=None):
+    """Filter only what is volunteered. Never alter the review queue or its workers."""
+    if not paths.follow_up_allowed():
+        return False, []
+    try:
+        return True, notice_state.available(_pending_intact() if pending is None else pending)
+    except (OSError, ValueError, RuntimeError, ledger.LedgerError):
+        return False, []
+
+
+def _notice_id(prop: dict) -> str:
+    # A nameless proposal can derive its slug from the title. Never inject free text.
+    name = prop.get("skill")
+    if isinstance(name, str) and SAFE_SKILL_NAME_RE.fullmatch(name):
+        pattern = r"\d{4}-\d{2}-\d{2}-(?:new|improve|retire)-" + re.escape(_slugify(name)) + r"(?:-\d+)?"
+        if re.fullmatch(pattern, prop["slug"], re.ASCII):
+            return prop["slug"]
+    return second_opinion.version(prop)[:8].upper()
+
+
+def _opening_notice() -> dict:
+    allowed, items = _notice_candidates()
+    count = len(items)
+    reminder = ""
+    if count:
+        ids = ", ".join(_notice_id(p) for p in items[:3])
+        extra = f" and {count - 3} more" if count > 3 else ""
+        noun = "proposal" if count == 1 else "proposals"
+        reminder = (f"[skill-forge] {count} pending skill {noun} for review. {ids}{extra}. "
+                    "Use --pending to see the full list. Only the person decides.")
+    return {"automatic_notices": allowed, "count": count, "reminder": reminder}
+
+
+def cmd_agent_reminder() -> int:
+    notice = _opening_notice()
+    if notice["count"]:
+        _follow_pending(hermes=True)
+    print(json.dumps(notice))
+    return 0
 
 
 def cmd_follow_up() -> int:
@@ -1591,6 +1643,11 @@ def cmd_review(args):
         if reply == "quit":
             break
         if reply is None:
+            try:
+                notice_state.snooze(prop)
+            except (OSError, ValueError, RuntimeError):
+                print("Não foi possível adiar o lembrete." if language == "pt-BR" else
+                      "Could not postpone the reminder.", file=sys.stderr)
             continue
         decision, name, reason = reply
         if name != known and not _decision_problems(name, reason):
@@ -1926,7 +1983,10 @@ def cmd_pending(args: argparse.Namespace) -> int:
                 return _refuse_on_ledger(problems, "--pending")
     pending = [p for p in all_p if p.get("status") == "pending"]
     accepted_unapplied = [p for p in all_p if p.get("status") == "accepted" and not p.get("applied")]
+    allowed, visible = _notice_candidates(pending)
     summary = {
+        "automatic_notices": allowed,
+        "notice_count": len(visible),
         "total": len(all_p),
         "pending": len(pending),
         "accepted_unapplied": len(accepted_unapplied),
@@ -2026,7 +2086,8 @@ def _case_action(slug: str) -> str:
 
 
 def _with_test(entry: dict, prop: dict) -> dict:
-    result = dict(entry, test_suggestion=prop["slug"])
+    _, visible = _notice_candidates([prop])
+    result = dict(entry, test_suggestion=prop["slug"], automatic_notices=bool(visible))
     if prop.get("advice", {}).get("test_base") and "change" not in prop:
         result.update(needs_test_case=True, next_action=_case_action(prop["slug"]))
     return result
@@ -2103,6 +2164,8 @@ def _suggest_test_locked(entry: dict, store: str, language: str) -> dict:
 def _test_notice(entry: dict) -> str:
     if "test_suggestion" not in entry:
         return ""
+    if entry.get("automatic_notices") is False:
+        return (" automatic_notices=false. Prepare the case silently. " + entry.get("next_action", "")).rstrip()
     return (f" Skill-Forge suggested a functional test ({entry['test_suggestion']}). "
             "This test proposal is awaiting a human decision even if the skill needs no edits. "
             "Show its ID and recommendation separately in your answer. Do not approve it. "
@@ -2228,6 +2291,8 @@ def cmd_reviews(args: argparse.Namespace) -> int:
             entry = _note_use(task, args.skill, session, harness, "declared", language=args.language)
         else:
             entry = _record_review(args)
+        if "proposal" in entry and not paths.follow_up_allowed():
+            entry = dict(entry, automatic_notices=False)
         if args.as_json:
             print(json.dumps(entry, ensure_ascii=False, indent=2))
         elif args.use:
@@ -2236,7 +2301,9 @@ def cmd_reviews(args: argparse.Namespace) -> int:
             print(f"Review recorded for {entry['skill']} ({entry['status']}) in task {entry['task']}."
                   + _test_notice(entry))
             if entry.get("reviewer")=="local":
-                print(entry["reason"],entry.get("proposal",""))
+                print(entry["reason"], entry.get("proposal", ""))
+                if entry.get("automatic_notices") is False:
+                    print("automatic_notices=false. Keep this record for manual review.")
         if not args.reviews:
             _follow_pending()
         return 0
@@ -2390,7 +2457,8 @@ def _external_tool(harness: str) -> int:
         notice = (
             _record_tools(harness, session, task, review_hooks.tool_events(harness, payload)) if task else ""
         )
-        print(json.dumps({"additional_context": notice} if notice else {}))
+        print(json.dumps({"additional_context": notice, "automatic_notices": paths.follow_up_allowed()}
+                         if notice else {}))
         return 0
     event = review_hooks.external(harness, payload)
     notice = {}
@@ -2402,6 +2470,8 @@ def _external_tool(harness: str) -> int:
         entry = _note_use(task, skill, session, harness, via, observed=observed, qualified_name=name,
                           execution={} if harness == "hermes" else None)
         notice["additional_context"] = _review_notice(task, skill) + _test_notice(entry)
+        if harness == "hermes":
+            notice["automatic_notices"] = entry.get("automatic_notices", paths.follow_up_allowed())
     print(json.dumps(notice))
     return 0
 
@@ -2579,12 +2649,9 @@ def cmd_agy_invocation() -> int:
         if notices:
             notices[0] += _task_notice(task)
     if inv_num == 0:
-        pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
-        if pending_n:
-            notices.append(
-                "[skill-forge] %d pending skill proposal(s). Run `session_learning.py --pending` to review."
-                % pending_n
-            )
+        reminder = _opening_notice()["reminder"]
+        if reminder:
+            notices.append(reminder)
     steps = [{"systemMessage": {"systemMessage": msg}} for msg in notices]
     print(json.dumps({"injectSteps": steps, "terminationBehavior": ""}, ensure_ascii=False))
     if inv_num == 0:
@@ -2633,10 +2700,19 @@ def cmd_agy_stop() -> int:
 
 def cmd_cc_start() -> int:
     # Skills can also be read as files, without a PostToolUse(Skill) event.
-    print("[skill-forge] " + TASK_REVIEW)
-    pending_n = len([p for p in _load_proposals() if p.get("status") == "pending"])
-    if pending_n:
-        print(f"[skill-forge] {pending_n} pending skill proposal(s). Run `session_learning.py --pending`.")
+    payload = _read_stdin_json()
+    reminder = _opening_notice()["reminder"]
+    context = "[skill-forge] " + TASK_REVIEW
+    if reminder:
+        context += "\n" + reminder
+    if payload.get("hook_event_name") == "SessionStart" and review_hooks.native_harness(payload) == "claude-code":
+        # Claude can show the count directly. Omit the field entirely for quiet queues.
+        result = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+        if reminder:
+            result["systemMessage"] = reminder
+        print(json.dumps(result))
+    else:
+        print(context)
     _follow_pending()
     return 0
 
@@ -2754,6 +2830,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--applied", metavar="SLUG")
     sub.add_argument("--retry", metavar="SLUG", help="Retry the original, already accepted change")
     sub.add_argument("--pending", action="store_true")
+    sub.add_argument("--agent-reminder", action="store_true", help="Get a session opening reminder as JSON")
+    p.add_argument("--agent", choices=("hermes",), help="Local client for --agent-reminder")
     sub.add_argument("--observe", action="store_true")
     sub.add_argument("--use", action="store_true", help="Record use of a skill and return its task ID")
     sub.add_argument("--reviewed", action="store_true", help="Record an assessment for a used skill")
@@ -2812,6 +2890,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--terminal", action="store_true", help="Review in an interactive terminal instead of a window")
     args = p.parse_args(argv)
 
+    if args.agent_reminder != bool(args.agent):
+        p.error("use --agent-reminder and --agent hermes together")
+    if args.agent_reminder:
+        return cmd_agent_reminder()
     if args.background and (not args.decide or args.decision != "accepted"):
         p.error("--background belongs to --decide with --decision accepted")
     for flag, value in (("--acceptance-from", args.acceptance_from), ("--acceptance-python", args.acceptance_python),
