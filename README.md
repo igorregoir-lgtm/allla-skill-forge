@@ -359,6 +359,8 @@ python3 engine/session_learning.py --review "<slug>"
 python3 engine/session_learning.py --receipt "<slug>"
 ```
 
+**Already approved but still waiting?** Run `python3 engine/session_learning.py --review` to see pending votes followed by outstanding installations, even when there is nothing to vote on. After fixing a failure, select **Retry application** to reuse the original approval for that change. Pressing Enter defers it. Queued or running work stays with the worker.
+
 **3. Check the receipt.** Use `--receipt "<slug>" --json` for the details. Once the history check passes, the receipt answers three separate questions.
 
 | Question | What to look for |
