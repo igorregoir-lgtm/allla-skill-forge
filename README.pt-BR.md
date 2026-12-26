@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.1 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.2 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,11 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.16.1?
+### O que mudou no Skill-Forge 2.16.2?
+
+**Faça testes sem interromper seu trabalho.** As propostas em pastas temporárias continuam disponíveis para revisão manual. Elas deixam de abrir o cartão flutuante no Mac e de pedir uma segunda opinião no macOS, no Windows e no Linux. Para [fazer um ensaio fora da pasta temporária](#experimente-o-kit-sem-interromper-seu-trabalho), use uma fila separada e defina `SKILLFORGE_REHEARSAL=1`.
+
+### No Skill-Forge 2.16.1
 
 **Veja o que você aprovou e ainda não entrou em vigor.** Abra `--review` mesmo quando não houver propostas para votar. Se uma instalação falhou, você verá o motivo. Depois de corrigir a causa, escolha **Retomar aplicação** para usar a aprovação original da mesma mudança. O agente que já começou uma instalação continua responsável por ela.
 

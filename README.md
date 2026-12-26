@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.16.1 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.16.2 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,11 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.16.1?
+### What’s new in Skill-Forge 2.16.2?
+
+**Try the kit without interrupting your work.** Proposals in temporary folders stay available for manual review. They no longer trigger the floating card on macOS or request a second opinion on macOS, Windows or Linux. For a [rehearsal outside a temporary folder](#try-the-kit-without-interrupting-your-work), use a separate queue and set `SKILLFORGE_REHEARSAL=1`.
+
+### In Skill-Forge 2.16.1
 
 **Find an approval that hasn’t taken effect.** Open `--review` even when there’s nothing left to vote on. If an installation failed, you’ll see why. Once you fix the cause, choose **Retry application** to use your original approval for the same change. The review leaves work already in progress with the agent handling it.
 
