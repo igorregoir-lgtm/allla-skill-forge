@@ -46,7 +46,7 @@ import task_reviews  # noqa: E402
 import test_preparation  # noqa: E402
 import usage  # noqa: E402
 import work_sources  # noqa: E402
-from review_window import ask as _ask_review  # noqa: E402
+from review_window import ask as _ask_review, ask_application as _ask_application  # noqa: E402
 from exitcodes import EXIT_ERROR, EXIT_REFUSED  # noqa: E402
 
 # Telemetry growth (RF-31): a prompt reads only the end of a file, and a file rotates past this size.
@@ -1505,6 +1505,39 @@ def cmd_follow_up() -> int:
     return 0
 
 
+def _retry_action(prop):
+    """A stopped installation can reuse its approval. Jobs in flight belong to the worker."""
+    app = _job(prop)
+    if (prop["status"] != "accepted" or prop.get("applied") or not app.get("error")
+            or app.get("state") in ("queued", "running") or app.get("retry")
+            or ("destination" in app and not _at_destination(app))):
+        return ""
+    if "change" not in prop:
+        if not (test_preparation.requested(prop) and test_preparation.enabled() and app.get("destination")):
+            return ""
+    # A copied command must show the current failure before the person chooses to retry it.
+    return "--review " + prop["slug"]
+
+
+def _application_actions(prop, *, panel=False):
+    """Keep existing non-interactive receipt instructions alongside a protected review."""
+    action = _retry_action(prop)
+    if panel and not action:
+        return {}
+    app, slug = prop.get("application", {}), prop["slug"]
+    result = {}
+    if (prop["status"] == "accepted" and not prop.get("applied")
+            and (app.get("unverified_link") or app.get("retry_exhausted"))):
+        result["next_action"] = "--retry " + slug
+    elif (prop.get("advice", {}).get("test_base") and "change" not in prop
+            and prop["status"] != "rejected" and app.get("state") not in ("queued", "running")):
+        result["needs_test_case"] = True
+        result["next_action"] = _case_action(slug)
+    if action:
+        result["review_action" if "next_action" in result else "next_action"] = action
+    return result
+
+
 def cmd_review(args):
     with _queue_lock():
         items, unreadable = _scan_proposals()
@@ -1513,10 +1546,11 @@ def cmd_review(args):
         if problems or unreadable:
             return _refuse_on_ledger(problems + unreadable, "--review")
         pending = {p["slug"]: p for p in items if p["status"] == "pending"}
-    # Replay preserves creation order even when numeric suffixes sort before ".json".
-    ids = args.review or [slug for slug in (states or pending) if slug in pending]
-    if len(set(ids)) != len(ids) or not all(slug in pending for slug in ids):
-        print("Choose each full pending ID once. See --pending.", file=sys.stderr)
+        approved = {p["slug"]: p for p in items if p["status"] == "accepted" and not p.get("applied")}
+    # Review only this snapshot. Never offer a retry for a decision made in this same window.
+    ids = args.review or [slug for group in (pending, approved) for slug in (states or group) if slug in group]
+    if len(set(ids)) != len(ids) or not all(slug in pending or slug in approved for slug in ids):
+        print("Choose each full pending ID once, including any pending installations. See --pending.", file=sys.stderr)
         return EXIT_REFUSED
     if not ids:
         print("Nenhuma proposta pendente." if args.language == "pt-BR" else "No pending proposals.")
@@ -1526,9 +1560,23 @@ def cmd_review(args):
     name = "" if _decision_problems(known, "x" * MIN_REASON_CHARS) else known
     batch, result = uuid.uuid4().hex, 0
     for number, slug in enumerate(ids, 1):
-        prop = pending[slug]
+        prop = pending.get(slug) or approved[slug]
         language = proposal_review.language(prop, args.language)
         try:
+            if slug in approved:
+                action = _retry_action(prop)
+                reply = _ask_application(prop, number, len(ids), language, args.terminal, action)
+                if reply == "quit":
+                    break
+                if action and reply == "retry":
+                    try:
+                        result = cmd_retry(slug, language=language, shown=prop) or result
+                    except (KeyboardInterrupt, EOFError):
+                        message = ("Retomada interrompida. Confira " if language == "pt-BR" else
+                                   "Retry interrupted. Check ")
+                        print(message + "--receipt " + slug, file=sys.stderr)
+                        return EXIT_ERROR
+                continue
             reply = _ask_review(prop, number, len(ids), name, language, args.terminal, _decision_problems)
         except (KeyboardInterrupt, EOFError):
             break
@@ -1551,8 +1599,12 @@ def cmd_review(args):
     return result
 
 
-def cmd_retry(slug: str, as_json=False, language="") -> int:
+def cmd_retry(slug: str, as_json=False, language="", *, shown=None) -> int:
     with _application_lock():
+        if shown is not None:
+            problems, _, _ = verify_chain()
+            if problems:
+                return _refuse_on_ledger(problems, "--review")
         with _queue_lock():
             states, applied, problems = _ledger_view(start=False)
             if problems:
@@ -1563,6 +1615,9 @@ def cmd_retry(slug: str, as_json=False, language="") -> int:
             refusal = _ledger_refusal(prop, states)
             if refusal:
                 return _refuse_on_ledger([refusal], "--retry")
+            if shown is not None and (shown != prop or not _retry_action(prop)):
+                print("Application changed. Check --pending before retrying " + slug, file=sys.stderr)
+                return EXIT_REFUSED
             if prop.get("application", {}).get("state") in ("queued", "running"):
                 print("Already queued. Use --resume to continue interrupted work.", file=sys.stderr)
                 return EXIT_REFUSED
@@ -1767,12 +1822,7 @@ def cmd_receipt(slug, as_json=False, language=""):
     result.update(skill=prop.get("skill"), status=prop["status"], applied=applied,
                   functional_verified=verified, application=app, summary=summary,
                   effect_verified=applied and proposal_acceptance.verified(app))
-    if prop["status"] == "accepted" and not applied and (app.get("unverified_link") or app.get("retry_exhausted")):
-        result["next_action"] = "--retry " + slug
-    elif (prop.get("advice", {}).get("test_base") and "change" not in prop
-            and prop["status"] != "rejected" and app.get("state") not in ("queued", "running")):
-        result["needs_test_case"] = True
-        result["next_action"] = _case_action(slug)
+    result.update(_application_actions(prop))
     if as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -1899,6 +1949,11 @@ def cmd_pending(args: argparse.Namespace) -> int:
         ],
         "unreadable": unreadable,
     }
+    for item, prop in zip(summary["items"][len(pending):], accepted_unapplied):
+        pt = proposal_review.language(prop, args.language) == "pt-BR"
+        item["application_summary"] = proposal_review.application_summary(prop, pt)
+        if not unreadable:
+            item.update(_application_actions(prop, panel=True))
     if unreadable:
         print(
             "[skill-forge] %d proposal file(s) could not be read: %s" % (len(unreadable), ", ".join(unreadable)),
@@ -1915,6 +1970,10 @@ def cmd_pending(args: argparse.Namespace) -> int:
     for item, proposal in zip(summary["items"], pending + accepted_unapplied):
         print("  [%s] %s (%s): %s" % (item["status"], item["slug"], item["skill"] or "new", item["title"]))
         print(proposal_review.card(proposal, args.language))
+        if "next_action" in item:
+            pt = proposal_review.language(proposal, args.language) == "pt-BR"
+            print(("Após corrigir a causa, retome com o mesmo aceite via " if pt else
+                   "After fixing the cause, reuse the approval with ") + item.get("review_action", item["next_action"]))
     return status
 
 
@@ -2683,7 +2742,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--list-tests", action="store_true", help="List locally trusted tests for --skill")
     p.add_argument("--test-name", help="Test name for --register-test (default: default)")
     p.add_argument("--test-timeout", type=int, help="Time limit in seconds for --register-test (default: 30)")
-    sub.add_argument("--review", nargs="*", metavar="SLUG", help="Decide in sequence, apply prepared edits in the background")
+    sub.add_argument("--review", nargs="*", metavar="SLUG", help="Review pending votes and approved installations, retry failed applications individually")
     sub.add_argument("--resume", action="store_true", help="Drain queued and interrupted background applications")
     sub.add_argument("--follow-up", action="store_true",
                      help="Ask for the second opinions that are due, if turned on, then show the macOS notice")

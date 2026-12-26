@@ -359,6 +359,8 @@ python3 engine/session_learning.py --review "<slug>"
 python3 engine/session_learning.py --receipt "<slug>"
 ```
 
+**Você aprovou e a mudança ainda não chegou à skill?** Execute `python3 engine/session_learning.py --review` para ver as propostas em votação e, em seguida, as instalações pendentes. Mesmo sem votos em aberto, você pode conferir as falhas. Depois de corrigir a causa, escolha **Retomar aplicação** para usar o aceite original daquela mudança. Enter adia a ação. O motor cuida do que está na fila ou em execução.
+
 **3. Confira o comprovante.** Use `--receipt "<slug>" --json` para consultar os detalhes. Depois de verificar a integridade do histórico, o kit responde a três perguntas.
 
 | Pergunta | O que conferir |

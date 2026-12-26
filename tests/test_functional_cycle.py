@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from io import StringIO
 from unittest import mock
 
 from kit_env import KIT_ROOT, KitEnvCase
@@ -233,6 +234,12 @@ class Cycle(KitEnvCase):
                                              "--reason", VOTE[2]]), 0)
         outcome = json.loads(self.cli("--receipt", slug, "--json"))
         self.assertTrue(outcome["needs_test_case"])
+        item, = json.loads(self.cli("--pending", "--json"))["items"]
+        for view in (outcome, item):
+            self.assertIn("--prepare-test " + slug, view["next_action"])
+            self.assertEqual(view["review_action"], "--review " + slug)
+        self.assertEqual(item["next_action"], outcome["next_action"])
+        self.assertIn("--review " + slug, self.cli("--pending"))
         self.assertEqual(outcome["status"], "accepted")
         self.assertFalse(outcome["functional_verified"])
         self.assertIn("Codex", outcome["application"]["error"])
@@ -252,6 +259,29 @@ class Cycle(KitEnvCase):
             self.assertEqual(engine.main(["--retry", slug]), 0)
         author.assert_called_once()
         self.assertEqual(len(self.registered()), 1)
+        self.cli("--verify-chain")
+
+    def test_interrupting_a_retry_is_not_a_deferred_question(self):
+        slug, _, file = self.unprepared()
+        with mock.patch("test_author.generate", side_effect=ValueError("Codex is unavailable")):
+            self.assertNotEqual(engine.main(["--decide", slug, "--decision", VOTE[0], "--by", VOTE[1],
+                                             "--reason", VOTE[2]]), 0)
+        before = self.cli("--receipt", slug, "--json")
+        with mock.patch.object(engine, "_ask_application", side_effect=KeyboardInterrupt):
+            self.assertEqual(engine.main(["--review", slug]), 0)
+        self.assertEqual(self.cli("--receipt", slug, "--json"), before)
+        with mock.patch.object(engine, "_ask_application", return_value="retry"), \
+                mock.patch("test_author.generate", side_effect=KeyboardInterrupt), \
+                mock.patch("sys.stderr", new_callable=StringIO) as err:
+            self.assertEqual(engine.main(["--review", slug]), engine.EXIT_ERROR)
+        self.assertIn("--receipt " + slug, err.getvalue())
+        running = json.loads(self.cli("--receipt", slug, "--json"))
+        self.assertEqual((running["status"], running["application"]["state"]), ("accepted", "running"))
+        self.assertNotIn("review_action", running)
+        with mock.patch("test_author.generate", return_value=(file.read_bytes(), "scripts/seats.py")), \
+                mock.patch.object(engine.functional_cases, "execute", side_effect=[0, 1, 1, 0]):
+            self.assertEqual(engine.main(["--resume"]), 0)
+        self.assertTrue(json.loads(self.cli("--receipt", slug, "--json"))["functional_verified"])
         self.cli("--verify-chain")
 
     def test_changed_module_before_approval_does_not_reach_author(self):
@@ -290,6 +320,9 @@ class Cycle(KitEnvCase):
                                              "--reason", VOTE[2]]), 0)
             receipt = json.loads(self.cli("--receipt", slug, "--json"))
             self.assertNotIn("needs_test_case", receipt)
+            item, = json.loads(self.cli("--pending", "--json"))["items"]
+            self.assertEqual(item["next_action"], "--review " + slug)
+            self.assertEqual(receipt["next_action"], item["next_action"])
             self.assertEqual(receipt["application"]["test_author"], "codex")
             with mock.patch.dict(os.environ, SKILLFORGE_LOG=str(self.home / "wrong-log.md")):
                 self.assertNotEqual(engine.main(["--retry", slug]), 0)

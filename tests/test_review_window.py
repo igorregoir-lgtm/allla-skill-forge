@@ -82,6 +82,22 @@ class Native(Case):
             shown = self.shown(run)
             self.assertEqual((shown["later"], shown["reject"], shown["approve"]), expected)
 
+    def test_recovery_shows_the_failure_without_vote_or_identity_fields(self):
+        prop = dict(self.proposal(), status="accepted", application={"error": "Synthetic failure"})
+        for lang, label in (("en", "Retry application"), ("pt-BR", "Retomar aplicação")):
+            for action in ("later", "retry"):
+                with self.dialog({"action": action, "name": "", "reason": ""}) as run:
+                    answer = window.ask_application(prop, 1, 1, lang, False, "--retry a")
+                screen = self.shown(run)
+                self.assertEqual(answer, None if action == "later" else "retry")
+                self.assertEqual(screen["retry"], label)
+                self.assertFalse(any(screen.get(k) for k in ("approve", "reject", "name_label", "reason_label")))
+                self.assertIn("Synthetic failure", screen["details"])
+                self.assertIn("--receipt a", screen["details"])
+        with self.dialog({"action": "retry", "name": "", "reason": ""}) as run:
+            self.assertIsNone(window.ask_application(prop, 1, 1, "en", False, ""))
+        self.assertFalse(self.shown(run)["retry"])
+
     def test_a_known_person_is_named_and_not_asked_again(self):
         with self.dialog({"action": "rejected", "name": "", "reason": REASON}) as run:
             self.assertEqual(self.ask(PERSON), ("rejected", PERSON, REASON))
@@ -121,6 +137,15 @@ class RealDialog(Case):
             done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", window._DIALOG], input=json.dumps(screen),
                                   capture_output=True, text=True, timeout=60, check=False)
             self.assertEqual((done.returncode, done.stdout.strip()), (0, "ready"), done.stderr)
+
+    def test_retry_dialog_builds_without_any_text_fields(self):
+        prop = dict(self.proposal(), status="accepted", application={"error": "Synthetic failure"})
+        with mock.patch.object(window, "_present") as show:
+            window.ask_application(prop, 1, 1, "pt-BR", False, "--retry a")
+        screen = dict(show.call_args.args[0], probe=True)
+        done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", window._DIALOG], input=json.dumps(screen),
+                              capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ready"), done.stderr)
 
 
 class Reason(Case):

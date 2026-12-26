@@ -134,6 +134,7 @@ class Receipt(KitEnvCase):
         retry = self.schedule()
         item, = json.loads(self.cli("--pending", "--json"))["items"]
         self.assertEqual(item["retry"], retry)
+        self.assertNotIn("next_action", item)
         self.assertNotIn("application_error", item)
         self.cli("--retry", self.slug, code=2)
         self.cli("--decide", self.slug, "--decision", "rejected", *YES[2:])

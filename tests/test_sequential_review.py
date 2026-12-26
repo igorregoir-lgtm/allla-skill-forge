@@ -70,6 +70,86 @@ class Sequence(KitEnvCase):
         self.assertTrue(self.read(b)["application"]["checks"])
         self.assertEqual(engine.verify_chain()[0], [])
 
+    def failed_edit(self, instruction=FIRST):
+        test = self.home / "availability.py"
+        test.write_text("from pathlib import Path\nimport sys\nsys.exit(int(not Path(%r).exists()))\n" %
+                        str(self.home / "available"), encoding="utf-8")
+        self.assertEqual(engine.main(["--register-test", str(test), "--skill", "orders"]), 0)
+        slug = self.propose(instruction)
+        self.assertEqual(self.decide(slug, "accepted").returncode, 2)
+        self.assertIn("error", self.read(slug)["application"])
+        return slug
+
+    def test_review_retries_a_failed_installation_without_another_vote(self):
+        slug = self.failed_edit()
+        before = self.read(slug)
+        listing = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)
+        self.assertEqual((listing["pending"], listing["accepted_unapplied"]), (0, 1))
+        self.assertEqual(listing["items"][0]["next_action"], "--review " + slug)
+        self.assertIn("--review " + slug, self.run_py("session_learning.py", "--pending").stdout)
+        self.assertEqual(before, self.read(slug))
+        (self.home / "available").touch()
+        with mock.patch.object(engine, "_ask_review", side_effect=AssertionError("second vote")), \
+                mock.patch.object(sys.stdin, "isatty", return_value=True), \
+                mock.patch("builtins.input", side_effect=["retomar"]) as asked, mock.patch("builtins.print") as shown:
+            self.assertEqual(engine.main(["--review", "--language", "pt-BR", "--terminal"]), 0)
+        self.assertEqual(asked.call_count, 1)
+        self.assertIn("Retomar", str(asked.call_args))
+        self.assertIn(slug, str(shown.call_args_list))
+        after = self.read(slug)
+        self.assertTrue(after["applied"])
+        self.assertEqual(after["decided_at"], before["decided_at"])
+        self.assertEqual(sum(h["event"] == "accepted" for h in after["history"]), 1)
+        self.assertEqual(self.skill.read_text(encoding="utf-8").count(FIRST), 1)
+        self.assertEqual(engine.verify_chain()[0], [])
+
+    def test_review_shows_votes_and_failed_jobs_separately_and_only_retries_the_selection(self):
+        first, second = self.failed_edit(), self.failed_edit(SECOND)
+        pending = self.propose("A separate vote.")
+        initial = {s: self.read(s) for s in (first, second, pending)}
+        with mock.patch.object(engine, "_ask_review", return_value=None) as vote, \
+                mock.patch.object(engine, "_ask_application", return_value=None) as retry:
+            self.assertEqual(engine.main(["--review"]), 0)
+        self.assertEqual(vote.call_args.args[0]["slug"], pending)
+        self.assertEqual([c.args[0]["slug"] for c in retry.call_args_list], [first, second])
+        self.assertEqual({s: self.read(s) for s in initial}, initial)
+        (self.home / "available").touch()
+        with mock.patch.object(engine, "_ask_application", return_value="retry") as retry:
+            self.assertEqual(engine.main(["--review", second, second]), 2)
+            self.assertEqual(engine.main(["--review", second, "missing"]), 2)
+            retry.assert_not_called()
+            self.assertEqual(engine.main(["--review", second]), 0)
+        self.assertTrue(self.read(second)["applied"])
+        self.assertEqual(self.read(first), initial[first])
+        self.assertEqual(self.read(pending), initial[pending])
+
+    def test_stale_retry_stops_after_another_session_records_a_new_failure(self):
+        slug = self.failed_edit()
+        def another_session(*_):
+            self.assertEqual(engine.main(["--retry", slug]), 2)
+            (self.home / "available").touch()
+            return "retry"
+        with mock.patch.object(engine, "_ask_application", side_effect=another_session):
+            self.assertEqual(engine.main(["--review", slug]), 2)
+        self.assertFalse(self.read(slug)["applied"])
+        self.assertEqual(self.skill.read_bytes(), BODY.encode())
+        self.assertEqual(engine.verify_chain()[0], [])
+
+    def test_queued_or_manual_work_cannot_be_retried_by_review(self):
+        queued = self.propose()
+        manual = self.propose(SECOND, "--suggestion-only")
+        self.review([("accepted", PERSON, REASON)] * 2, queued, manual)
+        listing = json.loads(self.run_py("session_learning.py", "--pending", "--json").stdout)
+        self.assertTrue(all("next_action" not in item for item in listing["items"]))
+        with mock.patch.object(engine, "cmd_retry", side_effect=AssertionError("duplicate application")), \
+                mock.patch.object(engine, "_ask_review", side_effect=AssertionError("second vote")), \
+                mock.patch("builtins.input", side_effect=AssertionError("no action")), mock.patch("builtins.print") as out:
+            self.assertEqual(engine.main(["--review", "--terminal"]), 0)
+        self.assertIn(queued, str(out.call_args_list))
+        self.assertIn(manual, str(out.call_args_list))
+        self.assertEqual(self.read(queued)["application"]["state"], "queued")
+        self.assertEqual(self.skill.read_bytes(), BODY.encode())
+
     def test_failure_does_not_stop_next_or_auto_retry(self):
         a, b = self.propose(FIRST, "--must-contain", "absent"), self.propose(SECOND)
         self.review([("accepted", PERSON, REASON)] * 2, a, b)

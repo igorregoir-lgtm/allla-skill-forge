@@ -1,6 +1,6 @@
 """Interactive human decisions. Only the caller can record a vote or start an application.
 
-Every screen shows the same text and the same three choices, whichever agent made the proposal. The name is
+Votes have the same three choices on every screen. Approved jobs have a separate status and retry view. The name is
 asked once on each computer, because the ledger records who decided. The reason is optional, and the record
 says when nobody wrote one.
 
@@ -52,17 +52,19 @@ function run() {
     })
     alert.accessoryView = box
     const later = alert.addButtonWithTitle(d.later)
-    alert.addButtonWithTitle(d.reject)
-    alert.addButtonWithTitle(d.approve)
+    if (d.reject) alert.addButtonWithTitle(d.reject)
+    if (d.approve) alert.addButtonWithTitle(d.approve)
+    if (d.retry) alert.addButtonWithTitle(d.retry)
     later.keyEquivalent = '\u001b'
     alert.window.defaultButtonCell = later.cell
     alert.layout
-    alert.window.initialFirstResponder = fields[0]
+    if (fields.length) alert.window.initialFirstResponder = fields[0]
     if (d.probe) return 'ready'
     app.activateIgnoringOtherApps(true)
-    const action = {1000: 'later', 1001: 'rejected', 1002: 'accepted'}[Number(alert.runModal)] || ''
+    const choices = d.application ? ['later', 'retry'] : ['later', 'rejected', 'accepted']
+    const action = choices[Number(alert.runModal) - 1000] || ''
     const typed = fields.map(f => ObjC.unwrap(f.stringValue))
-    return JSON.stringify({action: action, name: d.name_label ? typed[0] : '', reason: typed[typed.length - 1]})
+    return JSON.stringify({action: action, name: d.name_label ? typed[0] : '', reason: typed[typed.length - 1] || ''})
 }
 """
 
@@ -124,6 +126,10 @@ def _native(screen, name, pt, validate):
             action, typed, reason = reply["action"], reply["name"], reply["reason"]
         except (OSError, ValueError, KeyError, TypeError):
             raise _NoWindow from None
+        if screen.get("application"):
+            if done.returncode or action not in ("later", "retry"):
+                raise _NoWindow
+            return "retry" if action == "retry" and screen["retry"] else None
         if done.returncode or action not in ("later", "rejected", "accepted"):
             raise _NoWindow
         if action == "later":
@@ -173,8 +179,8 @@ def _tk(screen, name, pt, validate):
 
         def choose(action):
             nonlocal result
-            if action is None:
-                result = None
+            if action is None or action == "retry":
+                result = action
             else:
                 typed = name or fields["name_label"].get()
                 vote = _vote(action, typed, fields["reason_label"].get(), pt, validate)
@@ -184,11 +190,13 @@ def _tk(screen, name, pt, validate):
                 result = vote
             root.quit()
 
-        for key, choice in (("later", None), ("reject", "rejected"), ("approve", "accepted")):
-            ttk.Button(buttons, text=screen[key], command=lambda val=choice: choose(val)).pack(side="left", padx=4)
+        for key, choice in (("later", None), ("reject", "rejected"), ("approve", "accepted"), ("retry", "retry")):
+            if screen.get(key):
+                ttk.Button(buttons, text=screen[key], command=lambda val=choice: choose(val)).pack(side="left", padx=4)
         root.protocol("WM_DELETE_WINDOW", root.quit)
         root.bind("<Escape>", lambda _event: choose(None))
-        next(iter(fields.values())).focus_set()
+        if fields:
+            next(iter(fields.values())).focus_set()
         root.mainloop()
         return result
     finally:
@@ -196,6 +204,14 @@ def _tk(screen, name, pt, validate):
 
 
 def _terminal(screen, name, pt, validate):
+    if screen.get("application"):
+        print("\n" + screen["title"] + "\n" + screen["details"] + "\n\n" + screen["opinion"], flush=True)
+        if not screen["retry"] or sys.stdin is None or not sys.stdin.isatty():
+            return None
+        word = "retomar" if pt else "retry"
+        reply = input(f"[{word}] {screen['retry']}   [Enter] {screen['later']}   "
+                      + ("[q] Sair  " if pt else "[q] Quit  ")).strip().lower()
+        return "retry" if reply == word else "quit" if reply == "q" else None
     if sys.stdin is None or not sys.stdin.isatty():
         raise RuntimeError("Abra um terminal interativo." if pt else "Open an interactive terminal.")
     # The question stays next to the opinion even after printing a long replacement file.
@@ -214,9 +230,43 @@ def _terminal(screen, name, pt, validate):
         print(_problem(pt))
 
 
-def ask(prop, position, total, name, language, terminal, validate):
+def ask_application(prop, position, total, language, terminal, action):
+    """Display an existing approval. There is no way to cast a vote here."""
     pt = language == "pt-BR"
-    screen = _screen(prop, position, total, name, language)
+    slug = _safe(prop["slug"])
+    app = prop.get("application", {})
+    summary = proposal_review.application_summary(prop, pt)
+    lines = [slug, _safe(prop.get("title", "")), "", _safe(summary)]
+    if app.get("error") and not app.get("retry"):
+        lines.append(_safe(app["error"]))
+    if action:
+        hint = ("Após corrigir a causa, retome com a aprovação original." if pt else
+                "Retry with the original approval after fixing the cause.")
+        if test_preparation.requested(prop):
+            lines.append("O Codex pode receber a skill e seus scripts para preparar o teste." if pt else
+                         "Codex may receive the skill and referenced scripts to prepare the test.")
+        lines += ["", action]
+    elif app.get("state") or prop.get("inline_job"):
+        hint = ("Operação em andamento ou na fila. Aguarde o resultado." if pt else
+                "Queued or already in progress. Wait for the result.")
+    else:
+        hint = ("Consulte o comprovante antes de continuar." if pt else "Check the receipt before continuing.")
+    screen = {
+        "title": f"Skill-Forge   {position} {'de' if pt else 'of'} {total}   ·   {_safe(prop.get('skill', ''))}",
+        "opinion": ("Aprovada. " if pt else "Approved. ") + hint,
+        "details": "\n".join(lines + ["--receipt " + slug]),
+        "later": ("Adiar" if pt else "Later") if action else ("Continuar" if pt else "Continue"),
+        "retry": ("Retomar aplicação" if pt else "Retry application") if action else "",
+        "name_label": "", "reason_label": "", "reason": "", "problem": "", "application": True,
+    }
+    return _present(screen, "", pt, None, terminal)
+
+
+def ask(prop, position, total, name, language, terminal, validate):
+    return _present(_screen(prop, position, total, name, language), name, language == "pt-BR", validate, terminal)
+
+
+def _present(screen, name, pt, validate, terminal):
     if not terminal:
         try:
             return (_native if sys.platform == "darwin" else _tk)(screen, name, pt, validate)
