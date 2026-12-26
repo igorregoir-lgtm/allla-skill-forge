@@ -280,11 +280,10 @@ class LockfileGuard(unittest.TestCase):
                 "%s ignores the lockfile CI installs from" % ignore.relative_to(KIT_ROOT),
             )
 
-    # Floors set by security advisories that the SDK's own ranges do not reach yet; the
-    # `overrides` block in steward-bot/package.json is what holds them. A lockfile rebuilt
-    # without it would bring the old copy back with no error, so the check reads what npm
-    # resolved, not what package.json asks for.
+    # Check every copy npm resolved. OpenTelemetry and minimatch need overrides.
+    # The SDK already accepts a patched Hono, so a lockfile update is enough.
     SECURITY_FLOORS = {
+        "hono": ((4, 13, 26), "GHSA-fchq-xxfc-3c5m"),
         "@opentelemetry/core": ((2, 8, 0), "GHSA-8988-4f7v-96qf"),
         "minimatch": ((11, 0, 8), "GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4"),
     }
@@ -297,7 +296,7 @@ class LockfileGuard(unittest.TestCase):
                 for path, entry in lock["packages"].items()
                 if path == "node_modules/" + name or path.endswith("/node_modules/" + name)
             }
-            self.assertTrue(copies, "%s left the lockfile: drop its floor here and in overrides" % name)
+            self.assertTrue(copies, "%s left the lockfile: review its floor and any overrides" % name)
             low = {
                 path: version
                 for path, version in copies.items()

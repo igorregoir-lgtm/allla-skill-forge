@@ -705,7 +705,7 @@ MUTANTS: List[Mutant] = [
            "            os.fsync(fh.fileno())\n        os.replace(tmp_name, target)",
            "        os.replace(tmp_name, target)\n        with open(target, \"rb\") as late:\n            os.fsync(late.fileno())",
            ["test_single_source.AtomicWrite"]),
-    # Security floors held by `overrides` in the bot's package.json.
+    # Security floors for the dependencies installed by the bot.
     Mutant("N1", "the lockfile brings back the OpenTelemetry copy below the advisory floor",
            "steward-bot/package-lock.json",
            '"node_modules/@opentelemetry/core": {\n      "version": "2.12.1"',
@@ -715,6 +715,11 @@ MUTANTS: List[Mutant] = [
            "steward-bot/package-lock.json",
            '"node_modules/minimatch": {\n      "version": "11.0.13"',
            '"node_modules/minimatch": {\n      "version": "11.0.7"',
+           ["test_parity.LockfileGuard"]),
+    Mutant("N3", "the lockfile brings back Hono below the advisory floor",
+           "steward-bot/package-lock.json",
+           '"node_modules/hono": {\n      "version": "4.13.28"',
+           '"node_modules/hono": {\n      "version": "4.13.24"',
            ["test_parity.LockfileGuard"]),
     # A proposal step that stopped half-way is finished or discarded by the next command, and the
     # anchor is brought up to a line an append left without one (audit of 2026-12-16).
