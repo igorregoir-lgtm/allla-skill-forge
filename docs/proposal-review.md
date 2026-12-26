@@ -167,6 +167,8 @@ The review above depends on the working agent finding a second one. Skill-Forge 
 
 **When it runs.** Saving a proposal, recording a use or a review, starting a session and finishing an answer each start a separate process. It challenges the pending proposals that still need it, one at a time. To run it in the foreground, use `python3 engine/session_learning.py --follow-up`. The proposal must match the ledger. A proposal whose skill already changed is not sent, because the engine rejects it anyway.
 
+**Rehearsals.** When the data directory or the queue resolves inside a system temporary folder, both automatic follow-up and `--follow-up` skip the second opinion and the macOS notice. For a test elsewhere, use separate data and state folders and set `SKILLFORGE_REHEARSAL=1` in every process using that queue. The setting does not move the queue. You can still save a proposal, read it with `--pending` and open `--review` yourself.
+
 **Who reviews.** The proposal records the agent that wrote it, taken from the variables the agent sets in its own shell. Two agents at once, or none, count as unknown. Antigravity runs models from two companies and does not say which, so only Codex counts as another company there. Older proposals have no recorded author.
 
 | `relation` | Meaning | Can raise | Can lower |

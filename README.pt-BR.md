@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.1 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.16.2 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,11 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.16.1?
+### O que mudou no Skill-Forge 2.16.2?
+
+**Faça testes sem interromper seu trabalho.** As propostas em pastas temporárias continuam disponíveis para revisão manual. Elas deixam de abrir o cartão flutuante no Mac e de pedir uma segunda opinião no macOS, no Windows e no Linux. Para [fazer um ensaio fora da pasta temporária](#experimente-o-kit-sem-interromper-seu-trabalho), use uma fila separada e defina `SKILLFORGE_REHEARSAL=1`.
+
+### No Skill-Forge 2.16.1
 
 **Veja o que você aprovou e ainda não entrou em vigor.** Abra `--review` mesmo quando não houver propostas para votar. Se uma instalação falhou, você verá o motivo. Depois de corrigir a causa, escolha **Retomar aplicação** para usar a aprovação original da mesma mudança. O agente que já começou uma instalação continua responsável por ela.
 
@@ -353,6 +357,12 @@ python3 engine/preferences.py notice off
 python3 engine/preferences.py notice on
 ```
 
+### Experimente o kit sem interromper seu trabalho
+
+**As propostas de teste ficam na fila de teste.** No macOS, no Windows e no Linux, o Skill-Forge dispensa a segunda opinião quando a pasta de dados ou a fila de propostas fica na pasta temporária do sistema. No Mac, o cartão flutuante também fica fechado. Você pode consultar as propostas com `--pending` e abrir a revisão quando quiser com `--review`.
+
+Para fazer um [ensaio](docs/automatic-review.md) fora da pasta temporária, use uma pasta de dados separada e defina `SKILLFORGE_REHEARSAL=1` nessa sessão. Mantenha a fila do dia a dia em uma pasta permanente para continuar recebendo os avisos e as segundas opiniões que você escolheu.
+
 ## O que acontece quando você aprova
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. O parecer pode apontar que a edição anexada deixa o programa original intacto, mesmo que o agente tenha relatado sucesso no teste. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
@@ -494,6 +504,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
 | `SKILLFORGE_NOTICE` | não definida (ligado no macOS) | `off` mantém fechado o aviso do macOS. Prevalece sobre a escolha gravada |
+| `SKILLFORGE_REHEARSAL` | não definida | `1` pausa o aviso do macOS e as segundas opiniões nesta sessão. Use uma fila de teste separada. |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |

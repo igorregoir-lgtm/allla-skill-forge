@@ -130,7 +130,8 @@ class Permission(Case):
 
     def test_off_keeps_every_reviewer_quiet(self):
         os.environ["SKILLFORGE_SECOND_OPINION"] = "off"
-        with mock.patch.dict(so.REVIEWERS, {"codex": self.never, "claude": self.never}):
+        with mock.patch.object(so.paths, "follow_up_allowed", return_value=True), \
+                mock.patch.dict(so.REVIEWERS, {"codex": self.never, "claude": self.never}):
             self.assertEqual(so.ask_due([self.proposal()]), [])
         self.assertFalse(so.path(so.version(self.proposal())).exists())
 
@@ -443,7 +444,8 @@ class Record(Case):
     def test_one_broken_proposal_does_not_stop_the_queue(self):
         broken, missing, good = self.proposal(), self.proposal(), self.proposal()
         broken["title"], missing["skill"] = "", "not-installed"
-        with mock.patch.dict(so.REVIEWERS, {"codex": replies(REJECT), "claude": self.never}):
+        with mock.patch.object(so.paths, "follow_up_allowed", return_value=True), \
+                mock.patch.dict(so.REVIEWERS, {"codex": replies(REJECT), "claude": self.never}):
             done = so.ask_due([broken, missing, good])
         self.assertEqual([r["state"] for r in done], ["done"])
 
@@ -451,7 +453,8 @@ class Record(Case):
         prop = self.proposal()
         prop["change"] = {"mode": "append", "store": "another-store", "files": {"SKILL.md": BODY},
                           "base": {"SKILL.md": "0" * 64}}
-        with mock.patch.dict(so.REVIEWERS, {"codex": self.never, "claude": self.never}):
+        with mock.patch.object(so.paths, "follow_up_allowed", return_value=True), \
+                mock.patch.dict(so.REVIEWERS, {"codex": self.never, "claude": self.never}):
             self.assertEqual(so.ask_due([prop]), [])
 
 
@@ -593,6 +596,7 @@ class Programs(Case):
 
 
 class Launch(Case):
+    @mock.patch.object(engine.paths, "follow_up_allowed", lambda: True)
     def test_a_saved_proposal_starts_the_follow_up_with_the_same_folders(self):
         with mock.patch.object(engine.subprocess, "Popen") as popen, mock.patch.object(engine, "_load_proposals", return_value=[self.proposal()]):
             self.assertTrue(engine._follow_pending())
@@ -601,6 +605,7 @@ class Launch(Case):
         self.assertEqual(kwargs["env"]["SKILLFORGE_STORE"], str(self.skill.parent.parent.resolve()))
         self.assertIs(kwargs["stdout"], subprocess.DEVNULL)
 
+    @mock.patch.object(engine.paths, "follow_up_allowed", lambda: True)
     def test_nothing_starts_when_both_features_are_off_or_nothing_is_pending(self):
         with mock.patch.object(engine.subprocess, "Popen", side_effect=AssertionError):
             with mock.patch.object(engine, "_load_proposals", return_value=[dict(self.proposal(), status="accepted")]):
@@ -609,6 +614,7 @@ class Launch(Case):
             with mock.patch.object(engine, "_load_proposals", return_value=[self.proposal()]):
                 self.assertFalse(engine._follow_pending())
 
+    @mock.patch.object(engine.paths, "follow_up_allowed", lambda: True)
     def test_a_process_that_cannot_start_never_breaks_the_caller(self):
         with mock.patch.object(engine.subprocess, "Popen", side_effect=OSError("busy")), \
                 mock.patch.object(engine, "_load_proposals", return_value=[self.proposal()]):
@@ -631,6 +637,7 @@ class Launch(Case):
         with mock.patch.object(engine, "_follow_pending", side_effect=AssertionError), mock.patch("builtins.print"):
             self.assertEqual(engine.main(["--pending"]), 0)
 
+    @mock.patch.object(engine.paths, "follow_up_allowed", lambda: True)
     def test_the_follow_up_asks_first_and_then_shows_the_notice(self):
         order = []
         prop = self.proposal()

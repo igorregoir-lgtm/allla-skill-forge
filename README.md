@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.16.1 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.16.2 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,11 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.16.1?
+### What’s new in Skill-Forge 2.16.2?
+
+**Try the kit without interrupting your work.** Proposals in temporary folders stay available for manual review. They no longer trigger the floating card on macOS or request a second opinion on macOS, Windows or Linux. For a [rehearsal outside a temporary folder](#try-the-kit-without-interrupting-your-work), use a separate queue and set `SKILLFORGE_REHEARSAL=1`.
+
+### In Skill-Forge 2.16.1
 
 **Find an approval that hasn’t taken effect.** Open `--review` even when there’s nothing left to vote on. If an installation failed, you’ll see why. Once you fix the cause, choose **Retry application** to use your original approval for the same change. The review leaves work already in progress with the agent handling it.
 
@@ -353,6 +357,12 @@ python3 engine/preferences.py notice off
 python3 engine/preferences.py notice on
 ```
 
+### Try the kit without interrupting your work
+
+**Test proposals stay in the test queue.** On macOS, Windows and Linux, Skill-Forge skips the second opinion when the data folder or the proposal queue is in the system’s temporary directory. On a Mac, it also keeps the floating card closed. You can still inspect the proposals with `--pending` and open a review yourself with `--review`.
+
+For a [practice project](docs/automatic-review.md) outside the temporary directory, use a separate data folder and set `SKILLFORGE_REHEARSAL=1` in that session. Keep your everyday queue in a persistent folder so you continue to get your usual notices and second opinions.
+
 ## What happens when you approve
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. The review can flag an edit that leaves the original program untouched even if the agent reports that the test passed. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
@@ -494,6 +504,7 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
 | `SKILLFORGE_NOTICE` | unset (on for macOS) | `off` keeps the macOS notice closed. It wins over the saved choice |
+| `SKILLFORGE_REHEARSAL` | unset | `1` pauses the macOS notice and second opinions for this session. Use a separate test queue. |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |
