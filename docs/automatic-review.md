@@ -12,6 +12,7 @@ Use a new terminal in the kit folder. The commands below create a temporary proj
 KIT="$PWD"
 LAB="$(mktemp -d)"
 export SKILLFORGE_DATA="$LAB/data"
+export SKILLFORGE_REHEARSAL=1
 unset PLUGIN_DATA PLUGIN_ROOT CLAUDE_PLUGIN_ROOT SKILLFORGE_ROOT SKILLFORGE_STATE
 mkdir -p "$LAB/project"
 cd "$LAB/project"

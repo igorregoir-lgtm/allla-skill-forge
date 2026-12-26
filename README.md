@@ -353,6 +353,12 @@ python3 engine/preferences.py notice off
 python3 engine/preferences.py notice on
 ```
 
+### Try the kit without interrupting your work
+
+**Test proposals stay in the test queue.** On macOS, Windows and Linux, Skill-Forge skips the second opinion when the data folder or the proposal queue is in the system’s temporary directory. On a Mac, it also keeps the floating card closed. You can still inspect the proposals with `--pending` and open a review yourself with `--review`.
+
+For a [practice project](docs/automatic-review.md) outside the temporary directory, use a separate data folder and set `SKILLFORGE_REHEARSAL=1` in that session. Keep your everyday queue in a persistent folder so you continue to get your usual notices and second opinions.
+
 ## What happens when you approve
 
 **1. See the exact change.** The [project rules](rules/AGENTS.md) ask your agent to test a copy with a concrete example and include the result in the proposal. The review can flag an edit that leaves the original program untouched even if the agent reports that the test passed. Only a person can approve. If you already use the kit, refresh the rules with `--rules-only` and start a new session.
@@ -494,6 +500,7 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
 | `SKILLFORGE_NOTICE` | unset (on for macOS) | `off` keeps the macOS notice closed. It wins over the saved choice |
+| `SKILLFORGE_REHEARSAL` | unset | `1` pauses the macOS notice and second opinions for this session. Use a separate test queue. |
 | `SKILLFORGE_LOG_PROMPTS` | unset (off) | `1` keeps the first characters of corrected and unmatched prompts; see Privacy |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetry, proposals and the proposal ledger |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Stocktake verdicts |

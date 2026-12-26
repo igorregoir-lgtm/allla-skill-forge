@@ -353,6 +353,12 @@ python3 engine/preferences.py notice off
 python3 engine/preferences.py notice on
 ```
 
+### Experimente o kit sem interromper seu trabalho
+
+**As propostas de teste ficam na fila de teste.** No macOS, no Windows e no Linux, o Skill-Forge dispensa a segunda opinião quando a pasta de dados ou a fila de propostas fica na pasta temporária do sistema. No Mac, o cartão flutuante também fica fechado. Você pode consultar as propostas com `--pending` e abrir a revisão quando quiser com `--review`.
+
+Para fazer um [ensaio](docs/automatic-review.md) fora da pasta temporária, use uma pasta de dados separada e defina `SKILLFORGE_REHEARSAL=1` nessa sessão. Mantenha a fila do dia a dia em uma pasta permanente para continuar recebendo os avisos e as segundas opiniões que você escolheu.
+
 ## O que acontece quando você aprova
 
 **1. Veja exatamente o que vai mudar.** As [regras do projeto](rules/AGENTS.md) orientam o agente a testar uma cópia com um exemplo concreto e incluir o resultado na proposta. O parecer pode apontar que a edição anexada deixa o programa original intacto, mesmo que o agente tenha relatado sucesso no teste. Só uma pessoa pode aprovar. Se você já usava o kit, atualize as regras com `--rules-only` e inicie uma nova sessão.
@@ -494,6 +500,7 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
 | `SKILLFORGE_NOTICE` | não definida (ligado no macOS) | `off` mantém fechado o aviso do macOS. Prevalece sobre a escolha gravada |
+| `SKILLFORGE_REHEARSAL` | não definida | `1` pausa o aviso do macOS e as segundas opiniões nesta sessão. Use uma fila de teste separada. |
 | `SKILLFORGE_LOG_PROMPTS` | não definida (desligado) | `1` guarda os primeiros caracteres dos pedidos corrigidos e dos sem skill; veja Privacidade |
 | `SKILLFORGE_STATE` | `$SKILLFORGE_DATA/state` | Telemetria, propostas e o livro de propostas |
 | `SKILLFORGE_RESULTS` | `$SKILLFORGE_DATA/stocktake-results.json` | Vereditos do inventário |

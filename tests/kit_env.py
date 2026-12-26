@@ -73,6 +73,8 @@ class KitEnvCase(unittest.TestCase):
         self.env["USERPROFILE"] = str(self.home)
         self.env["SKILLFORGE_ROOT"] = str(KIT_ROOT)
         self.env["SKILLFORGE_DATA"] = str(self.data)
+        # Keep the queue local even if a test switches both features on.
+        self.env["SKILLFORGE_REHEARSAL"] = "1"
         # Disposable suites must never start a developer's authenticated test author.
         self.env["SKILLFORGE_TEST_AUTHOR"] = "off"
         # Nor open a notice on the screen of whoever runs them.

@@ -261,13 +261,16 @@ def _cycle(queue, decide=review, clock=time.time) -> None:
 
 def show(queue) -> bool:
     """`queue` returns the intact pending proposals. Whoever finds a notice open leaves: that one reads the queue again."""
-    if not enabled() or not queue():
+    def current():
+        return queue() if paths.follow_up_allowed() else []
+
+    if not enabled() or not current():
         return False
     for attempt in range(3):
         if attempt:
             time.sleep(1)
         with kit_io.try_lock(_lock_file()) as mine:
             if mine:
-                _cycle(queue)
+                _cycle(current)
                 return True
     return False

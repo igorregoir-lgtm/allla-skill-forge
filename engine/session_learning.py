@@ -1476,6 +1476,8 @@ def _drain_once(only, wakeups):
 def _follow_pending() -> bool:
     """Start the second opinion and the macOS notice in a process of their own. The caller never waits or fails."""
     try:
+        if not paths.follow_up_allowed():
+            return False
         if not (second_opinion.enabled() or mac_notice.enabled()):
             return False
         if not any(p["status"] == "pending" for p in _load_proposals()):
@@ -1499,6 +1501,9 @@ def _pending_intact() -> List[Dict[str, Any]]:
 
 
 def cmd_follow_up() -> int:
+    # The child can also be started directly or inherit only the resolved paths.
+    if not paths.follow_up_allowed():
+        return 0
     for record in second_opinion.ask_due(_pending_intact()):
         print("%s  %s  %s" % (record["slug"], record["reviewer"], record["state"]))
     mac_notice.show(_pending_intact)

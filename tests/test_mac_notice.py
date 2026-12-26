@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -221,13 +220,15 @@ class Show(Case):
                 self.assertIs(notice.enabled(), expected, value)
 
     def test_an_empty_queue_opens_nothing(self):
-        with mock.patch.object(notice.sys, "platform", "darwin"), \
+        with mock.patch.object(notice.paths, "follow_up_allowed", return_value=True), \
+                mock.patch.object(notice.sys, "platform", "darwin"), \
                 mock.patch.object(notice, "_cycle", side_effect=AssertionError):
             self.assertFalse(notice.show(lambda: []))
 
     @unittest.skipIf(os.name == "nt", "the notice runs on macOS")
     def test_only_one_notice_at_a_time(self):
-        with mock.patch.object(notice.sys, "platform", "darwin"), mock.patch.object(notice.time, "sleep"), \
+        with mock.patch.object(notice.paths, "follow_up_allowed", return_value=True), \
+                mock.patch.object(notice.sys, "platform", "darwin"), mock.patch.object(notice.time, "sleep"), \
                 mock.patch.object(notice, "_cycle") as cycle:
             with kit_io.exclusive_lock(notice._lock_file()):
                 self.assertFalse(notice.show(lambda: [proposal()]))

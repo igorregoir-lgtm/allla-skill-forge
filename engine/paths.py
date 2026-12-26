@@ -6,6 +6,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -29,6 +30,30 @@ def state_dir() -> Path:
     if env_state:
         return Path(env_state).expanduser().resolve()
     return data_dir() / "state"
+
+
+def _temporary_roots():
+    # On macOS gettempdir() normally points into /var/folders, but a shell
+    # rehearsal can also use /tmp. Resolve aliases on both sides of the check.
+    roots = [Path(tempfile.gettempdir())]
+    if os.name == "nt":
+        roots.extend(Path(os.environ[k]) for k in ("TEMP", "TMP") if os.environ.get(k))
+    else:
+        roots.extend((Path("/tmp"), Path("/var/tmp")))
+    return {p.resolve() for p in roots if p.is_absolute() and p.parent != p}
+
+
+def follow_up_allowed() -> bool:
+    """Only persistent queues may interrupt the desktop or ask for a second opinion."""
+    if os.environ.get("SKILLFORGE_REHEARSAL", "").strip().lower() in ("1", "on", "yes", "true"):
+        return False
+    try:
+        # STATE can point elsewhere even when DATA contains the user's saved preferences.
+        # A plugin or custom installation need not have an installer record.
+        folders = (data_dir(), state_dir().resolve())
+        return not any(folder.is_relative_to(root) for root in _temporary_roots() for folder in folders)
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _installed_store() -> Optional[Path]:

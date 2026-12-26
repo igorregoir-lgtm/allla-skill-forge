@@ -233,6 +233,7 @@ In a fresh Bash session, start in the kit folder. The example builds a temporary
 ```bash
 LAB="$(cd "$(mktemp -d)" && pwd -P)"
 export SKILLFORGE_DATA="$LAB/data"
+export SKILLFORGE_REHEARSAL=1
 export SKILLFORGE_STORE="$LAB/skills"
 unset SKILLFORGE_STATE SKILLFORGE_LOG
 mkdir -p "$LAB/skills/orders"

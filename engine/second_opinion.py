@@ -415,7 +415,7 @@ def challenge(proposal: dict) -> dict:
 def ask_due(proposals: list[dict]) -> list[dict]:
     """Challenge what is missing in the queue. One proposal that cannot be reviewed does not stop the others."""
     done = []
-    if not enabled():
+    if not paths.follow_up_allowed() or not enabled():
         return done
     for proposal in proposals:
         try:
