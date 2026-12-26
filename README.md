@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.16.2 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.17.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,9 +60,15 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.16.2?
+### What’s new in Skill-Forge 2.17.0?
+
+**Pick up where you left off.** With the [integrations enabled](docs/review-coverage.md), Grok Build, Claude Code, Antigravity and the Hermes terminal check for proposals when you start a conversation. Choose **Later** and that version stays quiet for four hours across agents sharing the queue. Other proposals can still reach you.
 
 **Try the kit without getting approval requests for practice runs.** Skill-Forge keeps assessing skills and saving improvements during a [rehearsal](#try-the-kit-without-interrupting-your-work). You can review them whenever you like. Only your everyday queue sends automatic reminders.
+
+### In Skill-Forge 2.16.2
+
+**Try the kit without interrupting your work.** Proposals in temporary folders stay available for manual review. They no longer trigger the floating card on macOS or request a second opinion on macOS, Windows or Linux. For a [rehearsal outside a temporary folder](#try-the-kit-without-interrupting-your-work), use a separate queue and set `SKILLFORGE_REHEARSAL=1`.
 
 ### In Skill-Forge 2.16.1
 
