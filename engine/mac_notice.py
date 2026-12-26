@@ -263,6 +263,7 @@ def _cycle(queue, decide=review, clock=time.time) -> None:
         # A nonzero exit after a vote is about applying it, and --pending reports that.
         if answer == "decide" and not decide(proposal) and version in versions():
             ask(_not_opened(proposal), lambda: version in versions())
+            return  # Leave the proposal available without reopening it in this loop.
         if answer != "superseded" and version in versions():
             try:
                 notice_state.snooze(proposal, clock=clock)

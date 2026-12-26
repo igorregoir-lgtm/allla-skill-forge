@@ -185,6 +185,8 @@ class Cycle(Case):
         self.assertEqual(len(seen), 2)
         self.assertEqual(seen[1]["decide"], "")
         self.assertIn("--review a --terminal", json.dumps(seen[1]["blocks"]))
+        # Acknowledging an error is not a request to postpone the proposal.
+        self.assertEqual(self.run_cycle(["later"]), ["a"])
 
     def test_a_vote_that_was_saved_is_not_reported_as_a_window_failure(self):
         def decide(prop):
