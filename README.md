@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.16.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.16.1 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.16.0?
+### What’s new in Skill-Forge 2.16.1?
+
+**Find an approval that hasn’t taken effect.** Open `--review` even when there’s nothing left to vote on. If an installation failed, you’ll see why. Once you fix the cause, choose **Retry application** to use your original approval for the same change. The review leaves work already in progress with the agent handling it.
+
+The optional steward bot now installs Hono 4.13.28. A new test checks every copy listed in the lockfile against the [security advisory](https://github.com/advisories/GHSA-fchq-xxfc-3c5m).
+
+### In Skill-Forge 2.16.0
 
 **Decide in the same window, whichever agent you use.** The review shows the same text and the same three choices everywhere. It asks your name once and makes the reason optional. macOS uses its own dialog.
 
