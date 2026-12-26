@@ -1,8 +1,10 @@
 # Approve once, then check the result
 
-Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.16.0 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
+Your agent tries an edit on a copy and shares the outcome. You decide. Skill-Forge 2.16.1 checks a prepared edit against its own example and can also suggest a separate functional test. When a proposal offers Codex and the test is missing, one approval lets Codex write it and Skill-Forge check and register it. The engine runs registered tests on the installed version before recording success. No registered test? You can still approve and apply the edit. The receipt makes that distinction visible.
 
 When the skill is free, the single-decision command `--decide` waits for the first round of checks and returns a receipt. When an earlier approval for the same skill in the same store is running or waiting for a retry, it returns a queued receipt. Check `--receipt SLUG` for the outcome. Other skills can proceed. Interactive `--review` runs the checks in the background. If the first round schedules an [automatic retry](#automatic-retries), an independent worker takes over and the approval command can exit. A recommendation or a request to see the queue leaves the skill unchanged.
+
+Run `python3 engine/session_learning.py --review` to check outstanding installations even if you have no pending votes. After fixing the cause of a failed installation, choose **Retry application** when available. It uses the approval for that exact change. Press Enter to defer. Queued and running installations stay with their worker.
 
 ## Recover the installed Hermes profile
 
