@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.17.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 2.18.0 applies it in the background and shows you what the tests proved.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,9 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
+### What’s new in Skill-Forge 2.18.0?
+
 **See what’s waiting, even when the agent gives a one-word answer.** Hermes and Antigravity can show a reminder directly in your terminal. If Skill-Forge records a delivery failure, it checks that the proposal still needs your attention before trying a single desktop alert on macOS, Windows or Linux. [Check where your reminder went](docs/review-coverage.md#opening-reminders).
 
-### What’s new in Skill-Forge 2.17.0?
+**Check whether a reminder got through.** Local history shows which channel handled the message and whether it could confirm display. If two agents need a backup alert for the same proposal at the same time, Skill-Forge groups the alerts.
+
+### In Skill-Forge 2.17.0
 
 **Pick up where you left off.** With the [integrations enabled](docs/review-coverage.md), Grok Build, Claude Code, Antigravity and the Hermes terminal check for proposals when you start a conversation. Choose **Later** and that version stays quiet for four hours across agents sharing the queue. Other proposals can still reach you.
 

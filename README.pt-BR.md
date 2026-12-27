@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.17.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.18.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,9 +60,13 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
+### O que mudou no Skill-Forge 2.18.0?
+
 **Veja o que aguarda sua decisão mesmo quando o agente responde com uma palavra.** O Hermes e o Antigravity podem mostrar o lembrete direto no terminal. Se registrar uma falha no envio, o Skill-Forge confere se a proposta ainda precisa da sua atenção antes de tentar um único aviso na tela do Mac, Windows ou Linux. [Confira por onde o aviso passou](docs/review-coverage.md#opening-reminders).
 
-### O que mudou no Skill-Forge 2.17.0?
+**Confira se o aviso chegou.** O histórico local mostra por onde o lembrete passou e quando foi possível confirmar sua exibição. Se dois agentes tentarem avisar sobre a mesma proposta ao mesmo tempo, o kit agrupa os avisos de reserva.
+
+### No Skill-Forge 2.17.0
 
 **Retome de onde parou.** Com as [integrações ativas](docs/review-coverage.md), o Grok Build, o Claude Code, o Antigravity e o Hermes no terminal consultam as propostas ao iniciar uma conversa. Escolha **Adiar** e os agentes que compartilham a fila suspendem os avisos sobre aquela versão por quatro horas. As outras propostas continuam chegando.
 
