@@ -1531,25 +1531,90 @@ def _notice_id(prop: dict) -> str:
     return second_opinion.version(prop)[:8].upper()
 
 
-def _opening_notice() -> dict:
-    allowed, items = _notice_candidates()
+def _notice_text(items: list) -> str:
+    if not items:
+        return ""
     count = len(items)
-    reminder = ""
-    if count:
-        ids = ", ".join(_notice_id(p) for p in items[:3])
-        extra = f" and {count - 3} more" if count > 3 else ""
-        noun = "proposal" if count == 1 else "proposals"
-        reminder = (f"[skill-forge] {count} pending skill {noun} for review. {ids}{extra}. "
-                    "Use --pending to see the full list. Only the person decides.")
-    return {"automatic_notices": allowed, "count": count, "reminder": reminder}
+    ids = ", ".join(_notice_id(p) for p in items[:3])
+    extra = f" and {count - 3} more" if count > 3 else ""
+    noun = "proposal" if count == 1 else "proposals"
+    return (f"[skill-forge] {count} pending skill {noun} for review. {ids}{extra}. "
+            "Use --pending to see the full list. Only the person decides.")
+
+
+def _opening_notice(agent="", session="") -> dict:
+    allowed, items = _notice_candidates()
+    token = None
+    if items and session:
+        try:
+            import notice_delivery
+            token, items = notice_delivery.reserve(agent, session, items, _notice_id)
+        except ImportError:
+            pass  # Keep direct delivery on minimal Python builds without SQLite.
+    result = {"automatic_notices": allowed, "count": len(items), "reminder": _notice_text(items)}
+    if session and items:
+        result["delivery"] = token
+    return result
+
+
+def _publish_opening(data, token, agent, channel, *, plain=False):
+    """A successful hook write confirms emission only. The client controls rendering."""
+    if token:
+        import notice_delivery
+        notice_delivery.forward(token, agent, channel)
+    try:
+        print(data if plain else json.dumps(data), flush=True)
+    except (OSError, ValueError):
+        if token:
+            notice_delivery.complete(token, agent, channel, "failed", _detach)
+        return
+    if token:
+        notice_delivery.complete(token, agent, channel, "emitted", _detach)
 
 
 def cmd_agent_reminder() -> int:
-    notice = _opening_notice()
+    session = os.environ.get("SKILLFORGE_HERMES_SESSION", "")
+    notice = _opening_notice("hermes", session if re.fullmatch("[a-f0-9]{64}", session) else "")
     if notice["count"]:
         _follow_pending(hermes=True)
+    if notice.get("delivery"):
+        import notice_delivery
+        notice_delivery.forward(notice["delivery"], "hermes", "plugin")
     print(json.dumps(notice))
     return 0
+
+
+def _notice_command(args) -> int:
+    try:
+        import notice_delivery
+    except ImportError:
+        print("Notice history is unavailable on this Python installation.", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        if args.notice_receipt:
+            recorded = notice_delivery.complete(args.notice_receipt, "hermes", "stderr", args.outcome, _detach)
+            print(json.dumps({"recorded": recorded}))
+        elif args.recover_notice:
+            notice_delivery.recover(args.recover_notice, _notice_candidates, _notice_id, _notice_text)
+        else:
+            if args.grok_session is not None:
+                import notice_channels
+                items = notice_channels.grok_annotations(args.grok_session)
+            else:
+                items = notice_delivery.history()
+            if args.as_json:
+                print(json.dumps({"deliveries": items}))
+            elif not items:
+                print("No matching delivery records.")
+            else:
+                for item in items:
+                    timestamp = datetime.fromtimestamp(item["started"], timezone.utc).isoformat(timespec="seconds")
+                    print(timestamp, item["agent"], item["events"][-1]["channel"],
+                          item["state"], ", ".join(item["ids"]))
+        return 0
+    except (ImportError, *notice_delivery.ERRORS):
+        print("Cannot access the selected notice records. The review queue is separate.", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def cmd_follow_up() -> int:
@@ -2653,12 +2718,34 @@ def cmd_agy_invocation() -> int:
         task = review_hooks.begin("antigravity", session_id)
         if notices:
             notices[0] += _task_notice(task)
-    if inv_num == 0:
-        reminder = _opening_notice()["reminder"]
-        if reminder:
-            notices.append(reminder)
     steps = [{"systemMessage": {"systemMessage": msg}} for msg in notices]
-    print(json.dumps({"injectSteps": steps, "terminationBehavior": ""}, ensure_ascii=False))
+    token = None
+    if inv_num == 0 and (payload.get("rootConversationId") or session_id) == session_id:
+        notice = _opening_notice("antigravity", session_id)
+        if notice["reminder"]:
+            text = notice["reminder"]
+            message = {"systemMessage": text + " Skill-Forge handles this notice. Do not repeat it unprompted."}
+            steps.append({"systemMessage": message})
+            token = notice.get("delivery")
+            try:
+                import notice_channels
+                if notice_channels.is_agy_cli(payload):
+                    if token:
+                        import notice_delivery
+                        notice_delivery.forward(token, "antigravity", "terminal")
+                    outcome = notice_channels.terminal(text)
+                    if token:
+                        notice_delivery.complete(token, "antigravity", "terminal", outcome, _detach)
+                    if outcome == "failed" and (not token or not notice_delivery.desktop_enabled()):
+                        message["metadata"] = {"user_markdown": text}
+                    else:
+                        token = None
+                else:
+                    message["metadata"] = {"user_markdown": text}
+            except (OSError, ValueError, RuntimeError, ImportError):
+                # A missing adapter must never erase the task review in the other steps.
+                message["metadata"] = {"user_markdown": text}
+    _publish_opening({"injectSteps": steps, "terminationBehavior": ""}, token, "antigravity", "user_markdown")
     if inv_num == 0:
         _follow_pending()
     return 0
@@ -2706,7 +2793,9 @@ def cmd_agy_stop() -> int:
 def cmd_cc_start() -> int:
     # Skills can also be read as files, without a PostToolUse(Skill) event.
     payload = _read_stdin_json()
-    reminder = _opening_notice()["reminder"]
+    agent = review_hooks.native_harness(payload)
+    notice = _opening_notice(agent, review_hooks.native_session(payload))
+    reminder = notice["reminder"]
     context = "[skill-forge] " + TASK_REVIEW
     if reminder:
         context += "\n" + reminder
@@ -2717,9 +2806,9 @@ def cmd_cc_start() -> int:
         result = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
         if reminder:
             result["systemMessage"] = reminder
-        print(json.dumps(result))
+        _publish_opening(result, notice.get("delivery"), agent, "systemMessage")
     else:
-        print(context)
+        _publish_opening(context, notice.get("delivery"), agent, "context", plain=True)
     _follow_pending()
     return 0
 
@@ -2837,6 +2926,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--applied", metavar="SLUG")
     sub.add_argument("--retry", metavar="SLUG", help="Retry the original, already accepted change")
     sub.add_argument("--pending", action="store_true")
+    sub.add_argument("--notice-history", action="store_true", help="Inspect recent opening reminder deliveries")
+    p.add_argument("--grok-session", metavar="UUID", help="Check one Grok session for its own notification")
+    sub.add_argument("--notice-receipt", metavar="TOKEN", help=argparse.SUPPRESS)
+    sub.add_argument("--recover-notice", metavar="TOKEN", help=argparse.SUPPRESS)
+    p.add_argument("--channel", choices=("hermes",), help=argparse.SUPPRESS)
+    p.add_argument("--outcome", choices=("displayed", "emitted", "failed"), help=argparse.SUPPRESS)
     sub.add_argument("--agent-reminder", action="store_true", help="Get a session opening reminder as JSON")
     p.add_argument("--agent", choices=("hermes",), help="Local client for --agent-reminder")
     sub.add_argument("--observe", action="store_true")
@@ -2899,6 +2994,17 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.agent_reminder != bool(args.agent):
         p.error("use --agent-reminder and --agent hermes together")
+    if args.grok_session is not None and not args.notice_history:
+        p.error("--grok-session requires --notice-history")
+    if args.notice_receipt is not None:
+        if not (args.channel and args.outcome and re.fullmatch("[0-9a-f]{32}", args.notice_receipt)):
+            p.error("invalid delivery receipt")
+    elif args.channel or args.outcome:
+        p.error("--channel and --outcome require --notice-receipt")
+    if args.recover_notice is not None and not re.fullmatch("[0-9a-f]{32}", args.recover_notice):
+        p.error("invalid delivery token")
+    if args.notice_history or args.notice_receipt or args.recover_notice:
+        return _notice_command(args)
     if args.agent_reminder:
         return cmd_agent_reminder()
     if args.background and (not args.decide or args.decision != "accepted"):

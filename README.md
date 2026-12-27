@@ -60,6 +60,8 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
+**See what’s waiting, even when the agent gives a one-word answer.** Hermes and Antigravity can show a reminder directly in your terminal. If delivery fails, Skill-Forge checks that the proposal still needs your attention before trying a single desktop alert on macOS, Windows or Linux. [Check where your reminder went](docs/review-coverage.md#opening-reminders).
+
 ### What’s new in Skill-Forge 2.17.0?
 
 **Pick up where you left off.** With the [integrations enabled](docs/review-coverage.md), Grok Build, Claude Code, Antigravity and the Hermes terminal check for proposals when you start a conversation. Choose **Later** and that version stays quiet for four hours across agents sharing the queue. Other proposals can still reach you.
@@ -298,7 +300,8 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Python 3.9+ engine | `engine/proposal_review.py` | Presents the recommendation and checks that any supplied review matches the proposal |
 | Python 3.9+ engine | `engine/second_opinion.py` | Asks a model from another company to challenge a proposal. Off until you turn it on |
 | Python 3.9+ engine | `engine/mac_notice.py` | Shows a pending proposal over the agent in use on macOS |
-| Python 3.9+ engine | `engine/preferences.py` | Shows, turns on or turns off the second opinion and the macOS notice |
+| Python 3.9+ engine | `engine/notice_delivery.py`, `engine/notice_channels.py` and `engine/desktop_notice.py` | Track opening reminders locally and retry confirmed failures on the desktop |
+| Python 3.9+ engine | `engine/preferences.py` | Controls second opinions and desktop notices |
 | Python 3.9+ engine | `engine/skills_doctor.py` | Validates YAML frontmatter, bundled scripts and links; warns when a command a skill calls often is not on `PATH` |
 | Python 3.9+ engine | `engine/skills_link.py` | Safe multi-agent per-skill symlinker with explicit collision checks |
 | Python 3.9+ engine | `engine/project_rules.py` | Adds, updates or removes review rules in the instruction file you choose |
@@ -322,7 +325,7 @@ Find reports under `$SKILLFORGE_DATA/local-steward/` (default `~/.skillforge/loc
 | Write a missing test when the proposal offers Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Second agent for independent review | Optional | Optional | Optional | Optional |
 | Second opinion from another company’s model | Optional. Codex | Optional. Codex | Optional. Can only lower a recommendation | Optional. Claude for Codex and Grok Build. For Hermes it can only lower a recommendation |
-| Opening reminders | Yes | Yes, with a count | — | Grok Build and Hermes with integrations |
+| Opening reminders | Terminal or app | Session message | — | Grok Build notification and Hermes terminal with integrations |
 | Notice on macOS | Yes | Yes | Yes | Codex, Grok Build and Hermes in a supported terminal |
 | `skills_doctor`, `stocktake`, `SKILL-LOG` | Native | Native | Native | Native |
 
@@ -357,7 +360,7 @@ python3 engine/preferences.py second-opinion off
 
 **A small card on macOS lets you keep working.** It can appear over Codex, Antigravity, Claude Code, Cursor or a supported terminal running an agent, including Grok Build and Hermes. It shows what would change, why, the recommendation and the strongest objection when available. **Read and decide** opens the review window. **Later** postpones that version for four hours.
 
-The notice sends nothing out and is on by default on macOS. No other system opens it. To turn it off or back on, run one of these.
+The review card is local to your Mac. The same setting also controls backup alerts on macOS, Windows and Linux. Both are on by default. Turning them off keeps in-app and terminal reminders available.
 
 ```bash
 python3 engine/preferences.py notice off
@@ -368,7 +371,11 @@ python3 engine/preferences.py notice on
 
 **Your agent keeps learning during a rehearsal.** On macOS, Windows and Linux, a queue in a system temporary folder stays out of opening reminders, the Claude Code count and automatic second opinions. The floating Mac card stays closed. You can still use `--pending` to see the full list and `--review` to open a review.
 
-**See what needs your decision.** With [the integrations enabled](docs/review-coverage.md), Grok Build, Claude Code and Antigravity receive the count and up to three proposal IDs at opening. Grok Build shows an opening notification. Claude Code receives a message to display and passes the reminder to the agent. In a local Hermes terminal session, the first prompt triggers one check. Hermes uses the IDs supplied by Skill-Forge and is instructed to ignore names it remembers from other conversations.
+**See what needs your decision.** With [the integrations enabled](docs/review-coverage.md#opening-reminders), each reminder gives the count and up to three proposal IDs. Grok Build records a notification and Claude Code receives a session message. Antigravity sends the reminder to the app or writes it directly to the terminal. In a local Hermes session, the first prompt triggers the terminal message. You never have to ask the model to repeat the list.
+
+**Did it get through?** Run `python3 engine/session_learning.py --notice-history --json` to see recent attempts. For example, `emitted` means the kit sent the message. A terminal write or visible window can confirm `displayed`. Neither tells you whether someone read it. For Grok Build, use `--notice-history --grok-session UUID` with the session ID to check the client's own record.
+
+**One backup alert if delivery fails.** Skill-Forge groups simultaneous failures for the same proposal and checks again for a decision, a change or a postponement. A missing confirmation alone never triggers another alert. Without an available desktop, you can still review the queue. Learning and proposals continue either way.
 
 **Later** silences reminders for that version across agents sharing the queue for four hours. Other proposals can still reach you. To check the difference, run `python3 engine/session_learning.py --pending --json` (on Windows, use `py -3`). `pending` counts everything awaiting a vote. `notice_count` counts what can appear now. A real proposal to add a functional test follows the same rules as any other improvement.
 
@@ -514,7 +521,10 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_HIGH_IMPACT` | unset | Comma-separated names of skills to consider for a test after one confirmed task |
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
-| `SKILLFORGE_NOTICE` | unset (on for macOS) | `off` keeps the macOS notice closed. It wins over the saved choice |
+| `SKILLFORGE_NOTICE` | unset (on) | `off` disables the Mac review card and backup desktop alerts. It overrides the saved preference |
+| `GROK_HOME` | `~/.grok` | Where to check an explicitly selected Grok session |
+| `SKILLFORGE_HERMES_SESSION` | internal | The Hermes plugin supplies a session fingerprint to prevent repeats |
+| `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` | set by Linux | Identify the local display and notification service |
 | `GROK_HOOK_EVENT` | set by Grok Build | Identifies the current event, including session startup. No user configuration needed. |
 | `SKILLFORGE_HERMES_PID` | internal | The Hermes plugin passes its process ID to the Mac card for this session. No configuration needed. |
 | `SKILLFORGE_REHEARSAL` | unset | `1` pauses automatic reminders, counts, the Mac card and second opinions in this session. Use a separate queue. |

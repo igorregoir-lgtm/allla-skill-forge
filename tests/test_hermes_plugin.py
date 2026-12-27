@@ -1,5 +1,7 @@
 """Exercise Hermes's public transform_tool_result interface without installing Hermes."""
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,9 @@ from unittest import mock
 from kit_env import KIT_ROOT, KitEnvCase
 
 PLUGIN = KIT_ROOT / "integrations" / "hermes" / "skill-forge"
+TOKEN = "a0" * 16
+LINE = ("[skill-forge] 1 pending skill proposal for review. 2026-12-04-improve-import-orders-2. "
+        "Use --pending to see the full list. Only the person decides.")
 
 
 class HermesPlugin(KitEnvCase):
@@ -75,6 +80,132 @@ class HermesPlugin(KitEnvCase):
             self.assertEqual(run.call_count, 2)
         for word in ("sample", "private", "session1", "A1B2C3D4"):
             self.assertNotIn(word, str(logs.output))
+
+        self.assertNotIn("delivered", str(logs.output))
+        self.assertIn("result=context", str(logs.output))
+
+    def test_direct_opening_checks_once_and_receipts_after_the_write_and_flush(self):
+        self.install_sample()
+        os.environ["HERMES_SESSION_ID"] = self.ids["session_id"]
+        stream = io.StringIO()
+        response = self.response(reminder=LINE, delivery=TOKEN)
+        with mock.patch.object(sys, "stderr", stream), mock.patch.object(stream, "isatty", return_value=True), \
+                mock.patch.object(stream, "flush", wraps=stream.flush) as flush, \
+                mock.patch("subprocess.run") as run, self.assertLogs(self.plugin.__name__, level="INFO") as logs:
+            def answer(cmd, **kwargs):
+                if "--agent-reminder" in cmd:
+                    return response
+                self.assertEqual(stream.getvalue(), LINE + "\n")
+                flush.assert_called_once()
+                return subprocess.CompletedProcess([], 0, "{}")
+
+            run.side_effect = answer
+            context = self.opening()
+            self.assertIn("--reviewed", context)
+            self.assertIn("Do not repeat", context)
+            self.assertNotIn(TOKEN, context)
+            self.assertNotIn("private title", context)
+            self.assertNotIn(LINE, self.opening())
+            self.assertEqual(run.call_count, 2)
+            lookup, receipt = run.call_args_list
+            digest = hashlib.sha256(b"session1").hexdigest()
+            key = "SKILLFORGE_HERMES_SESSION"
+            self.assertEqual(lookup.kwargs["env"][key], digest)
+            self.assertNotIn(key, os.environ)
+            self.assertNotIn(key, receipt.kwargs.get("env") or {})
+            self.assertEqual(lookup.args[0][-3:], ["--agent-reminder", "--agent", "hermes"])
+            self.assertEqual(receipt.args[0][-6:], ["--notice-receipt", TOKEN, "--channel", "hermes",
+                                                    "--outcome", "displayed"])
+            for call in (lookup, receipt):
+                self.assertEqual(call.kwargs["input"], "")
+                self.assertEqual(call.kwargs["cwd"], self.home.resolve())
+                self.assertLessEqual(call.kwargs["timeout"], 2)
+                for secret in ("session1", "private request", "private history", LINE):
+                    self.assertNotIn(secret, repr(call))
+        self.assertIn("result=displayed", str(logs.output))
+        for secret in (TOKEN, digest, "session1", "import-orders"):
+            self.assertNotIn(secret, str(logs.output))
+
+    def test_disconnected_history_still_prints_the_exact_summary_without_a_receipt(self):
+        self.install_sample()
+        line = ("[skill-forge] 4 pending skill proposals for review. 2026-12-04-new-orders, "
+                "ABC12345, 2026-12-06-retire-old and 1 more. "
+                "Use --pending to see the full list. Only the person decides.")
+        with mock.patch.object(sys, "stderr", io.StringIO()) as stream, \
+                mock.patch("subprocess.run", return_value=self.response(reminder=line, count=4, delivery=None)) as run:
+            self.assertIn("--prepare-test", self.opening())
+            self.opening()
+            self.assertEqual(stream.getvalue(), line + "\n")
+            run.assert_called_once()
+
+    def test_silence_or_invalid_direct_notice_never_writes_or_sends_a_receipt(self):
+        self.install_sample()
+        for i, fields in enumerate((
+            {"automatic_notices": False}, {"count": True}, {"count": 0}, {"count": 2},
+            {"delivery": TOKEN.upper()}, {"delivery": ""}, {"delivery": []},
+            {"reminder": LINE + "\nextra"}, {"reminder": LINE + "\x1b[2J"},
+            {"reminder": LINE.replace("import-orders", "private title")},
+            {"reminder": "private title", "delivery": None},
+        )):
+            reply = self.response(**dict({"delivery": TOKEN, "reminder": LINE}, **fields))
+            with self.subTest(case=i), mock.patch.object(sys, "stderr", io.StringIO()) as stream, \
+                    mock.patch("subprocess.run", return_value=reply) as run:
+                context = self.opening(session_id=str(i))
+                self.assertNotIn("private title", context)
+                self.assertNotIn("import-orders", context)
+                self.assertIn("--propose", context)
+                self.assertEqual(stream.getvalue(), "")
+                run.assert_called_once()
+
+    def test_short_write_or_stdio_error_is_a_failure_and_never_breaks_assessment(self):
+        self.install_sample()
+        for index, failure in enumerate(("missing", "short", "error", "flush")):
+            stream = mock.Mock(spec=io.StringIO)
+            stream.isatty.return_value = True
+            stream.fileno.side_effect = io.UnsupportedOperation()
+            stream.write.return_value = len(LINE) if failure == "short" else len(LINE) + 1
+            if failure == "error":
+                stream.write.side_effect = BrokenPipeError()
+            if failure == "flush":
+                stream.flush.side_effect = OSError()
+            if failure == "missing":
+                stream = None
+            with self.subTest(case=failure), mock.patch.object(sys, "stderr", stream), \
+                    mock.patch("subprocess.run", side_effect=[self.response(reminder=LINE, delivery=TOKEN),
+                                                              subprocess.TimeoutExpired("receipt", 2)]) as run:
+                for _ in range(2):
+                    self.assertIn("--reviewed", self.opening(session_id=str(index)))
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args.args[0][-2:], ["--outcome", "failed"])
+
+    def test_real_stderr_pipe_merge_and_discard_keep_stream_json_intact(self):
+        self.install_sample()
+        probe = """
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("plugin", sys.argv[1])
+plugin = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plugin)
+receipts = []
+def send(flag, event, *args, **kwargs):
+    if flag == "--agent-reminder":
+        return json.loads(sys.argv[2])
+    if flag == "--notice-receipt":
+        receipts.append(args[-1])
+    return {}
+plugin._send = send
+plugin._reminder(session_id="probe", turn_id="test", platform="cli", is_first_turn=True)
+print(json.dumps({"receipts": receipts}))
+"""
+        for target, expected in ((subprocess.PIPE, "emitted"), (subprocess.STDOUT, "failed"),
+                                 (subprocess.DEVNULL, "failed")):
+            with self.subTest(target=target):
+                result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", probe,
+                                         str(PLUGIN / "__init__.py"), self.response(reminder=LINE, delivery=TOKEN).stdout],
+                                        env=self.env, cwd=self.home, stdout=subprocess.PIPE, stderr=target,
+                                        encoding="utf-8", check=True, timeout=10)
+                self.assertEqual(json.loads(result.stdout), {"receipts": [expected]})
+                if target == subprocess.PIPE:
+                    self.assertEqual(result.stderr, LINE + "\n")
 
     def test_skip_subagents_nonlocal_clients_resumes_and_incomplete_events(self):
         self.install_sample()
