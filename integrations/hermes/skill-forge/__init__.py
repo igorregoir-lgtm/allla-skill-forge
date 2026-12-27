@@ -1,11 +1,13 @@
 """Optional Hermes adapter. Link this directory into the profile's plugins directory."""
 # ruff: noqa: N999 -- Hermes loads plugins by their manifest's directory name.
+import hashlib
 import importlib.util
 import json
 import logging
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -32,12 +34,19 @@ _openings = {}
 _SKILL = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
-def _send(flag, event, *args, timeout=5, cwd=None):
+def _send(flag, event, *args, timeout=5, cwd=None, session_digest=None):
+    env = None
+    if flag in ("--agent-reminder", "--notice-receipt"):
+        env = os.environ.copy()
+        for key in ("HERMES_SESSION_ID", "HERMES_TURN_ID", "HERMES_USER_MESSAGE", "SKILLFORGE_HERMES_SESSION"):
+            env.pop(key, None)
+        if flag == "--agent-reminder" and session_digest:
+            env["SKILLFORGE_HERMES_SESSION"] = session_digest
     try:
         response = subprocess.run(
             [sys.executable or "python3", "-I", "-X", "utf8", str(_ENGINE), flag, *args],
             input=json.dumps(event) if event is not None else "", capture_output=True, encoding="utf-8",
-            timeout=timeout, cwd=cwd, check=False,
+            timeout=timeout, cwd=cwd, check=False, env=env,
         )
         if response.returncode == 0:
             record = json.loads(response.stdout or "{}")
@@ -260,6 +269,129 @@ def _guard(tool_name, args, *, task_id="", session_id="", turn_id="", **kwargs):
     return None
 
 
+def _safe_line(text, count):
+    """Accept only the engine's count and public IDs, never free text or terminal escapes."""
+    if len(text) > 512 or not 1 <= count <= 999999999:
+        return False
+    item = r"(?:[A-F0-9]{8}|\d{4}-\d\d-\d\d-(?:new|improve|retire)-[a-z0-9][a-z0-9-]{0,47}(?:-\d+)?)"
+    ids = ", ".join([item] * min(count, 3))
+    extra = f" and {count - 3} more" if count > 3 else ""
+    noun = "proposal" if count == 1 else "proposals"
+    pattern = (rf"\[skill-forge\] {count} pending skill {noun} for review\. {ids}{extra}\. "
+               r"Use --pending to see the full list\. Only the person decides\.")
+    return bool(re.fullmatch(pattern, text, re.ASCII))
+
+
+def _discarded_or_merged(fd, interactive):
+    """Check the actual descriptors. A redirect may still be named '<stderr>'."""
+    if os.name == "nt":
+        # Windows pipes can all report the same inode. NUL can look like a terminal.
+        import ctypes
+        import msvcrt
+
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+        if stat.S_ISCHR(os.fstat(fd).st_mode):
+            return not ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong()))
+        if sys.stdout is None:
+            return False
+        output = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdout.fileno()))
+        return handle.value == output.value or bool(ctypes.windll.kernelbase.CompareObjectHandles(handle, output))
+    return not interactive and (os.path.samefile(fd, os.devnull)
+                                or sys.stdout is not None and os.path.samefile(fd, sys.stdout.fileno()))
+
+
+def _emit_pipe(fd, text):
+    """Bound a blocking pipe write without changing Hermes's descriptor or leaving a late writer."""
+    writer = """
+import os, sys
+data = sys.stdin.buffer.read()
+try:
+    written = os.write(1, data)
+except OSError:
+    sys.exit(2)
+sys.exit(0 if written == len(data) else 3)
+"""
+    try:
+        result = subprocess.run(
+            [sys.executable or "python3", "-I", "-S", "-B", "-c", writer],
+            input=(text + "\n").encode("utf-8"), stdout=fd, stderr=subprocess.DEVNULL,
+            timeout=0.6, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.SubprocessError:
+        # run() kills and waits for the writer on timeout. It may already have written the line.
+        return "unconfirmed"
+    except (OSError, ValueError):
+        return "failed"
+    return {0: "emitted", 2: "failed"}.get(result.returncode, "unconfirmed")
+
+
+def _background_write_blocked(fd):
+    if os.name == "nt":
+        return False
+    import termios
+
+    try:
+        return bool(termios.tcgetattr(fd)[3] & termios.TOSTOP and os.tcgetpgrp(fd) != os.getpgrp())
+    except (OSError, termios.error):
+        return True
+
+
+def _log_opening(outcome):
+    # Never let an INFO handler write back into a blocked stream, even on an empty queue.
+    logger = logging.getLogger(__name__)
+    if not logger.isEnabledFor(logging.INFO):
+        return
+    current = logger
+    while current:
+        for handler in current.handlers:
+            if handler.level > logging.INFO or not isinstance(handler, logging.StreamHandler):
+                continue
+            try:
+                fd = handler.stream.fileno()
+                if not stat.S_ISREG(os.fstat(fd).st_mode) and (
+                        not os.isatty(fd) or _background_write_blocked(fd)):
+                    return
+            except (AttributeError, OSError, TypeError, ValueError):
+                return
+        current = current.parent if current.propagate else None
+    logger.info("Skill-Forge opening pid=%d result=%s", os.getpid(), outcome)
+
+
+def _emit(text):
+    """Keep stdout valid for stream-json. A successful pipe write proves emission only."""
+    stream = sys.stderr
+    if stream is None or stream is sys.stdout:
+        return "failed"
+    try:
+        interactive = stream.isatty() is True
+    except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+        interactive = False
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+        fd = None  # A text stream supplied by the host may have no descriptor.
+    if fd is not None:
+        try:
+            if _discarded_or_merged(fd, interactive):
+                return "failed"
+            if interactive and _background_write_blocked(fd):
+                return "failed"
+            mode = os.fstat(fd).st_mode
+            if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode):
+                return _emit_pipe(fd, text)
+        except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+            return "unconfirmed"
+    try:
+        line = text + "\n"
+        written = stream.write(line)
+        stream.flush()
+        if written != len(line):
+            return "failed"
+    except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+        return "failed"
+    return "displayed" if interactive else "emitted"
+
+
 def _opening(session_id, turn_id, event):
     """Check once on a local CLI session's first turn, without forwarding the conversation."""
     if (event.get("platform") != "cli" or event.get("is_first_turn") is not True
@@ -277,13 +409,29 @@ def _opening(session_id, turn_id, event):
         cwd = _cwd()
     except (OSError, RuntimeError, ValueError):
         return ""
-    record = _send("--agent-reminder", None, "--agent", "hermes", timeout=2, cwd=cwd) or {}
+    digest = hashlib.sha256(session_id.encode("utf-8", "surrogatepass")).hexdigest()
+    record = _send("--agent-reminder", None, "--agent", "hermes", timeout=2, cwd=cwd, session_digest=digest) or {}
     enabled, count, text = record.get("automatic_notices"), record.get("count"), record.get("reminder")
     valid = type(enabled) is bool and type(count) is int and count >= 0 and isinstance(text, str)
     reminder = text.strip() if valid and enabled and count else ""
-    # Keep the outcome observable without recording the session, proposal, skill or user message.
-    outcome = "delivered" if reminder else "silent" if valid else "unavailable"
-    logging.getLogger(__name__).info("Skill-Forge opening pid=%d result=%s", os.getpid(), outcome)
+    # Older engines provide model context only. A null token still authorizes direct output
+    # when the history store is unavailable, but there is no receipt to acknowledge.
+    outcome = "context" if reminder else "silent" if valid else "unavailable"
+    if reminder and "delivery" in record:
+        token = record["delivery"]
+        if ((token is None or isinstance(token, str) and re.fullmatch(r"[a-f0-9]{32}", token))
+                and _safe_line(text, count)):
+            outcome = _emit(text)
+            if token and outcome != "unconfirmed":
+                _send("--notice-receipt", None, token, "--channel", "hermes", "--outcome", outcome,
+                      timeout=2, cwd=cwd)
+            reminder += (" Skill-Forge handles the opening reminder separately. Do not repeat it unprompted. "
+                         "If asked about the opening, use only the IDs above.")
+        else:
+            reminder, outcome = "", "unavailable"
+    # No session, proposal, skill, receipt token or user message in the log.
+    if outcome not in ("failed", "unconfirmed"):  # The logger may share the broken or blocked pipe.
+        _log_opening(outcome)
     return reminder
 
 

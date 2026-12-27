@@ -58,6 +58,12 @@ class Preferences(KitEnvCase):
         self.assertEqual(json.loads((self.data / "preferences.json").read_text(encoding="utf-8")),
                          {"notice": "off", "second-opinion": "on"})
 
+    def test_desktop_preference_also_applies_outside_macos(self):
+        os.environ.pop("SKILLFORGE_NOTICE", None)
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertIn("notice  on", self.run_cli("notice", "on")[1])
+            self.assertIn("notice  off", self.run_cli("notice", "off")[1])
+
     def test_without_arguments_it_shows_the_current_choices(self):
         code, text, _ = self.run_cli()
         self.assertEqual(code, 0)

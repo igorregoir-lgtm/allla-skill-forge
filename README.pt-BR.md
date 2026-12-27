@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.17.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 2.18.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.17.0?
+### O que mudou no Skill-Forge 2.18.0?
+
+**Veja o que aguarda sua decisão mesmo quando o agente responde com uma palavra.** O Hermes e o Antigravity podem mostrar o lembrete direto no terminal. Se registrar uma falha no envio, o Skill-Forge confere se a proposta ainda precisa da sua atenção antes de tentar um único aviso na tela do Mac, Windows ou Linux. [Confira por onde o aviso passou](docs/review-coverage.md#opening-reminders).
+
+**Confira se o aviso chegou.** O histórico local mostra por onde o lembrete passou e quando foi possível confirmar sua exibição. Se dois agentes tentarem avisar sobre a mesma proposta ao mesmo tempo, o kit agrupa os avisos de reserva.
+
+### No Skill-Forge 2.17.0
 
 **Retome de onde parou.** Com as [integrações ativas](docs/review-coverage.md), o Grok Build, o Claude Code, o Antigravity e o Hermes no terminal consultam as propostas ao iniciar uma conversa. Escolha **Adiar** e os agentes que compartilham a fila suspendem os avisos sobre aquela versão por quatro horas. As outras propostas continuam chegando.
 
@@ -298,7 +304,8 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Motor Python 3.9+ | `engine/proposal_review.py` | Apresenta a recomendação e confere se o parecer fornecido corresponde à proposta |
 | Motor Python 3.9+ | `engine/second_opinion.py` | Pede a um modelo de outra empresa que conteste a proposta. Desligado até você ligar |
 | Motor Python 3.9+ | `engine/mac_notice.py` | Mostra a proposta pendente sobre o agente em uso no macOS |
-| Motor Python 3.9+ | `engine/preferences.py` | Mostra, liga ou desliga a segunda opinião e o aviso do macOS |
+| Motor Python 3.9+ | `engine/notice_delivery.py`, `engine/notice_channels.py` e `engine/desktop_notice.py` | Registram a entrega dos lembretes e tentam avisar pela área de trabalho se o envio falhar |
+| Motor Python 3.9+ | `engine/preferences.py` | Controla a segunda opinião e os avisos na área de trabalho |
 | Motor Python 3.9+ | `engine/skills_doctor.py` | Valida cabeçalho YAML, scripts locais e atalhos; avisa quando um comando que a skill chama muitas vezes não está no `PATH` |
 | Motor Python 3.9+ | `engine/skills_link.py` | Criador seguro de atalhos simbólicos por skill com verificação de colisões |
 | Motor Python 3.9+ | `engine/project_rules.py` | Inclui, atualiza ou remove as regras de avaliação no arquivo de instruções escolhido |
@@ -322,7 +329,7 @@ Os relatórios ficam em `$SKILLFORGE_DATA/local-steward/` (por padrão, `~/.skil
 | Criação do teste que falta quando a proposta oferece o uso do Codex | Codex CLI | Codex CLI | Codex CLI | Codex CLI |
 | Segundo agente para revisão independente | Opcional | Opcional | Opcional | Opcional |
 | Segunda opinião do modelo de outra empresa | Opcional. Codex | Opcional. Codex | Opcional. Só pode baixar a recomendação | Opcional. Claude para o Codex e o Grok Build. No Hermes, só pode baixar a recomendação |
-| Lembretes de abertura | Sim | Sim, com contagem | — | Grok Build e Hermes com as integrações |
+| Lembretes de abertura | Terminal ou aplicativo | Mensagem da sessão | — | Notificação do Grok Build e terminal do Hermes com as integrações |
 | Aviso no macOS | Sim | Sim | Sim | Codex, Grok Build e Hermes em terminal compatível |
 | `skills_doctor`, `stocktake` e `SKILL-LOG` | Nativo | Nativo | Nativo | Nativo |
 
@@ -357,7 +364,7 @@ python3 engine/preferences.py second-opinion off
 
 **No macOS, um pequeno cartão permite que você continue trabalhando.** Ele pode aparecer sobre o Codex, o Antigravity, o Claude Code, o Cursor ou um terminal compatível em que um agente esteja rodando, inclusive o Grok Build e o Hermes. Mostra o que muda, por quê, a recomendação e a principal objeção, quando disponível. **Ler e decidir** abre a janela de revisão. **Adiar** silencia aquela versão por quatro horas.
 
-O aviso não envia nada para fora e vem ligado no macOS. Nos outros sistemas ele não abre. Para desligar ou religar, use um destes comandos.
+O cartão de revisão fica no Mac. A mesma preferência controla o aviso de reserva no macOS, no Windows e no Linux. Ambos vêm ligados. Se você desligá-los, os lembretes no aplicativo e no terminal continuam disponíveis.
 
 ```bash
 python3 engine/preferences.py notice off
@@ -368,7 +375,11 @@ python3 engine/preferences.py notice on
 
 **O agente continua aprendendo durante o ensaio.** No macOS, no Windows e no Linux, as propostas de uma fila temporária ficam fora dos lembretes de abertura, da contagem do Claude Code e da segunda opinião automática. No Mac, o cartão flutuante também fica fechado. Use `--pending` para consultar a lista completa e `--review` para abrir a revisão.
 
-**Veja o que precisa da sua decisão.** Com as [integrações ativas](docs/review-coverage.md), o Grok Build, o Claude Code e o Antigravity recebem na abertura a quantidade e até três identificadores de propostas. O Grok Build exibe uma notificação na abertura. O Claude Code recebe um aviso para exibir e passa o lembrete ao agente. No terminal local do Hermes, o primeiro pedido da conversa dispara uma única consulta. O Hermes recebe a orientação de usar só os identificadores informados pelo Skill-Forge e ignorar nomes de outras conversas.
+**Veja o que precisa da sua decisão.** Com as [integrações ativas](docs/review-coverage.md#opening-reminders), o lembrete mostra a quantidade e até três códigos de proposta. O Grok Build registra uma notificação e o Claude Code recebe uma mensagem de abertura. O Antigravity envia o aviso ao aplicativo ou escreve direto no terminal. No Hermes local, a primeira pergunta aciona a mensagem no terminal. Você não precisa pedir ao agente que repita a lista.
+
+**O aviso chegou?** Rode `python3 engine/session_learning.py --notice-history --json` para ver as últimas tentativas. Por exemplo, `emitted` indica que o kit enviou a mensagem. A escrita no terminal ou uma janela visível pode confirmar `displayed`. Nenhum desses estados comprova que alguém leu. No Grok Build, use `--notice-history --grok-session UUID` com o identificador da sessão para consultar o registro do próprio aplicativo.
+
+**Um único aviso de reserva se o envio falhar.** O Skill-Forge agrupa falhas simultâneas da mesma proposta e confere de novo se houve decisão, alteração ou adiamento. Sem acesso ao histórico local, o kit ainda envia o lembrete direto, mas não consegue acionar o aviso de reserva. A simples falta de confirmação nunca dispara outro aviso. Mesmo sem uma área de trabalho disponível, você pode consultar a fila. O agente continua avaliando as skills e propondo melhorias.
 
 Ao escolher **Adiar**, você silencia aquela versão por quatro horas em todos os agentes que compartilham a fila. As demais propostas continuam chegando. Para conferir, rode `python3 engine/session_learning.py --pending --json` (no Windows, use `py -3`). O campo `pending` conta tudo o que aguarda decisão. O campo `notice_count` conta o que pode aparecer agora. Uma proposta real de criação de teste funcional segue as mesmas regras de qualquer outra melhoria.
 
@@ -514,7 +525,10 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_HIGH_IMPACT` | não definida | Nomes das skills sensíveis, separados por vírgulas, para propor um teste após uma tarefa confirmada |
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
-| `SKILLFORGE_NOTICE` | não definida (ligado no macOS) | `off` mantém fechado o aviso do macOS. Prevalece sobre a escolha gravada |
+| `SKILLFORGE_NOTICE` | não definida (ligado) | `off` desliga o cartão do Mac e o aviso de reserva na área de trabalho. Prevalece sobre a escolha gravada |
+| `GROK_HOME` | `~/.grok` | Local de consulta da sessão do Grok que você selecionar |
+| `SKILLFORGE_HERMES_SESSION` | interna | O plugin do Hermes fornece uma identificação resumida da sessão para evitar repetições |
+| `DISPLAY`, `WAYLAND_DISPLAY` e `DBUS_SESSION_BUS_ADDRESS` | definidas pelo Linux | Identificam a tela e o serviço local de notificações |
 | `GROK_HOOK_EVENT` | definida pelo Grok Build | Identifica o evento atual, como a abertura da conversa. Você não precisa configurá-la. |
 | `SKILLFORGE_HERMES_PID` | uso interno | A integração do Hermes identifica seu processo para o cartão do Mac nesta sessão. Você não precisa configurar nada. |
 | `SKILLFORGE_REHEARSAL` | não definida | `1` pausa os lembretes, a contagem automática, o cartão do Mac e as segundas opiniões nesta sessão. Use uma fila separada. |

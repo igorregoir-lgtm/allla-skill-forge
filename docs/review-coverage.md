@@ -62,7 +62,26 @@ The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read
 
 With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. Grok Build reads the top-level `systemMessage` as a user notification. Its model may not see that notification. Claude Code also receives the reminder in the session context. The message is separate from the review instruction. It does not require a persistent status bar extension.
 
-The Hermes plugin runs `--agent-reminder --agent hermes` on the first turn of a local CLI session. This check receives no user prompt. It has a two-second timeout. Missing or invalid results never imply a pending decision. An unavailable check leaves the rest of the workflow running. The plugin records only the process ID and delivery status in its opening log entry. Reopen the client after updating the plugin.
+Antigravity sends `metadata.user_markdown` to the app on the first invocation of the main conversation. Its CLI writes to its own foreground terminal or attached Windows console. The Hermes plugin runs `--agent-reminder --agent hermes` on the first prompt of a local CLI session. It writes a validated line to `stderr`, keeping JSON output separate. Both can work even if the model answers with one word. Hermes sends a session fingerprint and no prompt to the check. The check and its receipt each have a two-second timeout. If a redirected error stream is full, the plugin limits its wait. An uncertain write does not trigger a backup alert. Its opening log contains only the process ID and delivery status. Restart Hermes after updating the plugin.
+
+### Trace a reminder
+
+Run `python3 engine/session_learning.py --notice-history --json` (on Windows, replace `python3` with `py -3`). The local history shows up to 50 recent attempts with times, agent, channels and up to three proposal IDs. It omits prompts, proposal bodies and raw session IDs. A missing or read-only history store does not stop direct reminders, assessments or proposals.
+
+| State | What the evidence shows |
+|---|---|
+| `identified`, `forwarded` | The kit selected eligible proposals and then started a delivery attempt. Neither state confirms a write. |
+| `emitted` | The message was written to a client, pipe or notification service. The client controls what appears. |
+| `displayed` | The terminal accepted the line or a window passed the visibility check. This does not prove anyone read it. |
+| `annotated` | Grok Build recorded the notification in the selected session. |
+| `failed`, `recovering` | A delivery failed and a separate worker can try a desktop alert once. |
+| `grouped`, `superseded` | A recent or ongoing attempt shares these versions, or the original versions no longer qualify. Grouping alone does not prove delivery. |
+| `unavailable`, `unconfirmed` | The desktop was unavailable or visibility could not be verified. |
+| `expired` | The queue check took too long. The worker discarded the stale alert. |
+
+If Grok Build restricts writes, run `python3 engine/session_learning.py --notice-history --grok-session UUID --json` with the exact session ID. This reads only the start of that session's local log. No annotation there means the check cannot confirm delivery.
+
+A confirmed failure can trigger one brief, noninteractive desktop alert. The worker checks the current queue and the shared four-hour postponement again. It groups overlapping failures for the same version within 12 seconds. Silence, a missing receipt and a successful pipe write never trigger a retry. On Linux, a window needs Tk and X11. Where only `notify-send` is available, a successful send counts as `emitted`. The alert cannot approve, reject or postpone anything. Set `SKILLFORGE_NOTICE=off` to disable it and the Mac card without affecting learning.
 
 Use `--pending --json` to inspect the queue without starting follow-up. `automatic_notices` reports whether the queue permits automatic reminders. `notice_count` excludes postponed versions. `pending` and `items` still include them. The Mac card and optional second opinion have their own switches.
 

@@ -121,11 +121,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         except OSError as exc:
             print("Choice NOT saved (%s)" % type(exc).__name__, file=sys.stderr)
             return EXIT_ERROR
-    import mac_notice
     import second_opinion
 
     print("second-opinion  " + ("on" if second_opinion.enabled() else "off"))
-    print("notice  " + ("on" if mac_notice.enabled() else "off"))
+    print("notice  " + (choice("notice", os.environ.get("SKILLFORGE_NOTICE")) or "on"))
     print("reviewer  " + (reviewer() or "asked in the next review"))
     for name, variable in (("SKILLFORGE_SECOND_OPINION", os.environ.get("SKILLFORGE_SECOND_OPINION")),
                            ("SKILLFORGE_NOTICE", os.environ.get("SKILLFORGE_NOTICE"))):

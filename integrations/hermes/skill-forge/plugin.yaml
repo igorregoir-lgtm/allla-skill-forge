@@ -1,6 +1,6 @@
 name: skill-forge
-version: 1.0.0
-description: "Observe skill use and execution results, protect active skills and request a review at turn end."
+version: 1.1.0
+description: "Show review reminders in the terminal, track skill use and results, protect active skills and request a review at turn end."
 provides_hooks:
   - pre_llm_call
   - pre_tool_call
