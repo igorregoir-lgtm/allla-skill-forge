@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -287,7 +288,6 @@ def _discarded_or_merged(fd, interactive):
         # Windows pipes can all report the same inode. NUL can look like a terminal.
         import ctypes
         import msvcrt
-        import stat
 
         handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
         if stat.S_ISCHR(os.fstat(fd).st_mode):
@@ -300,6 +300,63 @@ def _discarded_or_merged(fd, interactive):
                                 or sys.stdout is not None and os.path.samefile(fd, sys.stdout.fileno()))
 
 
+def _emit_pipe(fd, text):
+    """Bound a blocking pipe write without changing Hermes's descriptor or leaving a late writer."""
+    writer = """
+import os, sys
+data = sys.stdin.buffer.read()
+try:
+    written = os.write(1, data)
+except OSError:
+    sys.exit(2)
+sys.exit(0 if written == len(data) else 3)
+"""
+    try:
+        result = subprocess.run(
+            [sys.executable or "python3", "-I", "-S", "-B", "-c", writer],
+            input=(text + "\n").encode("utf-8"), stdout=fd, stderr=subprocess.DEVNULL,
+            timeout=0.6, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.SubprocessError:
+        # run() kills and waits for the writer on timeout. It may already have written the line.
+        return "unconfirmed"
+    except (OSError, ValueError):
+        return "failed"
+    return {0: "emitted", 2: "failed"}.get(result.returncode, "unconfirmed")
+
+
+def _background_write_blocked(fd):
+    if os.name == "nt":
+        return False
+    import termios
+
+    try:
+        return bool(termios.tcgetattr(fd)[3] & termios.TOSTOP and os.tcgetpgrp(fd) != os.getpgrp())
+    except (OSError, termios.error):
+        return True
+
+
+def _log_opening(outcome):
+    # Never let an INFO handler write back into a blocked stream, even on an empty queue.
+    logger = logging.getLogger(__name__)
+    if not logger.isEnabledFor(logging.INFO):
+        return
+    current = logger
+    while current:
+        for handler in current.handlers:
+            if handler.level > logging.INFO or not isinstance(handler, logging.StreamHandler):
+                continue
+            try:
+                fd = handler.stream.fileno()
+                if not stat.S_ISREG(os.fstat(fd).st_mode) and (
+                        not os.isatty(fd) or _background_write_blocked(fd)):
+                    return
+            except (AttributeError, OSError, TypeError, ValueError):
+                return
+        current = current.parent if current.propagate else None
+    logger.info("Skill-Forge opening pid=%d result=%s", os.getpid(), outcome)
+
+
 def _emit(text):
     """Keep stdout valid for stream-json. A successful pipe write proves emission only."""
     stream = sys.stderr
@@ -310,10 +367,20 @@ def _emit(text):
     except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
         interactive = False
     try:
-        if _discarded_or_merged(stream.fileno(), interactive):
-            return "failed"
+        fd = stream.fileno()
     except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
-        pass  # A text stream supplied by the host may have no descriptor.
+        fd = None  # A text stream supplied by the host may have no descriptor.
+    if fd is not None:
+        try:
+            if _discarded_or_merged(fd, interactive):
+                return "failed"
+            if interactive and _background_write_blocked(fd):
+                return "failed"
+            mode = os.fstat(fd).st_mode
+            if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode):
+                return _emit_pipe(fd, text)
+        except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+            return "unconfirmed"
     try:
         line = text + "\n"
         written = stream.write(line)
@@ -355,7 +422,7 @@ def _opening(session_id, turn_id, event):
         if ((token is None or isinstance(token, str) and re.fullmatch(r"[a-f0-9]{32}", token))
                 and _safe_line(text, count)):
             outcome = _emit(text)
-            if token:
+            if token and outcome != "unconfirmed":
                 _send("--notice-receipt", None, token, "--channel", "hermes", "--outcome", outcome,
                       timeout=2, cwd=cwd)
             reminder += (" Skill-Forge handles the opening reminder separately. Do not repeat it unprompted. "
@@ -363,7 +430,8 @@ def _opening(session_id, turn_id, event):
         else:
             reminder, outcome = "", "unavailable"
     # No session, proposal, skill, receipt token or user message in the log.
-    logging.getLogger(__name__).info("Skill-Forge opening pid=%d result=%s", os.getpid(), outcome)
+    if outcome not in ("failed", "unconfirmed"):  # The logger may share the broken or blocked pipe.
+        _log_opening(outcome)
     return reminder
 
 

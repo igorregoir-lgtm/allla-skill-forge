@@ -62,7 +62,7 @@ The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read
 
 With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. Grok Build reads the top-level `systemMessage` as a user notification. Its model may not see that notification. Claude Code also receives the reminder in the session context. The message is separate from the review instruction. It does not require a persistent status bar extension.
 
-Antigravity sends `metadata.user_markdown` to the app on the first invocation of the main conversation. Its CLI writes to its own foreground terminal or attached Windows console. The Hermes plugin runs `--agent-reminder --agent hermes` on the first prompt of a local CLI session. It writes a validated line to `stderr`, keeping JSON output separate. Both can work even if the model answers with one word. Hermes sends a session fingerprint and no prompt to the check. The check and its receipt each have a two-second timeout. Its opening log contains only the process ID and delivery status. Restart Hermes after updating the plugin.
+Antigravity sends `metadata.user_markdown` to the app on the first invocation of the main conversation. Its CLI writes to its own foreground terminal or attached Windows console. The Hermes plugin runs `--agent-reminder --agent hermes` on the first prompt of a local CLI session. It writes a validated line to `stderr`, keeping JSON output separate. Both can work even if the model answers with one word. Hermes sends a session fingerprint and no prompt to the check. The check and its receipt each have a two-second timeout. If a redirected error stream is full, the plugin limits its wait. An uncertain write does not trigger a backup alert. Its opening log contains only the process ID and delivery status. Restart Hermes after updating the plugin.
 
 ### Trace a reminder
 
@@ -70,13 +70,14 @@ Run `python3 engine/session_learning.py --notice-history --json` (on Windows, re
 
 | State | What the evidence shows |
 |---|---|
-| `identified`, `forwarded` | The kit found eligible proposals and then handed the reminder to a channel. |
+| `identified`, `forwarded` | The kit selected eligible proposals and then started a delivery attempt. Neither state confirms a write. |
 | `emitted` | The message was written to a client, pipe or notification service. The client controls what appears. |
 | `displayed` | The terminal accepted the line or a window passed the visibility check. This does not prove anyone read it. |
 | `annotated` | Grok Build recorded the notification in the selected session. |
 | `failed`, `recovering` | A delivery failed and a separate worker can try a desktop alert once. |
-| `grouped`, `superseded` | Another alert covered the same versions or the original versions no longer qualify. |
+| `grouped`, `superseded` | A recent or ongoing attempt shares these versions, or the original versions no longer qualify. Grouping alone does not prove delivery. |
 | `unavailable`, `unconfirmed` | The desktop was unavailable or visibility could not be verified. |
+| `expired` | The queue check took too long. The worker discarded the stale alert. |
 
 If Grok Build restricts writes, run `python3 engine/session_learning.py --notice-history --grok-session UUID --json` with the exact session ID. This reads only the start of that session's local log. No annotation there means the check cannot confirm delivery.
 

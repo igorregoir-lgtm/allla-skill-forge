@@ -39,11 +39,16 @@ def _database(*, read_only=False):
     try:
         db.row_factory = sqlite3.Row
         if not read_only:
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS deliveries (
                 token TEXT PRIMARY KEY, agent TEXT, session TEXT, versions TEXT, ids TEXT,
                 started REAL, state TEXT, events TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS recent ON deliveries(started)")
+            db.execute("""CREATE TABLE IF NOT EXISTS shared (
+                follower TEXT REFERENCES deliveries(token) ON DELETE CASCADE,
+                leader TEXT REFERENCES deliveries(token) ON DELETE CASCADE,
+                version TEXT, PRIMARY KEY(follower, version))""")
         yield db
         db.commit()
     finally:
@@ -71,11 +76,20 @@ def reserve(agent, session, items, identify):
                           (SELECT token FROM deliveries ORDER BY started DESC LIMIT 50)""",
                        (now - notice_state.SNOOZE_S,))
             seen = set()
-            for row in db.execute("""SELECT versions, state, started FROM deliveries
+            for row in db.execute("""SELECT token, versions, state, started FROM deliveries
                                      WHERE agent=? AND session=? AND started>?""",
                                   (agent, fingerprint, now - notice_state.SNOOZE_S)):
-                if row["state"] in ("emitted", "displayed", "grouped") or now - row["started"] < RECEIPT_SECONDS:
+                reserved = now - row["started"] < RECEIPT_SECONDS
+                if reserved or row["state"] in ("emitted", "displayed"):
                     seen.update(json.loads(row["versions"]))
+                # A concurrent worker may have failed or shown only a subset after a vote.
+                # Only its final, demonstrably delivered versions count beyond the short lease.
+                for shared in db.execute("""SELECT s.version, d.versions, d.state FROM shared s
+                        JOIN deliveries d ON d.token=s.leader
+                        WHERE s.follower=?""", (row["token"],)):
+                    if reserved or (shared["state"] in ("displayed", "emitted")
+                                    and shared["version"] in json.loads(shared["versions"])):
+                        seen.add(shared["version"])
             fresh = [item for item in items if second_opinion.version(item) not in seen]
             if not fresh:
                 return None, []
@@ -92,7 +106,9 @@ def reserve(agent, session, items, identify):
 def _live(db, token, agent, state):
     row = db.execute("SELECT * FROM deliveries WHERE token=?", (token,)).fetchone()
     if (row and (agent is None or row["agent"] == agent) and row["state"] == state
-            and 0 <= time.time() - row["started"] < RECEIPT_SECONDS):
+            and (state == "recovering" or 0 <= time.time() - row["started"] < RECEIPT_SECONDS)):
+        # Only the claimed desktop worker can finish after expiry. External receipts
+        # always require "forwarded" and remain subject to the deadline.
         return row
     return None
 
@@ -119,9 +135,9 @@ def _advance(token, agent, channel, previous, state, *, shown=None):
 def forward(token, agent, channel):
     if _advance(token, agent, channel, "identified", "forwarded"):
         return True
-    # On a detached CLI with desktop notifications off, still pass the text to the host.
-    return (agent == "antigravity" and channel == "user_markdown" and not desktop_enabled()
-            and _advance(token, agent, channel, "failed", "forwarded"))
+    # A detached CLI can still use host metadata if no desktop worker started.
+    return (agent == "antigravity" and channel == "user_markdown" and
+            any(_advance(token, agent, channel, old, "forwarded") for old in ("failed", "unavailable")))
 
 
 def desktop_enabled():
@@ -130,17 +146,18 @@ def desktop_enabled():
 
 
 def complete(token, agent, channel, outcome, detach):
-    """A missing receipt is not proof of failure. Only a confirmed failure may launch a retry."""
+    """Return (receipt recorded, desktop worker launched). Silence never launches a retry."""
     if outcome not in ("displayed", "emitted", "failed"):
-        return False
+        return False, False
     if not _advance(token, agent, channel, "forwarded", outcome):
-        return False
+        return False, False
     if outcome == "failed" and desktop_enabled():
         try:
             detach("--recover-notice=" + token)
+            return True, True
         except (subprocess.SubprocessError, *ERRORS):
             _advance(token, agent, "desktop", "failed", "unavailable")
-    return True
+    return True, False
 
 
 def _claim(token):
@@ -151,17 +168,22 @@ def _claim(token):
             return None
         versions = json.loads(row["versions"])
         since = time.time() - GROUP_SECONDS
-        for other in db.execute("SELECT versions,events FROM deliveries WHERE started>? AND token<>?",
+        for other in db.execute("SELECT token,versions,events FROM deliveries WHERE started>? AND token<>?",
                                 (since - RECEIPT_SECONDS, token)):
             last = json.loads(other["events"])[-1]
             if (last["channel"] == "desktop" and last["at"] >= since
                     and last["state"] in ("recovering", "displayed", "emitted")):
-                versions = [v for v in versions if v not in json.loads(other["versions"])]
+                covered = set(json.loads(other["versions"]))
+                db.executemany("INSERT INTO shared VALUES (?,?,?)",
+                               [(token, other["token"], v) for v in versions if v in covered])
+                versions = [v for v in versions if v not in covered]
         if not versions:
             _record(db, token, "desktop", "grouped")
             return None
+        # Later workers must not attribute another worker's versions to this one.
+        db.execute("UPDATE deliveries SET versions=? WHERE token=?", (json.dumps(versions), token))
         _record(db, token, "desktop", "recovering")
-        return row["agent"], versions
+        return row["agent"], versions, row["started"] + RECEIPT_SECONDS
 
 
 def recover(token, candidates, identify, reminder):
@@ -171,7 +193,7 @@ def recover(token, candidates, identify, reminder):
     claim = _claim(token)
     if not claim:
         return
-    agent, versions = claim
+    agent, versions, deadline = claim
     shown = {}
 
     def available():
@@ -181,7 +203,7 @@ def recover(token, candidates, identify, reminder):
         return {second_opinion.version(p): p for p in items} if allowed else {}
 
     def current():
-        return shown.keys() <= available().keys()
+        return time.time() < deadline and shown.keys() <= available().keys() and time.time() < deadline
 
     def finish(state):
         _advance(token, agent, "desktop", "recovering", state,
@@ -192,6 +214,9 @@ def recover(token, candidates, identify, reminder):
 
         queue = available()
         items = [queue[v] for v in versions if v in queue]
+        if time.time() >= deadline:
+            finish("expired")
+            return
         if not items:
             finish("superseded")
             return

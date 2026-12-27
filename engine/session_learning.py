@@ -1592,7 +1592,7 @@ def _notice_command(args) -> int:
         return EXIT_ERROR
     try:
         if args.notice_receipt:
-            recorded = notice_delivery.complete(args.notice_receipt, "hermes", "stderr", args.outcome, _detach)
+            recorded, _ = notice_delivery.complete(args.notice_receipt, "hermes", "stderr", args.outcome, _detach)
             print(json.dumps({"recorded": recorded}))
         elif args.recover_notice:
             notice_delivery.recover(args.recover_notice, _notice_candidates, _notice_id, _notice_text)
@@ -2734,9 +2734,10 @@ def cmd_agy_invocation() -> int:
                         import notice_delivery
                         notice_delivery.forward(token, "antigravity", "terminal")
                     outcome = notice_channels.terminal(text)
+                    recovering = False
                     if token:
-                        notice_delivery.complete(token, "antigravity", "terminal", outcome, _detach)
-                    if outcome == "failed" and (not token or not notice_delivery.desktop_enabled()):
+                        _, recovering = notice_delivery.complete(token, "antigravity", "terminal", outcome, _detach)
+                    if outcome == "failed" and not recovering:
                         message["metadata"] = {"user_markdown": text}
                     else:
                         token = None

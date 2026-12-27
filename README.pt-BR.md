@@ -60,7 +60,7 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-**Veja o que aguarda sua decisão mesmo quando o agente responde com uma palavra.** O Hermes e o Antigravity podem mostrar o lembrete direto no terminal. Se o envio falhar, o Skill-Forge confere se a proposta ainda precisa da sua atenção antes de tentar um único aviso na tela do Mac, Windows ou Linux. [Confira por onde o aviso passou](docs/review-coverage.md#opening-reminders).
+**Veja o que aguarda sua decisão mesmo quando o agente responde com uma palavra.** O Hermes e o Antigravity podem mostrar o lembrete direto no terminal. Se registrar uma falha no envio, o Skill-Forge confere se a proposta ainda precisa da sua atenção antes de tentar um único aviso na tela do Mac, Windows ou Linux. [Confira por onde o aviso passou](docs/review-coverage.md#opening-reminders).
 
 ### O que mudou no Skill-Forge 2.17.0?
 
@@ -375,7 +375,7 @@ python3 engine/preferences.py notice on
 
 **O aviso chegou?** Rode `python3 engine/session_learning.py --notice-history --json` para ver as últimas tentativas. Por exemplo, `emitted` indica que o kit enviou a mensagem. A escrita no terminal ou uma janela visível pode confirmar `displayed`. Nenhum desses estados comprova que alguém leu. No Grok Build, use `--notice-history --grok-session UUID` com o identificador da sessão para consultar o registro do próprio aplicativo.
 
-**Um único aviso de reserva se o envio falhar.** O Skill-Forge agrupa falhas simultâneas da mesma proposta e confere de novo se houve decisão, alteração ou adiamento. A simples falta de confirmação nunca dispara outro aviso. Mesmo sem uma área de trabalho disponível, você pode consultar a fila. O agente continua avaliando as skills e propondo melhorias.
+**Um único aviso de reserva se o envio falhar.** O Skill-Forge agrupa falhas simultâneas da mesma proposta e confere de novo se houve decisão, alteração ou adiamento. Sem acesso ao histórico local, o kit ainda envia o lembrete direto, mas não consegue acionar o aviso de reserva. A simples falta de confirmação nunca dispara outro aviso. Mesmo sem uma área de trabalho disponível, você pode consultar a fila. O agente continua avaliando as skills e propondo melhorias.
 
 Ao escolher **Adiar**, você silencia aquela versão por quatro horas em todos os agentes que compartilham a fila. As demais propostas continuam chegando. Para conferir, rode `python3 engine/session_learning.py --pending --json` (no Windows, use `py -3`). O campo `pending` conta tudo o que aguarda decisão. O campo `notice_count` conta o que pode aparecer agora. Uma proposta real de criação de teste funcional segue as mesmas regras de qualquer outra melhoria.
 

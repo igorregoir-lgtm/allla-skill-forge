@@ -60,7 +60,7 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-**See what’s waiting, even when the agent gives a one-word answer.** Hermes and Antigravity can show a reminder directly in your terminal. If delivery fails, Skill-Forge checks that the proposal still needs your attention before trying a single desktop alert on macOS, Windows or Linux. [Check where your reminder went](docs/review-coverage.md#opening-reminders).
+**See what’s waiting, even when the agent gives a one-word answer.** Hermes and Antigravity can show a reminder directly in your terminal. If Skill-Forge records a delivery failure, it checks that the proposal still needs your attention before trying a single desktop alert on macOS, Windows or Linux. [Check where your reminder went](docs/review-coverage.md#opening-reminders).
 
 ### What’s new in Skill-Forge 2.17.0?
 
@@ -375,7 +375,7 @@ python3 engine/preferences.py notice on
 
 **Did it get through?** Run `python3 engine/session_learning.py --notice-history --json` to see recent attempts. For example, `emitted` means the kit sent the message. A terminal write or visible window can confirm `displayed`. Neither tells you whether someone read it. For Grok Build, use `--notice-history --grok-session UUID` with the session ID to check the client's own record.
 
-**One backup alert if delivery fails.** Skill-Forge groups simultaneous failures for the same proposal and checks again for a decision, a change or a postponement. A missing confirmation alone never triggers another alert. Without an available desktop, you can still review the queue. Learning and proposals continue either way.
+**One backup alert if delivery fails.** Skill-Forge groups simultaneous failures for the same proposal and checks again for a decision, a change or a postponement. If local history is unavailable, direct reminders still work but the kit cannot start a backup alert. A missing confirmation alone never triggers another alert. Without an available desktop, you can still review the queue. Learning and proposals continue either way.
 
 **Later** silences reminders for that version across agents sharing the queue for four hours. Other proposals can still reach you. To check the difference, run `python3 engine/session_learning.py --pending --json` (on Windows, use `py -3`). `pending` counts everything awaiting a vote. `notice_count` counts what can appear now. A real proposal to add a functional test follows the same rules as any other improvement.
 

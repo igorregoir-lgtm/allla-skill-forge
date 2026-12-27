@@ -25,6 +25,14 @@ def _foreground(fd: int) -> bool:
     foreground = os.tcgetpgrp(fd)
     if foreground == os.getpgrp():
         return True
+    # A background write with TOSTOP set would suspend the hook before it replies.
+    import termios
+
+    try:
+        if termios.tcgetattr(fd)[3] & termios.TOSTOP:
+            return False
+    except termios.error:
+        return False
     # Antigravity can put a hook in its own process group.
     parent = os.getppid()
     return parent > 1 and os.getsid(parent) == os.getsid(0) and os.getpgid(parent) == foreground

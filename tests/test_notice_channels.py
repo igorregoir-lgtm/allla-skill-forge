@@ -59,7 +59,10 @@ if not select.select([master], [], [], 2)[0] or os.read(master, 1024) != b"test 
 
     @unittest.skipIf(os.name == "nt", "POSIX job control")
     def test_only_the_foreground_group_or_direct_parent_in_the_same_session(self):
-        with mock.patch.object(os, "open", return_value=7), mock.patch.object(os, "close"), \
+        import termios
+
+        with mock.patch.object(termios, "tcgetattr", return_value=[0] * 7) as flags, \
+                mock.patch.object(os, "open", return_value=7), mock.patch.object(os, "close"), \
                 mock.patch.object(os, "write", return_value=4) as write, \
                 mock.patch.object(os, "isatty", return_value=True) as tty, \
                 mock.patch.object(os, "tcgetpgrp", return_value=42), \
@@ -71,6 +74,10 @@ if not select.select([master], [], [], 2)[0] or os.read(master, 1024) != b"test 
             parent.assert_called_with(15)
             write.assert_called_once_with(7, b"abc\n")
             write.reset_mock()
+            flags.return_value[3] = termios.TOSTOP
+            self.assertEqual(channels.terminal("abc"), "failed")
+            write.assert_not_called()
+            flags.return_value[3] = 0
             parent.return_value = 45
             self.assertEqual(channels.terminal("abc"), "failed")
             parent.return_value = 42

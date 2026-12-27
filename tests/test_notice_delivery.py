@@ -243,6 +243,85 @@ class Delivery(KitEnvCase):
                 show.assert_called_once()
         self.assertEqual({item["state"] for item in self.history()}, {"displayed", "grouped"})
 
+    def test_grouping_waits_for_evidence_and_only_covers_the_versions_actually_shown(self):
+        import notice_delivery
+
+        self.propose("orders")
+        a, b = (self.hermes(s)["delivery"] for s in "ab")
+        for token in (a, b):
+            self.receipt(token, "failed")
+        pending = engine._pending_intact()
+        with mock.patch.dict(os.environ, SKILLFORGE_NOTICE="on"):
+            def during():
+                self.run_hook("--recover-notice", b)
+                return True, pending[:1]
+
+            with mock.patch("desktop_notice.show", return_value="displayed") as show:
+                notice_delivery.recover(a, during, engine._notice_id, engine._notice_text)
+                show.assert_called_once()
+        with mock.patch.object(time, "time", return_value=time.time() + 90):
+            reminder = self.hermes("b")["reminder"]
+            self.assertNotIn(pending[0]["slug"], reminder)
+            self.assertIn(pending[1]["slug"], reminder)
+
+    def test_partially_shared_versions_stay_reserved_while_both_workers_are_active(self):
+        import notice_delivery
+
+        a = self.hermes()["delivery"]
+        self.propose("orders")
+        b = self.hermes("b")["delivery"]
+        for token in (a, b):
+            self.receipt(token, "failed")
+        self.assertEqual(len(notice_delivery._claim(a)[1]), 1)
+        self.assertEqual(len(notice_delivery._claim(b)[1]), 1)
+        self.assertEqual(self.hermes("b")["count"], 0)
+        with mock.patch.object(time, "time", return_value=time.time() + 90):
+            self.assertEqual(self.hermes("b")["count"], 2)
+
+    def test_failed_shared_alert_does_not_hide_proposals_from_later_openings(self):
+        a, b = (self.hermes(s)["delivery"] for s in "ab")
+        for token in (a, b):
+            self.receipt(token, "failed")
+
+        def unavailable(*args):
+            self.run_hook("--recover-notice", b)
+            return "unavailable"
+
+        with mock.patch.dict(os.environ, SKILLFORGE_NOTICE="on"), \
+                mock.patch("desktop_notice.show", side_effect=unavailable) as show:
+            self.run_hook("--recover-notice", a)
+            show.assert_called_once()
+        with mock.patch.object(time, "time", return_value=time.time() + 90):
+            self.assertIn("invoices", self.hermes("b")["reminder"])
+
+    def test_queue_lookup_cannot_extend_a_recovery_deadline(self):
+        import notice_delivery
+
+        token = self.hermes()["delivery"]
+        self.receipt(token, "failed")
+        pending = engine._pending_intact()
+        with mock.patch.dict(os.environ, SKILLFORGE_NOTICE="on"), \
+                mock.patch("desktop_notice.show") as show, mock.patch.object(time, "time", return_value=time.time()) as now:
+            def slow():
+                now.return_value += notice_delivery.RECEIPT_SECONDS + 1
+                return True, pending
+
+            notice_delivery.recover(token, slow, engine._notice_id, engine._notice_text)
+            show.assert_not_called()
+            self.assertEqual(self.history()[0]["state"], "expired")
+
+    def test_detached_cli_keeps_host_output_if_recovery_did_not_start(self):
+        path = "home/antigravity-cli/sessions/trajectory.json"
+        with mock.patch.dict(os.environ, SKILLFORGE_NOTICE="on"), \
+                mock.patch("notice_channels.terminal", return_value="failed"), \
+                mock.patch.object(engine, "_follow_pending"), mock.patch.object(engine, "_detach", side_effect=OSError):
+            steps = self.agy(transcriptPath=path)
+            self.assertIn("user_markdown", str(steps))
+            self.assertEqual(self.history()[0]["state"], "emitted")
+            self.propose("orders")
+            with mock.patch("notice_delivery._advance", return_value=False):
+                self.assertIn("user_markdown", str(self.agy(transcriptPath=path)))
+
     def test_desktop_failure_never_repeats_or_suppresses_learning(self):
         token = self.hermes()["delivery"]
         self.receipt(token, "failed")

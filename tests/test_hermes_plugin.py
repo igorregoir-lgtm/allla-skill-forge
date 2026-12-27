@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from types import SimpleNamespace
@@ -178,34 +179,102 @@ class HermesPlugin(KitEnvCase):
                 self.assertEqual(run.call_count, 2)
                 self.assertEqual(run.call_args.args[0][-2:], ["--outcome", "failed"])
 
-    def test_real_stderr_pipe_merge_and_discard_keep_stream_json_intact(self):
-        self.install_sample()
+    def pipe_probe(self, target, timeout=10, *, silent=False):
         probe = """
-import importlib.util, json, sys
+import importlib.util, json, logging, sys, time
+if len(sys.argv) > 2:
+    logging.basicConfig(level=logging.INFO)
 spec = importlib.util.spec_from_file_location("plugin", sys.argv[1])
 plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
+record = json.load(sys.stdin)
 receipts = []
 def send(flag, event, *args, **kwargs):
     if flag == "--agent-reminder":
-        return json.loads(sys.argv[2])
+        return record
     if flag == "--notice-receipt":
         receipts.append(args[-1])
     return {}
 plugin._send = send
-plugin._reminder(session_id="probe", turn_id="test", platform="cli", is_first_turn=True)
-print(json.dumps({"receipts": receipts}))
+start = time.monotonic()
+result = plugin._reminder(session_id="probe", turn_id="test", platform="cli", is_first_turn=True)
+print(json.dumps({"receipts": receipts, "seconds": time.monotonic() - start,
+                  "review": "--reviewed" in result["context"]}))
 """
+        record = self.response(reminder=LINE, delivery=TOKEN) if not silent else self.response(count=0, reminder="")
+        flags = ["log-to-stderr"] if hasattr(target, "fileno") else []
+        return subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", probe, str(PLUGIN / "__init__.py"), *flags],
+                              env=self.env, cwd=self.home, input=record.stdout,
+                              stdout=subprocess.PIPE, stderr=target, encoding="utf-8", check=True, timeout=timeout)
+
+    def test_real_stderr_pipe_merge_and_discard_keep_stream_json_intact(self):
+        self.install_sample()
         for target, expected in ((subprocess.PIPE, "emitted"), (subprocess.STDOUT, "failed"),
                                  (subprocess.DEVNULL, "failed")):
             with self.subTest(target=target):
-                result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", probe,
-                                         str(PLUGIN / "__init__.py"), self.response(reminder=LINE, delivery=TOKEN).stdout],
-                                        env=self.env, cwd=self.home, stdout=subprocess.PIPE, stderr=target,
-                                        encoding="utf-8", check=True, timeout=10)
-                self.assertEqual(json.loads(result.stdout), {"receipts": [expected]})
+                result = self.pipe_probe(target)
+                self.assertEqual(json.loads(result.stdout)["receipts"], [expected])
                 if target == subprocess.PIPE:
                     self.assertEqual(result.stderr, LINE + "\n")
+
+    @unittest.skipIf(os.name == "nt", "POSIX job control")
+    def test_background_terminal_with_tostop_never_receives_a_write(self):
+        import termios
+
+        self.install_sample()
+        stream = mock.Mock()
+        stream.isatty.return_value = True
+        stream.fileno.return_value = 55
+        with mock.patch.object(sys, "stderr", stream), mock.patch.object(os, "tcgetpgrp", return_value=5), \
+                mock.patch.object(os, "getpgrp", return_value=10), \
+                mock.patch.object(os, "fstat", return_value=mock.Mock(st_mode=0o020000)), \
+                mock.patch.object(termios, "tcgetattr", return_value=[0, 0, 0, termios.TOSTOP]):
+            self.assertEqual(self.plugin._emit(LINE), "failed")
+            stream.write.assert_not_called()
+
+    def test_broken_pipe_is_a_confirmed_failure(self):
+        self.install_sample()
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as sink:
+            result = self.pipe_probe(sink)
+        self.assertEqual(json.loads(result.stdout)["receipts"], ["failed"])
+
+    def test_full_stderr_pipe_never_stalls_the_turn_or_triggers_a_second_notice(self):
+        self.install_sample()
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as source:
+            with os.fdopen(writer, "wb") as sink:
+                # Fill only the fixture. Give the plugin a normal blocking pipe with no active reader.
+                if os.name == "nt":
+                    import ctypes
+                    import msvcrt
+
+                    size = ctypes.c_ulong()
+                    handle = ctypes.c_void_p(msvcrt.get_osfhandle(reader))
+                    self.assertTrue(ctypes.windll.kernel32.GetNamedPipeInfo(handle, None, None,
+                                                                            ctypes.byref(size), None))
+                    self.assertGreater(size.value, 0)
+                    filled = os.write(writer, b"x" * size.value)
+                else:
+                    os.set_blocking(writer, False)
+                    filled = 0
+                    try:
+                        while True:
+                            filled += os.write(writer, b"x" * 4096)
+                    except BlockingIOError:
+                        os.set_blocking(writer, True)
+                self.assertGreater(filled, 0)
+                result = self.pipe_probe(sink, timeout=4)
+                empty = self.pipe_probe(sink, timeout=4, silent=True)
+                self.assertTrue(json.loads(empty.stdout)["review"])
+                if os.name != "nt" or sys.version_info >= (3, 12):
+                    self.assertTrue(os.get_blocking(writer))
+            report = json.loads(result.stdout)
+            self.assertTrue(report["review"])
+            self.assertLess(report["seconds"], 2)
+            self.assertEqual(report["receipts"], [])
+            self.assertEqual(source.read(), b"x" * filled)
 
     def test_skip_subagents_nonlocal_clients_resumes_and_incomplete_events(self):
         self.install_sample()
