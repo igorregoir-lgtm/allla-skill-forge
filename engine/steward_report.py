@@ -240,6 +240,53 @@ def render(language, data, last, errors, warnings, locations, activity, limit):
             if len(rows) > 8:
                 activity_text += ("<details><summary>" + tr("Other skills", "Outras skills")
                                   + f" · {len(rows) - 8}</summary>" + table(headings, rows[8:]) + "</details>")
+    if "effects" in activity:
+        activity_text += "<h3>" + tr("What happened after changes?", "O que aconteceu depois das melhorias?") + "</h3>"
+        report = activity["effects"]
+        if report is None:
+            activity_text += tr("History unavailable for comparison.", "Histórico indisponível para comparação.")
+        else:
+            labels = {
+                "improved": tr("Improvement observed", "Melhora observada"),
+                "observing": tr("Observing", "Em observação"),
+                "partial": tr("Partial improvement", "Melhora parcial"),
+                "recurring": tr("Issue recurred", "Problema recorrente"),
+            }
+            effects = [r for r in report["items"] if r["skill"] in items and r["status"] in labels]
+            if effects:
+                activity_text += "<p>" + tr(
+                    "Failures in comparable tasks for each installed change, across the available history.",
+                    "Falhas em tarefas comparáveis por alteração instalada, em todo o histórico disponível."
+                ) + "</p>"
+                def rate(values):
+                    return tr(f"{values[0]} of {values[1]}", f"{values[0]} de {values[1]}") if values[1] else "—"
+                rows = [(r["skill"] + " · " + r["proposal"], r["agent"], rate(r["before"]),
+                         rate(r["after"]), labels[r["status"]]) for r in effects]
+                headings = ["Skill", tr("Agent","Agente"), tr("Before","Antes"), tr("After","Depois"), tr("Finding","Resultado")]
+                activity_text += table(headings,rows[:8])
+                if len(rows)>8:
+                    activity_text += "<details><summary>" + tr("More checks","Mais verificações") + "</summary>" + table(headings,rows[8:]) + "</details>"
+            else:
+                activity_text += tr("No comparable failures yet. Use alone does not establish improvement.",
+                                    "Ainda não há falhas comparáveis. O uso por si só não comprova melhora.")
+            changes = {r["proposal"]: r for r in report["items"]
+                       if r["skill"] in items and any(r["tasks"])}
+            if changes:
+                def usage_cell(row, idx):
+                    reviewed = sum(sum(pair[idx].values()) for pair in row["reviews"].values())
+                    return tr(f'{reviewed} of {row["tasks"][idx]}', f'{reviewed} de {row["tasks"][idx]}')
+                headings = [tr("Installed change", "Melhoria instalada"),
+                            tr("Previous version", "Versão anterior"), tr("New version", "Versão nova")]
+                rows = [(r["proposal"], usage_cell(r, 0), usage_cell(r, 1)) for r in changes.values()]
+                activity_text += ("<details><summary>" +
+                                  tr("Tasks with a review by version", "Tarefas com avaliação por versão") +
+                                  "</summary><p>" +
+                                  tr("Only identified versions count. These are activity figures.",
+                                     "Só entram versões identificadas. Os números mostram a atividade.") +
+                                  "</p>" + table(headings, rows) + "</details>")
+            unknown = sum(r["status"] == "no_evidence" and r["skill"] in items for r in report["items"])
+            activity_text += "<p>" + tr(f"Changes without a comparable baseline: {unknown}.",
+                                         f"Melhorias sem referência comparável: {unknown}.") + "</p>"
     lengths = tr(f"Review files with {limit} lines or more. Length alone does not indicate a defect.",
                  f"Revise arquivos com {limit} linhas ou mais. O tamanho por si só não indica defeito.")
     if long_files:

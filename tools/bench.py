@@ -41,7 +41,7 @@ MEASURED_FILES = (
     "kit_io.py", "skills_link.py", "stocktake.py", "usage.py", "task_reviews.py", "review_hooks.py", "proposal_review.py",
     "review_window.py", "work_sources.py", "functional_tests.py", "functional_cases.py",
     "test_author.py", "test_preparation.py", "proposal_acceptance.py", "approval_continuity.py", "routing_rules.py", "failure_evidence.py",
-    "outcome_review.py", "decision_text.py", "review_facts.py", "edit_effectiveness.py", "tool_events.py",
+    "vault_effects.py", "effect_tracking.py", "later_effects.py", "outcome_review.py", "decision_text.py", "review_facts.py", "edit_effectiveness.py", "tool_events.py",
     "second_opinion.py", "mac_notice.py", "notice_state.py", "preferences.py",
 )
 

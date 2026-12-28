@@ -58,9 +58,12 @@ def check_names(task: str, skill: str) -> None:
 def record_use(
     task: str, skill: str, session: str, harness: str, via: str, ts: str, *, store: str = "", observation: dict | None = None, observed_by_hook: bool = False
 ) -> dict:
+    import effect_tracking
+
     check_names(task, skill)
     event = {
         "event": "use",
+        "skill_version": effect_tracking.snapshot(paths.store_dir() / skill) if store else "",
         "task": task,
         "skill": skill,
         "session": session,
@@ -117,6 +120,7 @@ def _rows(*, store: str = "") -> dict:
                 "harness": event["harness"],
                 "via": event["via"],
                 "used_at": event["ts"],
+                "skill_version": event.get("skill_version",""),
                 "status": "missing",
                 "_store": event.get("store", ""),
                 "_observation": event.get("observation", {}),
@@ -202,6 +206,7 @@ def assess(
         return {k: v for k, v in row.items() if not k.startswith("_")}
     entry = {
         "event": "review",
+        "skill_version": row["skill_version"],
         "ts": ts,
         "task": task,
         "skill": skill,
@@ -246,7 +251,7 @@ def record_interruption(attempt: dict, ts: str, *, pt: bool = False) -> None:
     else:
         reason = ("O registro da proposta foi interrompido. A avaliação ficou inconclusiva."
                   if pt else "Proposal registration was interrupted. The review is inconclusive.")
-    event = dict(event="review", ts=ts, task=row["task"], skill=row["skill"], reviewer="local",
+    event = dict(event="review", ts=ts, skill_version=row["skill_version"], task=row["task"], skill=row["skill"], reviewer="local",
                  status="missing", registration=status, outcome="inconclusive", reason=reason, proposal="")
     facts = row["_observation"]
     finding = facts.get("finding")
@@ -257,7 +262,7 @@ def record_interruption(attempt: dict, ts: str, *, pt: bool = False) -> None:
 
 def record_check(row: dict, ts: str, reason: str, proposal: str = "") -> dict:
     """Caller holds the queue lock. An unverified outcome remains missing for coverage."""
-    event = dict(event="review", ts=ts, task=row["task"], skill=row["skill"], reviewer="local",
+    event = dict(event="review", ts=ts, skill_version=row["skill_version"], task=row["task"], skill=row["skill"], reviewer="local",
                  status="proposed" if proposal else "missing", reason=reason, proposal=proposal)
     ledger.append(_checked_journal(),event)
     return event

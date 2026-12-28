@@ -290,6 +290,20 @@ python3 engine/local_steward.py --remove
 
 **Read the numbers.** The first weekly edition sets the reference. The next shows added, changed and removed skills, including changes to supporting files. Usage compares the last seven days with the previous seven and flags missing records. Previews leave the comparison unchanged.
 
+### Did the improvement work on later tasks?
+
+Skill-Forge records the skill version at use time. If the skill changes before review, the assessment stays with the version used. The weekly report shows how many comparable tasks failed the same check before and after an installed change. To inspect one skill, run the command below.
+
+```sh
+python3 engine/session_learning.py --effectiveness --skill my-skill --json
+```
+
+Suppose a program leaves out the order date. After the fix, Skill-Forge checks for required fields in later complete outputs. If the date goes missing again, the follow-up suggestion names the earlier change and shows how often the problem occurred. You decide whether to accept it. Monitoring runs during ordinary work without `/skill-end`.
+
+The engine currently checks required JSON fields and unique identifier counts where the run provides enough evidence. It compares the same agent, collection, program and rule across adjacent versions. Repeated attempts count once per task. For other skills, you can compare usage and reviews by version. A favorable assessment alone cannot establish improvement.
+
+[How to read the results and understand the limits](docs/observed-effects.md#english)
+
 **Choose a source.** The kit verifies the Skill-Forge decision history. When you select `.agents/skills` with allla records in `.agents/.estado/aprendizado-sessao`, it reads the local allla usage log and proposals. It validates Markdown fields and flags incomplete records. Use `--source kit` or `--source allla` to pin the source. The queues stay separate.
 
 **Verify scripts.** Add `--project "/path/to/project"` to check references against a project directory. Repeat for other projects. The steward skips internal links and never executes skill scripts. For an allla installation you trust, `--trust-allla-doctor` authorizes running the local `.agents/bin/skills-doctor.py` checker for projects and shortcuts. Selecting a directory alone never runs that checker.

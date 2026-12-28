@@ -290,6 +290,20 @@ python3 engine/local_steward.py --remove
 
 **Como ler os números.** A primeira edição semanal serve de referência. A próxima mostra quais skills entraram, mudaram ou saíram, inclusive mudanças em arquivos de apoio. O relatório compara os últimos sete dias com os sete anteriores e informa quando faltam registros. A prévia não altera a comparação.
 
+### A melhoria funcionou nas tarefas seguintes?
+
+O Skill-Forge registra a versão da skill no momento do uso. Se ela mudar antes da avaliação, a tarefa continua vinculada à versão usada. O relatório semanal mostra quantas tarefas comparáveis apresentaram a mesma falha antes e depois de uma alteração instalada. Para consultar o histórico de uma skill, use o comando abaixo.
+
+```sh
+python3 engine/session_learning.py --effectiveness --skill my-skill --json
+```
+
+Imagine que um programa deixe de entregar a data de um pedido. Depois da correção, o motor confere a presença dos campos obrigatórios nas próximas saídas completas. Se a data voltar a faltar, o parecer da proposta complementar identifica a mudança anterior e informa quantas vezes o problema apareceu. Você decide sobre a nova proposta. O acompanhamento funciona durante o trabalho e dispensa o `/skill-end`.
+
+Hoje, o motor consegue conferir campos obrigatórios em JSON e contagens de identificadores únicos quando a execução permite verificar a regra. Compara o mesmo agente, acervo, programa e critério nas duas versões consecutivas. Várias execuções na mesma tarefa contam uma vez. Para outras skills, o histórico separa os usos e as avaliações por versão. Uma avaliação favorável, sozinha, não comprova um ganho.
+
+[Como interpretar os resultados e os limites da medição](docs/observed-effects.md#português)
+
 **Escolha a fonte.** O kit verifica o histórico de decisões do Skill-Forge. Se a pasta escolhida for `.agents/skills` com registros da allla em `.agents/.estado/aprendizado-sessao`, o robô lê os usos e as propostas locais da allla. Valida os campos dos arquivos Markdown e sinaliza dados incompletos. Use `--source kit` ou `--source allla` para fixar a fonte. As filas ficam separadas.
 
 **Verifique os scripts.** Acrescente `--project "/path/to/project"` para conferir referências em uma pasta de projeto. Repita a opção para outros projetos. O robô ignora atalhos internos e não executa scripts das skills. Em uma instalação da allla de sua confiança, `--trust-allla-doctor` autoriza executar o verificador local `.agents/bin/skills-doctor.py` para conferir projetos e atalhos. A escolha da pasta, sozinha, nunca ativa essa execução.
