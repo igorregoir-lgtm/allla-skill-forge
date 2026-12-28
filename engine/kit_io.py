@@ -81,14 +81,18 @@ def exclusive_lock(lock_path: Path, *, read_only: bool = False) -> Iterator[None
 
 
 @contextlib.contextmanager
-def try_lock(lock_path: Path) -> Iterator[bool]:
+def try_lock(lock_path: Path, *, existing: bool = False) -> Iterator[bool]:
     """Like exclusive_lock, but it never waits: False when another process already holds the lock.
-    Only POSIX is covered, which is where its one caller runs."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+b") as fh:
+    An existing lock can be taken even by clients with read-only queue access."""
+    if not existing:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "rb" if existing else "a+b") as fh:
         try:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif msvcrt is not None:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             yield False
         else:

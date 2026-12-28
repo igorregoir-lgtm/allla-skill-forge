@@ -60,7 +60,15 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.18.0?
+### Retome a conversa sem receber o mesmo aviso de novo
+
+**Volte direto ao que estava fazendo.** Imagine que você viu uma sugestão para melhorar um teste de importação e reabriu a conversa uma hora depois. O Skill-Forge consulta o histórico de entrega para evitar repetir a sugestão. Se o conteúdo mudar, a nova versão pode aparecer na hora.
+
+**Um aviso basta.** O Grok Build pode reconhecer o aviso que já apareceu naquela conversa. O Claude Code recebe a orientação de só mencionar o lembrete na resposta se você perguntar. Ao escolher **Adiar**, você ganha quatro horas sem avisos daquela versão no Grok Build, no Claude Code, no Hermes e no Antigravity que compartilham a mesma fila.
+
+**O aprendizado continua mesmo quando a pasta só permite leitura.** No macOS, Windows e Linux, o kit tenta guardar o recibo de entrega numa pasta temporária privada quando não consegue gravá-lo no local habitual. Se os dois locais estiverem indisponíveis, o aviso ainda pode chegar pelo próprio agente. Ele continua avaliando as skills e propondo melhorias. [Veja como o kit confere a entrega](docs/review-coverage.md#opening-reminders).
+
+### No Skill-Forge 2.18.0
 
 **Veja o que aguarda sua decisão mesmo quando o agente responde com uma palavra.** O Hermes e o Antigravity podem mostrar o lembrete direto no terminal. Se registrar uma falha no envio, o Skill-Forge confere se a proposta ainda precisa da sua atenção antes de tentar um único aviso na tela do Mac, Windows ou Linux. [Confira por onde o aviso passou](docs/review-coverage.md#opening-reminders).
 
@@ -526,7 +534,8 @@ O uso que o `stocktake.py scan` mostra (`7d`, `30d`) conta sessões, não leitur
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Use `off` para desativar a chamada automática ao Codex quando faltar o teste. O agente da conversa ainda pode prepará-lo. |
 | `SKILLFORGE_SECOND_OPINION` | não definida (desligada) | `on` permite que o Skill-Forge envie as propostas pendentes ao modelo de outra empresa. `off` interrompe o envio. As duas prevalecem sobre a escolha gravada por `engine/preferences.py`. Veja Dados e provedores |
 | `SKILLFORGE_NOTICE` | não definida (ligado) | `off` desliga o cartão do Mac e o aviso de reserva na área de trabalho. Prevalece sobre a escolha gravada |
-| `GROK_HOME` | `~/.grok` | Local de consulta da sessão do Grok que você selecionar |
+| `GROK_HOME` | `~/.grok` | Onde consultar os avisos locais da conversa atual do Grok ou da sessão que você selecionar |
+| `LOCALAPPDATA` | definida pelo Windows | O kit pode guardar recibos de entrega numa pasta privada dentro da pasta Temp do usuário |
 | `SKILLFORGE_HERMES_SESSION` | interna | O plugin do Hermes fornece uma identificação resumida da sessão para evitar repetições |
 | `DISPLAY`, `WAYLAND_DISPLAY` e `DBUS_SESSION_BUS_ADDRESS` | definidas pelo Linux | Identificam a tela e o serviço local de notificações |
 | `GROK_HOOK_EVENT` | definida pelo Grok Build | Identifica o evento atual, como a abertura da conversa. Você não precisa configurá-la. |

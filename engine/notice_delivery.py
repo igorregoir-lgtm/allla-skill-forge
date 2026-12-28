@@ -1,17 +1,21 @@
 """Short-lived delivery receipts for opening reminders. Never used to authorize a review or a vote."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
 import secrets
 import sqlite3
+import stat
 import subprocess
+import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+import kit_io
 import notice_state
 import paths
 import preferences
@@ -27,10 +31,75 @@ def _file() -> Path:
     return paths.state_dir() / "notices" / "delivery.sqlite3"
 
 
+def _private_dir():
+    # Windows TEMP may be shared. Use a directory inheriting the local user's profile ACL.
+    if os.name == "nt":
+        root = Path(os.environ["LOCALAPPDATA"]).resolve(strict=True)
+        if not root.is_relative_to(Path.home().resolve(strict=True)):
+            raise ValueError("No private profile")
+        root = root / "Temp"
+    else:
+        root = Path(tempfile.gettempdir()).resolve(strict=True)
+        info = root.stat()
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise ValueError("Unsafe temporary parent")
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(paths.state_dir())))).hexdigest()
+    return root / ("skill-forge-notices-" + key)
+
+
+def _fallback(*, create=False):
+    """An optional per-user, per-queue scratch area. Read-only lookups never create it."""
+    try:
+        folder = _private_dir()
+        if folder.parent.resolve(strict=True) != folder.parent:
+            return None
+        if create:
+            folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or folder.resolve(strict=True) != folder:
+            return None
+        if os.name == "nt":
+            if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return None
+        elif info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return None
+        return folder / "delivery.sqlite3"
+    except ERRORS:
+        return None
+
+
+def _denied(error):
+    if isinstance(error, OSError):
+        return isinstance(error, PermissionError) or error.errno == errno.EROFS
+    # A transaction may open successfully but reject the first DELETE or INSERT.
+    return isinstance(error, sqlite3.OperationalError) and any(
+        reason in str(error).lower() for reason in ("readonly", "unable to open database file", "permission denied"))
+
+
 @contextmanager
-def _database(*, read_only=False):
-    file = _file()
-    if file.parent.is_symlink() or file.is_symlink() or file.parent.resolve() != file.parent:
+def _coordinate():
+    # Both clients can read the queue lock even when they cannot write the same database.
+    # Keep this brief and never hold the lock while contacting a host or showing a window.
+    lock = paths.state_dir() / ".lock"
+    if not lock.is_file() or lock.is_symlink():
+        yield  # Older queues still have SQLite's own transaction lock.
+        return
+    deadline = time.monotonic() + 0.35
+    while True:
+        with kit_io.try_lock(lock, existing=True) as acquired:
+            if acquired:
+                yield
+                return
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Busy notice queue")
+        time.sleep(0.01)
+
+
+@contextmanager
+def _database(file=None, *, read_only=False):
+    file = file or _file()
+    if (file.parent.is_symlink() or file.is_symlink() or file.parent.resolve() != file.parent
+            or (file.exists() and (not file.is_file() or file.stat().st_nlink != 1 or file.resolve() != file))):
         raise ValueError("Redirected notice store")
     if not read_only:
         file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -49,6 +118,10 @@ def _database(*, read_only=False):
                 follower TEXT REFERENCES deliveries(token) ON DELETE CASCADE,
                 leader TEXT REFERENCES deliveries(token) ON DELETE CASCADE,
                 version TEXT, PRIMARY KEY(follower, version))""")
+            # A cross-store leader cannot have a foreign key in the local database.
+            db.execute("""CREATE TABLE IF NOT EXISTS external_shared (
+                follower TEXT REFERENCES deliveries(token) ON DELETE CASCADE,
+                leader TEXT, version TEXT, PRIMARY KEY(follower, version))""")
         yield db
         db.commit()
     finally:
@@ -61,6 +134,58 @@ def _record(db, token, channel, state):
     db.execute("UPDATE deliveries SET events=?, state=? WHERE token=?", (json.dumps(events), state, token))
 
 
+def _reader(stack, file):
+    try:
+        if file is not None and file.is_file():
+            db = stack.enter_context(_database(file, read_only=True))
+            db.execute("SELECT token, agent, session, versions, ids, started, state, events FROM deliveries LIMIT 0")
+            return db
+    except ERRORS:
+        pass  # An empty or inaccessible peer must not disable the working store.
+    return None
+
+
+def _locate(token):
+    for file in (_file(), _fallback()):
+        with ExitStack() as stack:
+            db = _reader(stack, file)
+            if db is not None and db.execute("SELECT 1 FROM deliveries WHERE token=?", (token,)).fetchone():
+                return file
+    return None
+
+
+@contextmanager
+def _writer(file):
+    with ExitStack() as stack:
+        db = stack.enter_context(_database(file))
+        peer = _reader(stack, _fallback() if file == _file() else _file())
+        yield db, peer
+
+
+def _covered(db, peer, agent, fingerprint, now):
+    seen = set()
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for row in db.execute("""SELECT token, versions, state, started FROM deliveries
+                             WHERE agent=? AND session=? AND started>? AND started<=?""",
+                          (agent, fingerprint, now - notice_state.SNOOZE_S, now)):
+        reserved = now - row["started"] < RECEIPT_SECONDS
+        if reserved or row["state"] in ("emitted", "displayed"):
+            seen.update(json.loads(row["versions"]))
+        # After the reservation expires, only versions on the leader's final receipt count.
+        for table, source in (("shared", db), ("external_shared", peer)):
+            if table not in tables:
+                continue
+            for leader, version in db.execute(f"SELECT leader, version FROM {table} WHERE follower=?", (row["token"],)):
+                if reserved:
+                    seen.add(version)
+                elif source is not None:
+                    proof = source.execute("""SELECT versions FROM deliveries WHERE token=?
+                                              AND state IN ('emitted', 'displayed')""", (leader,)).fetchone()
+                    if proof and version in json.loads(proof[0]):
+                        seen.add(version)
+    return seen
+
+
 def reserve(agent, session, items, identify):
     """One reservation per conversation and version. Keep only opaque session fingerprints."""
     if not items or not session:
@@ -69,38 +194,42 @@ def reserve(agent, session, items, identify):
         return None, []
     fingerprint = hashlib.sha256(session.encode("utf-8", "replace")).hexdigest()
     try:
-        with _database() as db:
-            now = time.time()
-            # Active records coordinate concurrent openings. Keep the latest 50 for diagnostics.
-            db.execute("""DELETE FROM deliveries WHERE started<? AND token NOT IN
-                          (SELECT token FROM deliveries ORDER BY started DESC LIMIT 50)""",
-                       (now - notice_state.SNOOZE_S,))
-            seen = set()
-            for row in db.execute("""SELECT token, versions, state, started FROM deliveries
-                                     WHERE agent=? AND session=? AND started>?""",
-                                  (agent, fingerprint, now - notice_state.SNOOZE_S)):
-                reserved = now - row["started"] < RECEIPT_SECONDS
-                if reserved or row["state"] in ("emitted", "displayed"):
-                    seen.update(json.loads(row["versions"]))
-                # A concurrent worker may have failed or shown only a subset after a vote.
-                # Only its final, demonstrably delivered versions count beyond the short lease.
-                for shared in db.execute("""SELECT s.version, d.versions, d.state FROM shared s
-                        JOIN deliveries d ON d.token=s.leader
-                        WHERE s.follower=?""", (row["token"],)):
-                    if reserved or (shared["state"] in ("displayed", "emitted")
-                                    and shared["version"] in json.loads(shared["versions"])):
-                        seen.add(shared["version"])
-            fresh = [item for item in items if second_opinion.version(item) not in seen]
-            if not fresh:
+        with _coordinate():
+            items = notice_state.available(items)
+            if not items:
                 return None, []
-            token = secrets.token_hex(16)
-            db.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?)", (
-                token, agent, fingerprint, json.dumps([second_opinion.version(item) for item in fresh]),
-                json.dumps([identify(item) for item in fresh[:3]]), now, "identified", "[]"))
-            _record(db, token, "queue", "identified")
-        return token, fresh
+            try:
+                return _reserve_in(_file(), agent, fingerprint, items, identify)
+            except ERRORS as error:
+                if not _denied(error) or not paths.follow_up_allowed():
+                    raise
+                fallback = _fallback(create=True)
+                if fallback is None:
+                    raise
+                return _reserve_in(fallback, agent, fingerprint, items, identify)
     except ERRORS:
         return None, items
+
+
+def _reserve_in(file, agent, fingerprint, items, identify):
+    with _writer(file) as (db, peer):
+        now = time.time()
+        # Keep the latest 50 and retain leaders until their last possible follower expires.
+        db.execute("""DELETE FROM deliveries WHERE started<? AND token NOT IN
+                      (SELECT token FROM deliveries ORDER BY started DESC LIMIT 50)""",
+                   (now - notice_state.SNOOZE_S - RECEIPT_SECONDS - GROUP_SECONDS,))
+        seen = _covered(db, peer, agent, fingerprint, now)
+        if peer is not None:
+            seen.update(_covered(peer, db, agent, fingerprint, now))
+        fresh = [item for item in items if second_opinion.version(item) not in seen]
+        if not fresh:
+            return None, []
+        token = secrets.token_hex(16)
+        db.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?)", (
+            token, agent, fingerprint, json.dumps([second_opinion.version(item) for item in fresh]),
+            json.dumps([identify(item) for item in fresh[:3]]), now, "identified", "[]"))
+        _record(db, token, "queue", "identified")
+    return token, fresh
 
 
 def _live(db, token, agent, state):
@@ -117,9 +246,9 @@ def _advance(token, agent, channel, previous, state, *, shown=None):
     if not token or not re.fullmatch("[0-9a-f]{32}", token):
         return False
     try:
-        if not paths.follow_up_allowed() or not _file().is_file():
+        if not paths.follow_up_allowed() or not (file := _locate(token)):
             return False
-        with _database() as db:
+        with _database(file) as db:
             if not _live(db, token, agent, previous):
                 return False
             if shown:
@@ -162,21 +291,27 @@ def complete(token, agent, channel, outcome, detach):
 
 def _claim(token):
     # Compare times of recovery, not the time each agent started. Never hold the lock over UI.
-    with _database() as db:
+    file = _locate(token)
+    if file is None:
+        return None
+    with _coordinate(), _writer(file) as (db, peer):
         row = _live(db, token, None, "failed")
         if not row:
             return None
         versions = json.loads(row["versions"])
         since = time.time() - GROUP_SECONDS
-        for other in db.execute("SELECT token,versions,events FROM deliveries WHERE started>? AND token<>?",
-                                (since - RECEIPT_SECONDS, token)):
-            last = json.loads(other["events"])[-1]
-            if (last["channel"] == "desktop" and last["at"] >= since
-                    and last["state"] in ("recovering", "displayed", "emitted")):
-                covered = set(json.loads(other["versions"]))
-                db.executemany("INSERT INTO shared VALUES (?,?,?)",
-                               [(token, other["token"], v) for v in versions if v in covered])
-                versions = [v for v in versions if v not in covered]
+        for table, source in (("shared", db), ("external_shared", peer)):
+            if source is None:
+                continue
+            for other in source.execute("SELECT token,versions,events FROM deliveries WHERE started>? AND token<>?",
+                                        (since - RECEIPT_SECONDS, token)):
+                last = json.loads(other["events"])[-1]
+                if (last["channel"] == "desktop" and last["at"] >= since
+                        and last["state"] in ("recovering", "displayed", "emitted")):
+                    covered = set(json.loads(other["versions"]))
+                    db.executemany(f"INSERT INTO {table} VALUES (?,?,?)",
+                                   [(token, other["token"], v) for v in versions if v in covered])
+                    versions = [v for v in versions if v not in covered]
         if not versions:
             _record(db, token, "desktop", "grouped")
             return None
@@ -188,7 +323,7 @@ def _claim(token):
 
 def recover(token, candidates, identify, reminder):
     """Rebuild the short message from the intact queue. Never display text read from a receipt."""
-    if not re.fullmatch("[a-f0-9]{32}", token) or not desktop_enabled() or not _file().is_file():
+    if not re.fullmatch("[a-f0-9]{32}", token) or not desktop_enabled():
         return
     claim = _claim(token)
     if not claim:
@@ -229,9 +364,12 @@ def recover(token, candidates, identify, reminder):
 
 def history():
     """No database creation, tokens, raw session IDs, prompts or proposal bodies."""
-    if not _file().exists():
-        return []
-    with _database(read_only=True) as db:
-        return [dict(agent=r["agent"], started=r["started"], state=r["state"],
-                     ids=json.loads(r["ids"]), events=json.loads(r["events"]))
-                for r in db.execute("SELECT * FROM deliveries ORDER BY started DESC LIMIT 50")]
+    recent = []
+    for file in (_file(), _fallback()):
+        with ExitStack() as stack:
+            db = _reader(stack, file)
+            if db is not None:
+                recent.extend(dict(agent=r["agent"], started=r["started"], state=r["state"],
+                                   ids=json.loads(r["ids"]), events=json.loads(r["events"]))
+                              for r in db.execute("SELECT * FROM deliveries ORDER BY started DESC LIMIT 50"))
+    return sorted(recent, key=lambda row: row["started"], reverse=True)[:50]

@@ -60,7 +60,15 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.18.0?
+### Resume a conversation without repeating a reminder
+
+**Come back to the work you left off.** Say you saw a suggestion about an import test and reopened the same conversation an hour later. Skill-Forge checks its delivery history so you can pick up the conversation without seeing the same suggestion twice. If the suggestion changes, the new version can reach you right away.
+
+**One reminder is enough.** Grok Build can use the notification already in that conversation. Claude Code gets a separate instruction to leave the reminder out of its reply unless you ask. In Grok Build, Claude Code, Hermes and Antigravity, choosing **Later** gives you four hours of quiet for that version across the agents sharing your queue.
+
+**Keep learning even when a folder is read-only.** On macOS, Windows and Linux, the kit tries a private temporary folder if it can’t save a delivery receipt in the usual place. If neither location works, direct reminders can still arrive. Your agent keeps reviewing skills and proposing improvements. [See how the kit checks delivery](docs/review-coverage.md#opening-reminders).
+
+### In Skill-Forge 2.18.0
 
 **See what’s waiting, even when the agent gives a one-word answer.** Hermes and Antigravity can show a reminder directly in your terminal. If Skill-Forge records a delivery failure, it checks that the proposal still needs your attention before trying a single desktop alert on macOS, Windows or Linux. [Check where your reminder went](docs/review-coverage.md#opening-reminders).
 
@@ -526,7 +534,8 @@ The usage `stocktake.py scan` reports (`7d`, `30d`) counts sessions, not reads: 
 | `SKILLFORGE_TEST_AUTHOR` | `codex` | Set to `off` to disable automatic calls to Codex for missing tests. Your agent can still prepare a test. |
 | `SKILLFORGE_SECOND_OPINION` | unset (off) | `on` lets Skill-Forge send pending proposals to another company’s model. `off` stops it. Either one wins over the choice saved by `engine/preferences.py`. See Data and providers |
 | `SKILLFORGE_NOTICE` | unset (on) | `off` disables the Mac review card and backup desktop alerts. It overrides the saved preference |
-| `GROK_HOME` | `~/.grok` | Where to check an explicitly selected Grok session |
+| `GROK_HOME` | `~/.grok` | Where to check local notifications in the current Grok conversation or the session you select |
+| `LOCALAPPDATA` | set by Windows | The kit can use a private folder under the user’s local Temp directory for backup delivery receipts |
 | `SKILLFORGE_HERMES_SESSION` | internal | The Hermes plugin supplies a session fingerprint to prevent repeats |
 | `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` | set by Linux | Identify the local display and notification service |
 | `GROK_HOOK_EVENT` | set by Grok Build | Identifies the current event, including session startup. No user configuration needed. |
