@@ -60,9 +60,17 @@ The [Cursor hook](https://cursor.com/docs/agent/hooks) observes successful `Read
 
 ## Opening reminders
 
-With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. Grok Build reads the top-level `systemMessage` as a user notification. Its model may not see that notification. Claude Code also receives the reminder in the session context. The message is separate from the review instruction. It does not require a persistent status bar extension.
+With the integrations below, the Claude Code and Grok Build session hooks and the first Antigravity invocation filter the same queue. Claude Code receives a [SessionStart message](https://code.claude.com/docs/en/hooks#sessionstart) with the count only when an item is eligible. Grok Build reads the top-level `systemMessage` as a user notification. Its model may not see that notification. Claude Code also receives the reminder in the session context, with an instruction to mention it in the reply only if asked. The message is separate from the review instruction. It does not require a persistent status bar extension.
 
 Antigravity sends `metadata.user_markdown` to the app on the first invocation of the main conversation. Its CLI writes to its own foreground terminal or attached Windows console. The Hermes plugin runs `--agent-reminder --agent hermes` on the first prompt of a local CLI session. It writes a validated line to `stderr`, keeping JSON output separate. Both can work even if the model answers with one word. Hermes sends a session fingerprint and no prompt to the check. The check and its receipt each have a two-second timeout. If a redirected error stream is full, the plugin limits its wait. An uncertain write does not trigger a backup alert. Its opening log contains only the process ID and delivery status. Restart Hermes after updating the plugin.
+
+### Resume the same conversation
+
+A recorded delivery keeps the same version quiet in that conversation for four hours. A new conversation can show the proposal again. Choosing **Later** postpones that version for four hours across all clients sharing the queue. Neither rule hides a revised proposal. A short reservation prevents concurrent openings from sending the same message while delivery is still in progress.
+
+Grok Build can also check its own local notification records when a conversation resumes. The kit reads at most the first and last 256 KiB of that session's log, looking for complete Skill-Forge notifications from the last four hours. A suffix such as `#A1B2C3D4` identifies the version next to the proposal name. A name alone, an incomplete record or an ambiguous match cannot silence a new version. The kit does not copy the conversation into its receipts.
+
+If the usual receipt database is read-only, the kit tries a private directory for this queue under the system temporary folder on macOS and Linux or the user's local AppData Temp folder on Windows. It checks both locations when grouping alerts and reporting recent deliveries. The operating system can clear temporary files. Without a usable receipt or matching Grok notification, a reminder can appear again. No receipt is a review decision. Losing one never stops an assessment, proposal or approved update.
 
 ### Trace a reminder
 
@@ -79,7 +87,7 @@ Run `python3 engine/session_learning.py --notice-history --json` (on Windows, re
 | `unavailable`, `unconfirmed` | The desktop was unavailable or visibility could not be verified. |
 | `expired` | The queue check took too long. The worker discarded the stale alert. |
 
-If Grok Build restricts writes, run `python3 engine/session_learning.py --notice-history --grok-session UUID --json` with the exact session ID. This reads only the start of that session's local log. No annotation there means the check cannot confirm delivery.
+If Grok Build restricts writes, run `python3 engine/session_learning.py --notice-history --grok-session UUID --json` with the exact session ID. This diagnostic command checks only the first 256 KiB of the selected session's local log. No annotation there means the check cannot confirm delivery.
 
 A confirmed failure can trigger one brief, noninteractive desktop alert. The worker checks the current queue and the shared four-hour postponement again. It groups overlapping failures for the same version within 12 seconds. Silence, a missing receipt and a successful pipe write never trigger a retry. On Linux, a window needs Tk and X11. Where only `notify-send` is available, a successful send counts as `emitted`. The alert cannot approve, reject or postpone anything. Set `SKILLFORGE_NOTICE=off` to disable it and the Mac card without affecting learning.
 

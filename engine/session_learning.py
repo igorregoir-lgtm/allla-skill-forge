@@ -1531,11 +1531,16 @@ def _notice_id(prop: dict) -> str:
     return second_opinion.version(prop)[:8].upper()
 
 
-def _notice_text(items: list) -> str:
+def _notice_text(items: list, *, grok=False) -> str:
     if not items:
         return ""
     count = len(items)
-    ids = ", ".join(_notice_id(p) for p in items[:3])
+    if grok:
+        # Grok's native annotation must distinguish revisions with the same public name.
+        from notice_channels import grok_id
+        ids = ", ".join(grok_id(p, _notice_id) for p in items[:3])
+    else:
+        ids = ", ".join(_notice_id(p) for p in items[:3])
     extra = f" and {count - 3} more" if count > 3 else ""
     noun = "proposal" if count == 1 else "proposals"
     return (f"[skill-forge] {count} pending skill {noun} for review. {ids}{extra}. "
@@ -1545,13 +1550,18 @@ def _notice_text(items: list) -> str:
 def _opening_notice(agent="", session="") -> dict:
     allowed, items = _notice_candidates()
     token = None
+    if items and session and agent == "grok":
+        # Native annotations can survive a read-only hook or a Python build without SQLite.
+        from notice_channels import filter_grok
+        items = filter_grok(session, items, _notice_id, time.time(), notice_state.SNOOZE_S)
     if items and session:
         try:
             import notice_delivery
             token, items = notice_delivery.reserve(agent, session, items, _notice_id)
         except ImportError:
             pass  # Keep direct delivery on minimal Python builds without SQLite.
-    result = {"automatic_notices": allowed, "count": len(items), "reminder": _notice_text(items)}
+    result = {"automatic_notices": allowed, "count": len(items),
+              "reminder": _notice_text(items, grok=agent == "grok")}
     if session and items:
         result["delivery"] = token
     return result
@@ -2804,6 +2814,8 @@ def cmd_cc_start() -> int:
             or os.environ.get("GROK_HOOK_EVENT") == "session_start"):
         # Grok reads only the top-level systemMessage on SessionStart. Claude also accepts
         # additionalContext. Keep the review instructions out of the user-facing message.
+        if reminder:
+            context += "\nSkill-Forge handles this notice. Do not repeat the reminder or its IDs unless asked."
         result = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
         if reminder:
             result["systemMessage"] = reminder

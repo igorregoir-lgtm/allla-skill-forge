@@ -17,7 +17,7 @@ import paths  # noqa: E402
 import session_learning as engine  # noqa: E402
 
 
-class Delivery(KitEnvCase):
+class DeliveryCase(KitEnvCase):
     def setUp(self):
         super().setUp()
         self.env.update(SKILLFORGE_SECOND_OPINION="off", SKILLFORGE_NOTICE="off")
@@ -53,6 +53,8 @@ class Delivery(KitEnvCase):
         return json.loads(self.run_hook("--agy-invocation", conversationId="private-session",
                                         lastUserInput="Private prompt", invocationNum=number, **extra))["injectSteps"]
 
+
+class Delivery(DeliveryCase):
     def test_opening_in_antigravity_has_a_user_channel_once_and_keeps_reviewing(self):
         steps = self.agy()
         [message] = [s["systemMessage"] for s in steps if "metadata" in s["systemMessage"]]

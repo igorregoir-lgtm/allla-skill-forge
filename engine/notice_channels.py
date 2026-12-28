@@ -1,9 +1,10 @@
-"""Write Antigravity CLI reminders locally and inspect one Grok session on request."""
+"""Write Antigravity CLI reminders locally and check receipts in a single Grok session."""
 from __future__ import annotations
 
 import json
 import os
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -94,12 +95,20 @@ def terminal(line: str) -> str:
 
 _SESSION = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _PUBLIC_ID = re.compile(r"[A-F0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}-(?:new|improve|retire)-"
-                        r"[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,9})?")
+                        r"[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,9})?(?:#[A-F0-9]{8})?")
 _REMINDER = re.compile(
     r"\[skill-forge\] ([1-9][0-9]{0,8}) pending skill (proposals?) for review\. "
-    r"([A-Za-z0-9, -]+?)((?: and [0-9]+ more)?)\. "
+    r"([A-Za-z0-9#, -]+?)((?: and [0-9]+ more)?)\. "
     r"Use --pending to see the full list\. Only the person decides\."
 )
+
+
+def grok_id(item, identify) -> str:
+    """The public slug can survive a revision. Bind its annotation to the current version."""
+    import second_opinion
+
+    label = identify(item)
+    return label if len(label) == 8 else label + "#" + second_opinion.version(item)[:8].upper()
 
 
 def _notice_ids(message) -> list[str]:
@@ -114,7 +123,8 @@ def _notice_ids(message) -> list[str]:
     ids = listing.split(", ")
     if (noun != ("proposal" if count == 1 else "proposals")
             or extra != (f" and {count - 3} more" if count > 3 else "")
-            or len(ids) != min(3, count) or not all(_PUBLIC_ID.fullmatch(item) for item in ids)):
+            or len(ids) != min(3, count) or len(ids) != len(set(ids))
+            or not all(_PUBLIC_ID.fullmatch(item) for item in ids)):
         return []
     try:
         for item in ids:
@@ -125,8 +135,8 @@ def _notice_ids(message) -> list[str]:
     return ids
 
 
-def grok_annotations(session_id: str) -> list[dict]:
-    """Inspect only the opening of one explicitly requested Grok session. Never copy messages."""
+def _annotations(session_id: str, *, recent: bool):
+    """Parse only complete annotations in the opening and optionally the latest 256 KiB."""
     if not isinstance(session_id, str) or not _SESSION.fullmatch(session_id):
         raise ValueError("Invalid Grok session ID.")
     home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
@@ -135,8 +145,15 @@ def grok_annotations(session_id: str) -> list[dict]:
     if len(matches) != 1 or matches[0].resolve(strict=True) != matches[0] or not matches[0].is_file():
         raise ValueError("Missing or ambiguous Grok session log.")
     with matches[0].open("rb") as log:
-        opening = log.read(256 * 1024)
-    receipts = []
+        limit = 256 * 1024
+        size = os.fstat(log.fileno()).st_size
+        if recent and size > 2 * limit:
+            # Ignore both incomplete records at the edges of the skipped middle.
+            head = log.read(limit).rpartition(b"\n")[0]
+            log.seek(size - limit - 1)
+            opening = head + b"\n" + log.read(limit + 1).partition(b"\n")[2]
+        else:
+            opening = log.read(2 * limit if recent else limit)
     for line in opening.splitlines():
         if b"hook_annotation" not in line or b"[skill-forge]" not in line:
             continue
@@ -155,7 +172,27 @@ def grok_annotations(session_id: str) -> list[dict]:
         # The history command formats UTC dates. Reject values beyond year 9999.
         if not ids or type(micros) is not int or not 0 < micros < 253402300799000000:
             continue
-        at = micros / 1_000_000
-        receipts.append({"agent": "grok", "started": at, "state": "annotated", "ids": ids,
-                         "events": [{"at": at, "channel": "hook_annotation", "state": "annotated"}]})
-    return receipts
+        yield micros / 1_000_000, ids
+
+
+def grok_annotations(session_id: str) -> list[dict]:
+    """Expose only the opening and the usual public identifiers in the history command."""
+    return [{"agent": "grok", "started": at, "state": "annotated",
+             "ids": [label.partition("#")[0] for label in ids],
+             "events": [{"at": at, "channel": "hook_annotation", "state": "annotated"}]}
+            for at, ids in _annotations(session_id, recent=False)]
+
+
+def filter_grok(session, items, identify, now, ttl):
+    """A recent native annotation can stand in for a local receipt on a read-only launch."""
+    try:
+        seen = {label for at, ids in _annotations(session, recent=True)
+                if 0 <= now - at < ttl for label in ids}
+    except (OSError, ValueError, RuntimeError):
+        return items
+    if not seen:
+        return items
+    # Legacy slugs without a version tag cannot prove which revision was announced.
+    labels = [grok_id(item, identify) for item in items]
+    counts = Counter(labels)
+    return [item for item, label in zip(items, labels) if label not in seen or counts[label] != 1]
