@@ -151,3 +151,40 @@ class RestrictedClient(DeliveryCase):
             with mock.patch.dict(os.environ, SKILLFORGE_STATE=str(self.data / "other-state")):
                 self.assertNotEqual(delivery._private_dir(), folder)
                 self.assertEqual(self.history(), [])
+
+    def test_queue_reader_does_not_force_a_duplicate_or_cancel_recovery(self):
+        # A queue reader can hold the telemetry lock while a previously filtered opening arrives.
+        items = engine._pending_intact()
+        first = self.hermes()["delivery"]
+        self.assertTrue(self.receipt(first, "displayed"))
+        second = self.hermes("b")["delivery"]
+        self.assertTrue(self.receipt(second, "failed"))
+        with engine._state_lock(read_only=True):
+            self.assertEqual(delivery.reserve("hermes", "a" * 64, items, engine._notice_id), (None, []))
+            self.assertIsNotNone(delivery._claim(second))
+
+    def test_busy_opening_still_checks_snoozes_and_both_receipt_stores(self):
+        import notice_state
+        with self.restricted():
+            token = self.hermes()["delivery"]
+            self.assertTrue(self.receipt(token, "displayed"))
+        self.propose("second")
+        self.propose("third")
+        items = engine._pending_intact()
+        postponed = next(p for p in items if p["skill"] == "second")
+        fresh = next(p for p in items if p["skill"] == "third")
+        notice_state.snooze(postponed)
+        with mock.patch.object(delivery, "_coordinate", side_effect=TimeoutError):
+            self.assertEqual(delivery.reserve("hermes", "a" * 64, items, engine._notice_id), (None, [fresh]))
+
+    def test_incomplete_peer_rows_do_not_cancel_recovery_or_existing_proof(self):
+        a = self.hermes()["delivery"]
+        self.assertTrue(self.receipt(a, "displayed"))
+        with self.restricted():
+            token = self.hermes("b")["delivery"]
+        with delivery._database(delivery._fallback()) as db:
+            db.execute("UPDATE deliveries SET events='[]',versions='truncated' WHERE token=?", (token,))
+        self.assertEqual(self.hermes()["count"], 0)
+        other = self.hermes("c")["delivery"]
+        self.assertTrue(self.receipt(other, "failed"))
+        self.assertIsNotNone(delivery._claim(other))

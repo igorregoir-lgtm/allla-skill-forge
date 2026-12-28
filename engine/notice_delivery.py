@@ -77,16 +77,11 @@ def _denied(error):
 
 
 @contextmanager
-def _coordinate():
-    # Both clients can read the queue lock even when they cannot write the same database.
-    # Keep this brief and never hold the lock while contacting a host or showing a window.
-    lock = paths.state_dir() / ".lock"
-    if not lock.is_file() or lock.is_symlink():
-        yield  # Older queues still have SQLite's own transaction lock.
-        return
-    deadline = time.monotonic() + 0.35
+def _coordinate(wait=0.35):
+    # No queue reader, model or UI shares this lock.
+    deadline = time.monotonic() + wait
     while True:
-        with kit_io.try_lock(lock, existing=True) as acquired:
+        with kit_io.try_notice_lock(paths.state_dir()) as acquired:
             if acquired:
                 yield
                 return
@@ -162,6 +157,16 @@ def _writer(file):
         yield db, peer
 
 
+def _versions(raw):
+    try:
+        values = json.loads(raw)
+        if isinstance(values, list) and all(isinstance(v, str) for v in values):
+            return set(values)
+    except (ValueError, TypeError, RecursionError):
+        pass
+    return set()
+
+
 def _covered(db, peer, agent, fingerprint, now):
     seen = set()
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -170,7 +175,7 @@ def _covered(db, peer, agent, fingerprint, now):
                           (agent, fingerprint, now - notice_state.SNOOZE_S, now)):
         reserved = now - row["started"] < RECEIPT_SECONDS
         if reserved or row["state"] in ("emitted", "displayed"):
-            seen.update(json.loads(row["versions"]))
+            seen.update(_versions(row["versions"]))
         # After the reservation expires, only versions on the leader's final receipt count.
         for table, source in (("shared", db), ("external_shared", peer)):
             if table not in tables:
@@ -181,7 +186,7 @@ def _covered(db, peer, agent, fingerprint, now):
                 elif source is not None:
                     proof = source.execute("""SELECT versions FROM deliveries WHERE token=?
                                               AND state IN ('emitted', 'displayed')""", (leader,)).fetchone()
-                    if proof and version in json.loads(proof[0]):
+                    if proof and version in _versions(proof[0]):
                         seen.add(version)
     return seen
 
@@ -208,7 +213,25 @@ def reserve(agent, session, items, identify):
                     raise
                 return _reserve_in(fallback, agent, fingerprint, items, identify)
     except ERRORS:
+        # A timed-out reservation must not resurrect a snooze or an existing receipt.
+        try:
+            if not paths.follow_up_allowed():
+                return None, []
+            items = notice_state.available(items)
+            with ExitStack() as stack:
+                db, peer = _reader(stack, _file()), _reader(stack, _fallback())
+                items = _fresh(db, peer, agent, fingerprint, items, time.time())
+        except ERRORS:
+            pass  # Retain direct delivery when both stores are unavailable.
         return None, items
+
+
+def _fresh(db, peer, agent, fingerprint, items, now):
+    seen = set()
+    for source, other in ((db, peer), (peer, db)):
+        if source is not None:
+            seen.update(_covered(source, other, agent, fingerprint, now))
+    return [item for item in items if second_opinion.version(item) not in seen]
 
 
 def _reserve_in(file, agent, fingerprint, items, identify):
@@ -218,10 +241,7 @@ def _reserve_in(file, agent, fingerprint, items, identify):
         db.execute("""DELETE FROM deliveries WHERE started<? AND token NOT IN
                       (SELECT token FROM deliveries ORDER BY started DESC LIMIT 50)""",
                    (now - notice_state.SNOOZE_S - RECEIPT_SECONDS - GROUP_SECONDS,))
-        seen = _covered(db, peer, agent, fingerprint, now)
-        if peer is not None:
-            seen.update(_covered(peer, db, agent, fingerprint, now))
-        fresh = [item for item in items if second_opinion.version(item) not in seen]
+        fresh = _fresh(db, peer, agent, fingerprint, items, now)
         if not fresh:
             return None, []
         token = secrets.token_hex(16)
@@ -294,7 +314,7 @@ def _claim(token):
     file = _locate(token)
     if file is None:
         return None
-    with _coordinate(), _writer(file) as (db, peer):
+    with _coordinate(wait=RECEIPT_SECONDS), _writer(file) as (db, peer):
         row = _live(db, token, None, "failed")
         if not row:
             return None
@@ -305,10 +325,15 @@ def _claim(token):
                 continue
             for other in source.execute("SELECT token,versions,events FROM deliveries WHERE started>? AND token<>?",
                                         (since - RECEIPT_SECONDS, token)):
-                last = json.loads(other["events"])[-1]
-                if (last["channel"] == "desktop" and last["at"] >= since
-                        and last["state"] in ("recovering", "displayed", "emitted")):
-                    covered = set(json.loads(other["versions"]))
+                try:
+                    last = json.loads(other["events"])[-1]
+                    if (last["channel"] != "desktop" or not since <= last["at"] <= time.time()
+                            or last["state"] not in ("recovering", "displayed", "emitted")):
+                        continue
+                except (ValueError, IndexError, KeyError, TypeError, RecursionError):
+                    continue
+                covered = _versions(other["versions"])
+                if covered:
                     db.executemany(f"INSERT INTO {table} VALUES (?,?,?)",
                                    [(token, other["token"], v) for v in versions if v in covered])
                     versions = [v for v in versions if v not in covered]

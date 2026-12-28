@@ -81,22 +81,47 @@ def exclusive_lock(lock_path: Path, *, read_only: bool = False) -> Iterator[None
 
 
 @contextlib.contextmanager
-def try_lock(lock_path: Path, *, existing: bool = False) -> Iterator[bool]:
+def try_lock(lock_path: Path) -> Iterator[bool]:
     """Like exclusive_lock, but it never waits: False when another process already holds the lock.
-    An existing lock can be taken even by clients with read-only queue access."""
-    if not existing:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "rb" if existing else "a+b") as fh:
+    Only POSIX is covered, which is where its one caller runs."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as fh:
         try:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            elif msvcrt is not None:
-                fh.seek(0)
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             yield False
         else:
             yield True  # Closing the file releases the lock.
+
+
+@contextlib.contextmanager
+def try_notice_lock(state: Path) -> Iterator[bool]:
+    """Serialize receipt writers, including those with only read access to the queue.
+
+    POSIX locks the directory, independently of the queue file. On Windows the
+    existing state lock uses byte zero. Byte one is reserved for notices.
+    """
+    if fcntl is not None:
+        fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    elif msvcrt is not None and (state / ".lock").is_file() and not (state / ".lock").is_symlink():
+        fd = os.open(state / ".lock", os.O_RDONLY | os.O_BINARY)
+    else:
+        yield True  # Only SQLite's transaction lock is available.
+        return
+    try:
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                os.lseek(fd, 1, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(fd)
 
 
 def read_link(link: Path) -> str:
