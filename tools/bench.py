@@ -18,15 +18,18 @@ import argparse
 import datetime
 import hashlib
 import json
-import os
 import platform
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Dict, List
+
+if __package__:
+    from . import workbench
+else:
+    import workbench
 
 KIT_ROOT = Path(__file__).resolve().parent.parent
 ENGINE = KIT_ROOT / "engine"
@@ -104,13 +107,13 @@ def _timed(argv: List[str], env: Dict[str, str], stdin: str = "") -> float:
 
 
 def measure(skills: int, runs: int) -> Dict[str, List[float]]:
-    with tempfile.TemporaryDirectory(prefix="skill-forge-bench-") as tmp:
-        root = Path(tmp)
+    with workbench.workspace("bench") as run:
+        root = run.root
         store, data, home = root / "store", root / "data", root / "home"
         for d in (store, data, home):
             d.mkdir()
         names = _write_store(store, skills)
-        env = dict(os.environ, HOME=str(home), SKILLFORGE_DATA=str(data), SKILLFORGE_STORE=str(store))
+        env = dict(workbench.environment(), HOME=str(home), SKILLFORGE_DATA=str(data), SKILLFORGE_STORE=str(store))
         for key in ("SKILLFORGE_STATE", "SKILLFORGE_RESULTS", "SKILLFORGE_ROOT"):
             env.pop(key, None)
         py = [sys.executable]
@@ -135,6 +138,7 @@ def measure(skills: int, runs: int) -> Dict[str, List[float]]:
         save_argv, save_stdin = commands["save-results"]
         for _ in range(runs):
             timings["save-results"].append(_timed(save_argv, env, save_stdin))
+        run.record(skills=skills, runs=runs, engine=engine_fingerprint(), timings=timings)
         return timings
 
 
