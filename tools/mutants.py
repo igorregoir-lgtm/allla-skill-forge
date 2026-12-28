@@ -22,18 +22,18 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Sequence
 
+if __package__:
+    from . import workbench
+else:
+    import workbench
+
 KIT_ROOT = Path(__file__).resolve().parent.parent
 BOT = "npm test"
-SKIP = {".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".defeitos",
-        ".agent-sdk", ".agent-serve", ".state", "dist", "memory"}
 
 
 class Mutant(NamedTuple):
@@ -1338,25 +1338,22 @@ MUTANTS: List[Mutant] = [
 ]
 
 
-def _copy_kit(dest: Path) -> None:
-    shutil.copytree(KIT_ROOT, dest, ignore=lambda _dir, names: [n for n in names if n in SKIP])
+def _copy_kit(dest: Path, run, needs_bot: bool) -> None:
+    run.copy(KIT_ROOT, dest, panels=True)
     modules = KIT_ROOT / "steward-bot" / "node_modules"
-    if modules.is_dir():
+    if needs_bot:
         (dest / "steward-bot" / "node_modules").symlink_to(modules, target_is_directory=True)
 
 
-def _passes(kit: Path, tests: Sequence[str]) -> bool:
+def _passes(kit: Path, tests: Sequence[str], run, label: str) -> bool:
     py = [t for t in tests if t != BOT]
     if py:
-        # No bytecode: a mutant and the text it replaced can have the same size and the same second
-        # of modification, and Python would then run the cached copy of the other one.
-        r = subprocess.run([sys.executable, "-m", "unittest", "-q"] + py, cwd=str(kit / "tests"),
-                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
-                           capture_output=True, text=True, check=False)
+        r = run.execute([sys.executable, "-B", "-m", "unittest", "-q"] + py,
+                        kit / "tests", label=label)
         if r.returncode != 0:
             return False
     if BOT in tests:
-        r = subprocess.run(["npm", "test"], cwd=str(kit / "steward-bot"), capture_output=True, text=True, check=False)
+        r = run.execute(["npm", "test"], kit / "steward-bot", label=label + "-bot")
         if r.returncode != 0:
             return False
     return True
@@ -1365,27 +1362,29 @@ def _passes(kit: Path, tests: Sequence[str]) -> bool:
 def _judge(chosen: Sequence[Mutant]) -> Optional[Dict[str, str]]:
     """One worker, with a copy of the kit nobody else touches. None when its baseline is red."""
     verdicts = {}
-    with tempfile.TemporaryDirectory(prefix="skill-forge-mutants-") as tmp:
-        kit = Path(tmp) / "kit"
-        _copy_kit(kit)
+    with workbench.workspace("mutants") as run:
+        kit = run.root / "kit"
+        _copy_kit(kit, run, any(BOT in m.tests for m in chosen))
         baseline = sorted({t for m in chosen for t in m.tests})
-        if not _passes(kit, baseline):
+        if not _passes(kit, baseline, run, "baseline"):
             print("baseline: RED, no mutant can be judged (%s)" % ", ".join(baseline), flush=True)
             return None
         print("baseline: green (%d test groups)" % len(baseline), flush=True)
         for m in chosen:
             target = kit / m.path
             original = target.read_text(encoding="utf-8")
+            run.record(mutant=m.id, path=m.path, original=workbench.digest(original.encode()), old=m.old, new=m.new)
             if original.count(m.old) != 1:
                 verdicts[m.id] = "NOT APPLIED"
                 print("NOT APPLIED  %-3s %s (the text matches %d times)" % (m.id, m.breaks, original.count(m.old)), flush=True)
                 continue
             target.write_text(original.replace(m.old, m.new), encoding="utf-8")
             try:
-                verdicts[m.id] = "SURVIVED" if _passes(kit, m.tests) else "killed"
+                verdicts[m.id] = "SURVIVED" if _passes(kit, m.tests, run, m.id) else "killed"
             finally:
                 target.write_text(original, encoding="utf-8")
             print("%-12s %-3s %s" % (verdicts[m.id], m.id, m.breaks), flush=True)
+        run.record(verdicts=verdicts)
     return verdicts
 
 
