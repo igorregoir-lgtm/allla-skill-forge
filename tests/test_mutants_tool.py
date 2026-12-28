@@ -28,7 +28,7 @@ class SideBySide(unittest.TestCase):
         """The verdict of each test comes from what is planted in the copy it receives."""
         self.seen, lock = [], threading.Lock()
 
-        def passes(kit, tests):
+        def passes(kit, tests, run, label):
             text = (Path(kit) / TARGET).read_text(encoding="utf-8")
             broken = [m.id for m in planted if "'%s'" % m.id in text]
             with lock:
