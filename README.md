@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.19.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 3.0.0 applies it, tests it and checks whether the problem comes back in later tasks.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.19.0?
+### What’s new in Skill-Forge 3.0.0?
+
+**Did the fix hold up?** A shipping skill used to leave the date out of a required field. The fix passed its test. Now the weekly report can show how often the date was missing before and after the change, using comparable tasks and the skill version each task used.
+
+If the problem returns, your agent can suggest a follow-up right away. You still decide. The first checks cover required JSON fields and counts of distinct items. When the history lacks a reliable comparison, the report says so. [See what counts as evidence](docs/observed-effects.md#english).
+
+### In Skill-Forge 2.19.0
 
 **Come back to the work you left off.** Say you saw a suggestion about an import test and reopened the same conversation an hour later. Skill-Forge checks its delivery history so you can pick up the conversation without seeing the same suggestion twice. If the suggestion changes, the new version can reach you right away.
 
