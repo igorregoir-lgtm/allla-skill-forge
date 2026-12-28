@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your agent reviews its skills and proposes improvements automatically.</strong><br />
-  Approve a prepared change once. Skill-Forge 2.19.0 applies it in the background and shows you what the tests proved.<br />
+  Approve a prepared change once. Skill-Forge 3.0.0 applies it, tests it and checks whether the problem comes back in later tasks.<br />
   Works with <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong>, and <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ If you reject a proposal, your skill stays as it was.
 
 **Check whether the suggestion made it through.** If Grok Build reports that it blocked a submission, `--reviews` shows an inconclusive review. The kit respects the block. In Hermes, the agent gets verified paths to supporting files. When the kit can separate a command’s output from a longer sequence but can’t confirm it succeeded, it asks for a separate check.
 
-### What’s new in Skill-Forge 2.19.0?
+### What’s new in Skill-Forge 3.0.0?
+
+**Did the fix hold up?** A shipping skill used to leave the date out of a required field. The fix passed its test. Now the weekly report can show how often the date was missing before and after the change, using comparable tasks and the skill version each task used.
+
+If the problem returns, your agent can suggest a follow-up right away. You still decide. The first checks cover required JSON fields and counts of distinct items. When the history lacks a reliable comparison, the report says so. [See what counts as evidence](docs/observed-effects.md#english).
+
+### In Skill-Forge 2.19.0
 
 **Come back to the work you left off.** Say you saw a suggestion about an import test and reopened the same conversation an hour later. Skill-Forge checks its delivery history so you can pick up the conversation without seeing the same suggestion twice. If the suggestion changes, the new version can reach you right away.
 
@@ -289,6 +295,20 @@ python3 engine/local_steward.py --remove
 ```
 
 **Read the numbers.** The first weekly edition sets the reference. The next shows added, changed and removed skills, including changes to supporting files. Usage compares the last seven days with the previous seven and flags missing records. Previews leave the comparison unchanged.
+
+### Did the improvement work on later tasks?
+
+Skill-Forge records the skill version at use time. If the skill changes before review, the assessment stays with the version used. The weekly report shows how many comparable tasks failed the same check before and after an installed change. To inspect one skill, run the command below.
+
+```sh
+python3 engine/session_learning.py --effectiveness --skill my-skill --json
+```
+
+Suppose a program leaves out the order date. After the fix, Skill-Forge checks for required fields in later complete outputs. If the date goes missing again, the follow-up suggestion names the earlier change and shows how often the problem occurred. You decide whether to accept it. Monitoring runs during ordinary work without `/skill-end`.
+
+The engine currently checks required JSON fields and unique identifier counts where the run provides enough evidence. It compares the same agent, collection, program and rule across adjacent versions. Repeated attempts count once per task. For other skills, you can compare usage and reviews by version. A favorable assessment alone cannot establish improvement.
+
+[How to read the results and understand the limits](docs/observed-effects.md#english)
 
 **Choose a source.** The kit verifies the Skill-Forge decision history. When you select `.agents/skills` with allla records in `.agents/.estado/aprendizado-sessao`, it reads the local allla usage log and proposals. It validates Markdown fields and flags incomplete records. Use `--source kit` or `--source allla` to pin the source. The queues stay separate.
 

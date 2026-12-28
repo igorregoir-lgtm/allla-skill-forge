@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Seu agente avalia as skills e propõe melhorias automaticamente.</strong><br />
-  Aprove a mudança preparada uma única vez. O Skill-Forge 2.19.0 aplica a melhoria em segundo plano e mostra o que os testes comprovaram.<br />
+  Aprove a mudança preparada uma única vez. O Skill-Forge 3.0.0 aplica a melhoria, testa e acompanha se o problema volta nas próximas tarefas.<br />
   Funciona com <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>Cursor</strong>, <strong>Grok Build</strong> e <strong>Hermes</strong>.
 </p>
 
@@ -60,7 +60,13 @@ Se você rejeitar a proposta, a skill fica como estava.
 
 **Confira se a proposta chegou.** Se o Grok Build informar que bloqueou a gravação, o relatório `--reviews` mostra que a avaliação ficou inconclusiva. O kit respeita o bloqueio. No Hermes, o agente recebe os caminhos dos arquivos de apoio que o kit conseguiu localizar. Quando o kit consegue separar a saída de um comando dos demais, mas ainda falta confirmar se ele deu certo, pede uma conferência separada.
 
-### O que mudou no Skill-Forge 2.19.0?
+### O que mudou no Skill-Forge 3.0.0?
+
+**A correção continuou funcionando?** Uma skill de expedição esquecia a data obrigatória da remessa. Você aprovou a melhoria e o teste passou. Agora o relatório semanal pode mostrar quantas vezes a data faltou antes e depois da mudança, comparando tarefas semelhantes e a versão da skill usada em cada uma.
+
+Se o erro voltar, o agente já pode sugerir um novo ajuste. Você continua decidindo. As primeiras verificações cobrem campos obrigatórios em JSON e contagens de itens distintos. Quando faltam dados para comparar, o relatório deixa isso claro. [Veja como interpretar o resultado](docs/observed-effects.md#português).
+
+### No Skill-Forge 2.19.0
 
 **Volte direto ao que estava fazendo.** Imagine que você viu uma sugestão para melhorar um teste de importação e reabriu a conversa uma hora depois. O Skill-Forge consulta o histórico de entrega para evitar repetir a sugestão. Se o conteúdo mudar, a nova versão pode aparecer na hora.
 
@@ -289,6 +295,20 @@ python3 engine/local_steward.py --remove
 ```
 
 **Como ler os números.** A primeira edição semanal serve de referência. A próxima mostra quais skills entraram, mudaram ou saíram, inclusive mudanças em arquivos de apoio. O relatório compara os últimos sete dias com os sete anteriores e informa quando faltam registros. A prévia não altera a comparação.
+
+### A melhoria funcionou nas tarefas seguintes?
+
+O Skill-Forge registra a versão da skill no momento do uso. Se ela mudar antes da avaliação, a tarefa continua vinculada à versão usada. O relatório semanal mostra quantas tarefas comparáveis apresentaram a mesma falha antes e depois de uma alteração instalada. Para consultar o histórico de uma skill, use o comando abaixo.
+
+```sh
+python3 engine/session_learning.py --effectiveness --skill my-skill --json
+```
+
+Imagine que um programa deixe de entregar a data de um pedido. Depois da correção, o motor confere a presença dos campos obrigatórios nas próximas saídas completas. Se a data voltar a faltar, o parecer da proposta complementar identifica a mudança anterior e informa quantas vezes o problema apareceu. Você decide sobre a nova proposta. O acompanhamento funciona durante o trabalho e dispensa o `/skill-end`.
+
+Hoje, o motor consegue conferir campos obrigatórios em JSON e contagens de identificadores únicos quando a execução permite verificar a regra. Compara o mesmo agente, acervo, programa e critério nas duas versões consecutivas. Várias execuções na mesma tarefa contam uma vez. Para outras skills, o histórico separa os usos e as avaliações por versão. Uma avaliação favorável, sozinha, não comprova um ganho.
+
+[Como interpretar os resultados e os limites da medição](docs/observed-effects.md#português)
 
 **Escolha a fonte.** O kit verifica o histórico de decisões do Skill-Forge. Se a pasta escolhida for `.agents/skills` com registros da allla em `.agents/.estado/aprendizado-sessao`, o robô lê os usos e as propostas locais da allla. Valida os campos dos arquivos Markdown e sinaliza dados incompletos. Use `--source kit` ou `--source allla` para fixar a fonte. As filas ficam separadas.
 

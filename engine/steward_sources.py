@@ -119,7 +119,7 @@ def _header(path):
             if line.strip() == "---":
                 return fields
             key, _, value = line.partition(":")
-            if key in ("skill", "status", "aplicacao", "criada", "aplicacao_em"):
+            if key in ("skill", "status", "aplicacao", "criada", "aplicacao_em", "tipo", "objetivo", "store", "aplicacao_comprovante", "skill_antes"):
                 if key in fields:
                     raise ValueError()
                 fields[key] = value.strip().strip("\"'")
@@ -288,4 +288,15 @@ def activity(now, store, source):
         else:
             result["reviews"] = _weekly_reviews(now)
             _native(now, result)
+        if not result["damaged"] and not result["invalid"] and not result["unavailable"]:
+            try:
+                if allla:
+                    import vault_effects
+                    result["effects"] = vault_effects.summary(state, records, allowed, _header)
+                elif result["reviews"] is not None:
+                    import later_effects
+                    result["effects"] = later_effects.report(learning)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError,
+                    RecursionError, ImportError, ledger.LedgerError):
+                result["effects"] = None
     return result

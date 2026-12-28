@@ -1225,10 +1225,18 @@ def _apply_accepted(fpath: Path, prop: dict, *, background=False, previous=None,
             if number > 1:
                 with (_queue_lock() if background else contextlib.nullcontext()):
                     check_decision()
+            import effect_tracking
+
+            folder = paths.store_dir() / prop["skill"]
+            before = effect_tracking.snapshot(folder)
             with auto_apply.apply(prop, attempt["started_at"], previous=previous, attempt=attempt,
                                   selection=selection, before_author=before_author, rejection=rejection,
                                   lineage=lineage, durable=lambda: bool(in_ledger), answered=answered) as report:
                 attempt.update(status="passed", finished_at=_now_iso())
+                after = effect_tracking.snapshot(folder)
+                if before and after and before != after:
+                    report["observed_versions"] = dict(before=before, after=after,
+                                                       at=datetime.now(timezone.utc).isoformat())
                 record(dict(report, attempts=attempts), True, recorded=lambda: in_ledger.append(True))
             # Outside the application: a stumble here can no longer undo the installed edit.
             _prune_failure_evidence()
@@ -2254,7 +2262,7 @@ def _note_use(task: str, skill: str, session: str, harness: str, via: str, *,
               execution: Optional[dict] = None) -> dict:
     task_reviews.check_names(task, skill)
     with _state_lock():
-        now = _now_iso()
+        now = datetime.now(timezone.utc).isoformat()
         # Keep the existing telemetry independent of journal availability.
         _append_locked("skills-used.jsonl", {
             "ts": now, "harness": harness, "session": session, "task": task, "skill": skill, "via": via,
@@ -2442,6 +2450,9 @@ def _second_look_locked(row: dict, response: str = "", single: bool = False, *, 
                 ]
                 prop = next((p for p in matching if p["status"] == "pending"), None)
                 if not matching:
+                    import later_effects
+
+                    later_effects.annotate(sys.modules[__name__], items, row, suggestion, pt)
                     prop, _ = _save_proposal_locked(suggestion, states)
                 if prop:
                     return task_reviews.record_check(
@@ -2950,6 +2961,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--observe", action="store_true")
     sub.add_argument("--use", action="store_true", help="Record use of a skill and return its task ID")
     sub.add_argument("--reviewed", action="store_true", help="Record an assessment for a used skill")
+    sub.add_argument("--effectiveness", action="store_true", help="Compare verified cases before and after installed changes")
     sub.add_argument("--reviews", action="store_true", help="Check review coverage for observed skill uses")
     sub.add_argument("--cursor-tool", action="store_true")
     sub.add_argument("--hermes-tool", action="store_true")
@@ -3070,6 +3082,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_resume()
     if args.follow_up:
         return cmd_follow_up()
+    if args.effectiveness:
+        import later_effects
+
+        try:
+            with _state_lock(read_only=True):
+                data = later_effects.report(sys.modules[__name__], args.skill)
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        except (OSError, ValueError, RuntimeError, ledger.LedgerError, KeyError, TypeError):
+            print("Could not verify application or review history.",file=sys.stderr)
+            return EXIT_ERROR
     if args.use or args.reviewed or args.reviews:
         return cmd_reviews(args)
     if args.retry is not None:

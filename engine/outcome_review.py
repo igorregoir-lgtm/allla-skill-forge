@@ -93,7 +93,7 @@ def _limited_scope(statement):
                      r"(?:de|para|a) cada|dentro|apenas|somente)\b", statement)
 
 
-def _duplicate_total(code, rules, text):
+def _duplicate_total(code, rules, text, *, measurements=None, script=""):
     """Match the printed list AND total to the same literal unique key in the rule."""
     if len(code) > 32000 or DUPLICATES_ALLOWED.search(rules):
         return None
@@ -142,11 +142,19 @@ def _duplicate_total(code, rules, text):
         else:
             continue
         arg = call.args[-1]
+        # Only an output consistent with the declared count proves its result.
+        distinct_count = (isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name)
+                and arg.func.id == "len" and len(arg.args) == 1 and not arg.keywords
+                and isinstance(arg.args[0], ast.Call) and isinstance(arg.args[0].func, ast.Name)
+                and arg.args[0].func.id == "set" and not arg.args[0].keywords
+                and len(arg.args[0].args) == 1 and isinstance(arg.args[0].args[0], ast.Name))
+        if distinct_count:
+            arg = ast.Call(func=arg.func, args=arg.args[0].args, keywords=[])
         if not (isinstance(arg, ast.Call) and len(arg.args) == 1 and isinstance(arg.args[0], ast.Name)):
             continue
         name = arg.args[0].id
         if label and isinstance(arg.func, ast.Name) and arg.func.id == "len":
-            counts[name] = label
+            counts[name] = label, distinct_count
         elif (
             isinstance(arg.func, ast.Attribute)
             and arg.func.attr == "join"
@@ -171,6 +179,7 @@ def _duplicate_total(code, rules, text):
         if not statements or any(_limited_scope(line) for line in statements):
             continue
         label, sep = lists[name]
+        count_label, distinct_count = counts[name]
         if label:
             values = field(label).split(sep)
         else:
@@ -183,8 +192,16 @@ def _duplicate_total(code, rules, text):
         if (
             1 < len(values) <= 512
             and len(set(values)) < len(values)
-            and field(counts[name]) == str(len(values))
+            and field(count_label) == str(len(set(values)) if distinct_count else len(values))
         ):
+            if measurements is not None:
+                import effect_tracking
+
+                measurements["observed_effect"] = effect_tracking.measure(
+                    "unique", script, columns[name], distinct_count
+                )
+            if distinct_count:
+                continue
             return {"kind": "unique", "actual": len(values), "expected": len(set(values))}
     return None
 
@@ -226,9 +243,15 @@ def observe(task, skill, event):
         script = event["script"]
         rules, code, version = _sources(skill, script)
         rules = _fold(rules).replace("\r\n", "\n")
+        import effect_tracking
+
+        eligible = not facts.get("individual_status_unknown") and event.get("code") in (0, "0")
+        outcome = effect_tracking.fields(rules, text, script) if eligible else {}
+        if outcome:
+            facts["observed_effect"] = outcome
         finding = _missing_fields(rules, text)
         if not finding and script.endswith(".py"):
-            finding = _duplicate_total(code, rules, text)
+            finding = _duplicate_total(code, rules, text, measurements=facts if eligible else None, script=script)
         if finding:
             facts.update(finding=finding, script_id=_digest(script), version=version)
             if finding["kind"] == "unique" and not facts.get("individual_status_unknown"):
